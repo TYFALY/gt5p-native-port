@@ -1,0 +1,533 @@
+# GT5 Prologue (BCES00104, EU v01.00) — RE notes
+
+## Disc image
+- `Gran Turismo 5 - Prologue (Europe) ... (v01.00).iso`, 6.45 GB, Redump layout, **already decrypted**
+  (sector data is plaintext; Redump region table at sector 0 is just left over). No disc key needed.
+- File table: `iso_listing.txt` (type, start LBA, size, path). Large files are multi-extent (>1 GB parts).
+
+| File | Size | Notes |
+|---|---|---|
+| PS3_GAME/USRDIR/EBOOT.BIN | 423 KB | retail SELF, PPU64, entry 0x71808: small boot loader |
+| PS3_GAME/USRDIR/EMAIN.SELF | 17.2 MB | retail SELF, PPU64, entry 0xf8d168: the actual game |
+| PS3_GAME/USRDIR/GT.VOL | ~1.95 GB (2 extents) | Polyphony volume, encrypted (no plaintext magic) |
+| PS3_GAME/USRDIR/TV.DAT | ~4.2 GB (4 extents) | GT-TV video data, encrypted |
+| PS3_UPDATE/PS3UPDAT.PUP | 256 MB | system firmware update bundled on disc |
+
+- SELF: SCE v2, key_rev 1, self_type 3, auth id 0x1010000001000003, program type 4 (disc APP).
+  Requires appldr key revision 1 to decrypt to ELF.
+- PARAM.SFO: PS3_SYSTEM_VER 02.1600, RESOLUTION 46 (720p/1080p), SOUND_FORMAT 279.
+
+## Extracted
+`work/disc/` holds all files under 64 MB (SFO, icons, EBOOT.BIN, EMAIN.SELF).
+
+## Tools (work/tools)
+- `isols.py <iso>`: list ISO9660 tree
+- `extract_small.py <iso> <outdir> <listing>`: extract files from the listing
+- `selfinfo.py <self>...`: dump SCE/SELF header fields
+
+## Decrypted executables (2026-12-14)
+- `elf/EBOOT.elf`, `elf/EMAIN.elf`: decrypted once with RPCS3 `--decrypt` (RPCS3 then deleted; not used to run anything).
+- EMAIN.elf: PPU64 big-endian, code 0x10000–0xf38548 (r-x), data 0xf40000 (+0x289768 mem), single TOC r2 = 0x1027418.
+- `.opd` at 0xf8d158: 74,840 descriptors -> 37,265 unique functions. Ghidra mapped 37,708 functions, 83.6% of .text bytes.
+- `ppc_census.txt`: 3,075,546 instructions, 229 distinct forms. Only ~3.7k AltiVec ops on PPU; 271 direct `sc` syscalls;
+  49k lwarx/stwcx. pairs (atomics, likely refcounting).
+- `imports_named.txt`: 433 imported functions in 24 libraries, 423 named (NID = LE u32 of SHA1(name+suffix)[:4]).
+- No standalone SPU ELFs inside EMAIN.elf. SPU code comes via SPURS (cellSpurs, 22 imports) and SGX audio (`sgx*.c`);
+  SPU binaries are probably embedded raw or loaded from GT.VOL.
+- Engine: Polyphony "adhoc" script VM (PDISTD/PDIEXT, `st_*.cpp` structures); `MBufferDecryptManager` = VOL decryption.
+- Ghidra project: `ghidra_proj/GT5P` (run with JDK 25 at C:\Program Files\Java\jdk-25.0.5.0.3).
+
+
+## Recompilation and boot (2026-12-14)
+- Code range is .init (0x10200) + .text (0x10230) + .sceStub.text (0xBCB998..0xBCEFDC). Each import stub is
+  0x20 bytes: loads a descriptor from its slot, saves r2, `bctr`. The runtime points every slot at a fake
+  descriptor in 0xE0000000 whose code address (0xE1000000 + 4*n) routes to a native handler.
+- Switch tables: `cmplwi` bound + `lwzx` from a base register. The base is often two loads deep
+  (`lwz r30,d(r2)`, then `lwz r11,-0x8000(r30)`) and set in the prologue; a backward register tracer
+  resolves 160 tables. About 94 real `bctr` sites are left unresolved (fall back to indirect dispatch).
+- Validation: run on its own, the translated game code reproduces strlen (2 copies), memcpy (3),
+  memset (1) and strcmp (5) exactly, across many inputs.
+- Loader ABI for the main thread: r3 argc, r4 argv (u64 pointers), r5 envp, r7 thread id, r8/r9/r10 TLS
+  image vaddr / file size / mem size (PT_TLS: 0x1023698, 8, 0x1DC). TLS block: r13 = block + 0x7030.
+- EMAIN.SELF expects the arguments EBOOT.BIN gives it: `boot_from=bdvd|gamedata|hddgame`, `install_condition=...`.
+  Without them it shuts down right after init.
+- ISO: GT.VOL and TV.DAT are multi-extent (2 and 4 extents), contiguous on disc.
+- GCM: cmd buffer 64 KiB at io 0x30000000 (1 MiB IO), later maps 0x40000000 +0xEE00000 as IO; 720p,
+  display buffers at local offsets 0 and 0x880000, pitch 0x2000.
+
+## Session 2026-12-15: boot progress
+- Guest setjmp/longjmp (0x9FD348/0x9FD46C, used by the GT.VOL decompressor) now map to a host setjmp/longjmp written in naked asm.
+- cellGcm vblank, flip, user and second-V handlers run on a 59.94 Hz vblank thread. The game's 5-vblank wait needed this.
+- Recompiler: the jump-table bound now uses the cmplwi on the index register (fixed the switch at 0x2EA408).
+- cellSaveData (Auto/Fixed/List Load2/Save2) is implemented in runtime/savedata.cpp and stores saves in data/savedata/<dir>/.
+- SPURS custom workloads are in runtime/wkl.inc:
+  - The policy module 0xF35480 runs in the SPU interpreter with the SPURS kernel context at LS 0x100.
+  - readyCount lives in guest CellSpurs memory (spurs+wid), and the PM decrements it with getllar/putllc.
+- SPU interpreter: added interrupts (IE flag on bi*/iret, vector at LS 0) and DMA list stall-and-notify (ch25/ch26). The PM relies on both.
+- Result: the main loop runs at about 43 frames/s. From about frame 600 on, each frame has 110 begin/end, 93 drawArrays, 2 clears, 21 fragment programs and 16 textures, always the same, which looks like a static screen (logo/title?) waiting for input.
+- Next: an RSX renderer (D3D11/Vulkan) with vertex/fragment program translation, then cellPad input.
+
+## Session 2026-12-15 (b): what the static screen is
+- Added runtime/pad.cpp: cellPad (1 connected DS3 on port 0) read from the host keyboard via GetAsyncKeyState
+  (arrows=dpad, Z/Enter=cross, X/Backspace=circle, A=square, S=triangle, Q/E=L1/R1, 1/3=L2/R2, Space=start, Tab=select, IJKL=left stick).
+  build.sh now also makes a user32 import lib.
+- gcm.cpp dumps the textures bound to unit 0 during frame 700 (tex_NN.bin in the cwd). Findings: a 1920x1080 A8R8G8B8 linear
+  render target is sampled by the last draws of each frame (composite/post pass; empty because RSX is null); small main-memory
+  textures decode fine (a 46x46 navigation-arrow icon, a 32x52 lavender gradient).
+- The game decrypts GT.VOL entries itself (~125 chunked reads at startup); no format reversing needed to boot.
+- Main loop: PPU thread 0x17 runs FUN_006722a0 per frame (vtable frame loop at 0x689a10). It has a state machine at obj+0x198:
+  state 0 waits until FUN_00960ee8() (= byte at (*(0x1021d70-0x8000 table))->+0x2c, i.e. guest 0x119B53C) becomes nonzero, calls a
+  vfunc, state 1 then after 9.9 s calls FUN_00bcef7c(-1). The flag is never written in our runs -> something the game expects from the
+  system (callback / async job completion) never fires. Next: find the writer of 0x119B53C (xref the class ctor 0xA62DA8 / 0x95C3D8).
+- Pad bug found+fixed: the game's CellPadInfo uses CELL_MAX_PADS=127 arrays (vendor_id@+12, product_id@+0x10A, status@+0x208), not 7.
+  After the fix the game calls cellPadGetData/GetCapabilityInfo/InfoPressMode every frame (~2700 calls/45 s).
+- The 'ready' flag at guest 0x119B53C is really an EXIT request: forcing it to 1 makes the game call sys_process_exit. Not a boot gate.
+- An autopress.txt file in the working dir makes pad.cpp tap Start+Cross every 2 s (no effect on the screen yet; frame stats unchanged:
+  93 drawArrays, 16 textures, 21 shader programs per frame, 127 GT.VOL opens total).
+- Remaining stubs worth checking as the reason the screen never advances: cellSysutilCheckCallback (no events ever delivered),
+  cellGameDataCheckCreate2, sceNp*, cellNetCtl*, cellAudio*. Real renderer is still needed to see anything.
+
+## Session 2026-12-15 (c): first pixels
+- runtime/window.cpp: GDI window (1280x720) presenting the current display buffer. runtime/rsx_soft.inc (included by gcm.cpp): software RSX -
+  NV40 vertex program interpreter (layout verified against the game's 4xDP4 MVP shader), NV40 fragment program interpreter (subset; layout
+  verified on `MOV o,f[COL0]`), A8R8G8B8/R5G6B5/B8/DXT1/3/5 textures (linear+swizzled, nearest), blending, clears, quads/polygons/strips/fans.
+- The game double-buffers display buffers at local offsets 0 and 0x880000 (1920x1080 surface, pitch 0x2000, viewport 1280x720) and renders straight into them.
+- Screen at flip 900 (screenshots/boot_screen.png): dark title bar, one title line, 3 light-blue text lines, two buttons - a text dialog.
+  Text draws (FP 0x03EFED01, TEX with UN coords) sample a 1920x1080 A8R8G8B8 texture at local 0x1100000 that is ALWAYS ZERO:
+  nothing renders to it (surface colA only alternates 0 / 0x880000), no RSX transfer methods are issued (checked), and only 8 SPURS jobs ever
+  run (all at boot). So whatever fills this text layer (SPU workload 0-3? PPU?) never runs. Workloads 0-3 never get readyCount; only wl 4 does.
+- Next: find what produces the 0x1100000 layer. Ideas: find the code that sets texture offset 0x01100000 (cellGcmSetTexture caller) and who
+  writes the buffer; check SPURS workloads 0-3 trigger (they use PM 0xF35480; data 0x40017B00/0x4001FB80/0x40027C00/0x4005AD00).
+- CORRECTION to the above: 0x1100000 is the DEPTH BUFFER (zeta offset 0x214 = 0x01100000, pitch 0x21C = 0x2000), not a text layer. The text-area
+  draws (FP 0x03EFED01: TEX with coords = f[TEX0].zw, UN) sample the depth buffer as an A8R8G8B8 texture. Nothing writes it because depth
+  clear/test/write were not implemented; soft_clear_zs() now implements the clear (ZSTENCIL value @0x1D8C) but the picture did not change, so the
+  glyph shapes must come from elsewhere (stale texture state? other texture units? FP decode of the TEX/MAD pair is still unverified).
+- Debug tools added: rt_watch_range(ea,size) in runtime.cpp (reports first 6 guest writes with host RIP/stack).
+- Still missing for a real port: depth test/write, correct text path, cellAudio, savedata/game-data check, a GPU backend, asset browser/format work
+  for GT.VOL / TV.DAT, SPU text/physics work (only boot-time jobs run), real input device handling beyond keyboard.
+
+## Session 2026-12-15 (d): text atlas, game data, dialog
+- Glyph draws (FP 0x03EFED01) use vertex tex coords spaced 50 texels apart (cells 2..45, 52..95, ...) = a font atlas, 1920x1080 UN ARGB8 at local
+  0x1100000 (which is ALSO the zeta offset). rt_watch_range proves nothing ever writes that memory (trap validated on the display buffer).
+  The game imports no cellFont*, so it rasterizes glyphs itself; the code that fills the atlas (PPU or SPU job) is not producing output.
+- CORRECTION: "only 8 SPURS jobs run" was wrong - g_trace_jobs just limits printing to the first 8. Jobs may run all along.
+- cellGameDataCheckCreate2 is now implemented (calls the game callback with a new, empty game-data dir): no visible change.
+- ELF strings: install_condition=need_nothing, boot_from=gamedata, startInstall/checkInstall/createGameData (PDIEXT::MGameDataUtil) - the game
+  has an install/game-data flow; the dialog may belong to it. Pressing Start/Cross (autopress.txt) does not dismiss the dialog.
+- Next ideas: trace SPU job binaries that write to EA 0xC1100000 or any DMA put to RSX local; log SPU DMA PUT destinations > 0xC0000000;
+  find the glyph rasterizer (search code for the 50-texel cell constant / 0x2C=44 glyph size); check cellSysutil callback events (none are
+  delivered: cellSysutilCheckCallback always returns with no events) - the dialog may wait for a sysutil event.
+- Pad fixes: digital1 bits are SELECT=1 L3=2 R3=4 START=8 UP=0x10 RIGHT=0x20 DOWN=0x40 LEFT=0x80; pressure order is RIGHT,LEFT,UP,DOWN,TRI,CIR,CRO,SQU,L1,R1,L2,R2.
+  Still no change in the dialog with autopress on. No SPU DMA ever targets RSX local memory (logged). Glyph atlas producer still unknown.
+
+## Session 2026-12-15 (e): the game reacts to input
+- ROOT CAUSE of "pad ignored": the game only accepts pad data when (button[1]>>4)&0xF == 7 (pad code) and (button[1]&0xF)*2 is the data length
+  (0x18 = 24 words with sensors). pad.cpp now sets button[1]=0x007C. With autopress.txt present the game now leaves the dialog: the screen cycles
+  dialog (93 draws) -> black fade (2-3 draws) -> dialog ... while FS opens stay at 127 (no new assets loaded).
+- The dialog is almost certainly the TRC auto-save notice: strings in guest memory "This game supports the auto-save feature. / Please do not
+  turn off the system while the HDD access / indicator flashes during the saving process." (3 lines = 3 light-blue lines). The in-game string table
+  (mem dump at 0x40E2A939..0x40E2D200 area) also has: install/patch prompts, "Create game data on the HDD.", save/load messages, ranking errors.
+- cellGameDataCheckCreate2 now invokes the game callback; it answers CBRESULT_OK_CANCEL (1) = game data is fine, nothing to create.
+- Next: after OK the game fades to black and returns to the dialog; find what it waits for next (title-screen assets? a sysutil/np event? SPU work).
+
+## (f) Save-data loop fixed: AutoLoad2 must run funcStat even with no data
+- Caller of cellSaveDataAutoLoad2 is FUN_00938fe0 (lr 0x009390B4); result is stored at obj+0x70, thread wrapper FUN_0093d2f8.
+- With the old shortcut (return 0x8002B410 NODATA without callbacks) the game re-ran AutoLoad2 in a fresh thread
+  (with a new memory container each time, syscalls 341/342) 46+ times and kept falling back to the notice screen.
+- Now funcStat is always called (isNewData=1). The game answers CBRESULT -4 (ERR_NODATA) itself, we return the
+  matching error, and the retry loop is gone: exactly 1 AutoLoad2 call.
+- Result: frame 600+ now has 256 draws / 26 textures (was 93 / 16): a full text screen (title, paragraphs, 2 buttons).
+  Screenshot: screenshots/frame900_v2.png. Text glyphs are still smeared blocks (atlas problem unchanged).
+- Dump converter note: display dumps use pitch 0x2000, 1280x720, big-endian ARGB.
+- Tools: tools/ghidra_scripts/XrefsTo.java (does not find imports: they have no names; use the [SAVE] caller lr log instead).
+
+## (g) Terms screen passed; next crash = null C++ locale facet
+- The 256-draw screen is "SUPPLEMENTAL TERMS FOR GRAN TURISMO 5 PROLOGUE" (Accept / Decline). Default focus is
+  the wrong button: Cross alone opens an "are you sure you wish to exit" dialog (323 draws). Right + Cross accepts.
+  pad.cpp autopress now cycles Right, Cross, Circle, Left, Cross, Circle (2 s slots) when autopress.txt exists.
+- After accepting, the game loads more GT.VOL chunks (131 opens), then dies:
+  `unresolved indirect call to 0 from lr 00848F88` in FUN_00848ed0 (virtual call, object param_1 == NULL).
+  Backtrace (new, printed by the crash handler): 008A4EF0 00880864 00881278 00882008 008A0AE8 007C92F8 ...
+  Caller FUN_008807d8 gets the object from FUN_00a0fd68(iVar9) where iVar9 = *(*(stream+0x3c)+8) + (id-1)*4.
+  That looks like std::locale/use_facet (facet table entry empty), i.e. an iostream or string formatting call.
+  Next: check which facet id is empty and why (static init of std::locale, or a stubbed HLE returning 0).
+
+## (h) Past the terms screen: no crash, menu-like screen reached (screenshots/frame_next.png)
+- Crash 1 (null object at 0x848F88) was the game's own back() on a null entry after cellHttpUtilFormUrlEncode,
+  which was a stub that left the output buffer unwritten. Now implemented in savedata.cpp (percent-encoding, NUL, *required).
+- Crash 2 (indirect call to 0x65A300): jump-table size misdetected. The bound check compares a masked copy
+  (rlwinm r0,r9,0,24,31) of the index register; ppurecomp.find_jump_table now follows such copies (aliases).
+  Table at 0x659D40 has 29 entries (was 2). Regenerated gen/ (this also removed all the temporary [T349]/[FACET]/[848ED0] traces).
+  Stats after regen: 244 jump tables, 434 unresolved bctr, 1 unresolved call, 4826 illegal-opcode sites.
+- Full build needed after regen: `sh build.sh` (not --skip-gen). New debug option: `--wrange=<hex ea>` (writers of 0x40 bytes).
+- Crash handler now prints a guest backtrace (PPC64 slots: chain at +4, LR at +0x14 of the 64-bit slots).
+- Result: 987 flips in 150 s with no crash; frame 900: 353 draws, 48 textures. Screen: top bar, 3 centered text lines,
+  7 labels along the bottom (a menu), glyphs still smeared blocks (glyph atlas at 0x1100000 never written).
+
+## (i) Text rendering investigation (VecFont) and renderer additions
+- Fonts: the game has a vector font system (N7PDIFONT::*, "VecFont", "VecFont_TST", "VecFont_Masked", /font/vec/%s.vec,
+  vecfont_shaders.bin). No cellFont import. Glyph cells are 54x54 texels in a 1920x1080 A8R8G8B8 UN LN texture at local 0x1100000
+  (= the main surface's zeta offset). Text draws are quads sampling that texture (FP 0x03EFED01 / 0x03EFF001).
+- Write trap on the real address 0xC1100000 (--wrange=C1100000): with my depth clear disabled (nozs.txt) NOTHING ever writes
+  it. So the glyph raster pass never runs, or runs through a path my renderer drops.
+- The six 256-wide offscreen targets (colA 0x03B80000 + n*0x7FFC00 step) are only cleared, never drawn to.
+- Draw method census (cumulative): ARRAY_ELEMENT16 (0x1800) x2255, ARRAY_ELEMENT32 (0x1804) x451, BEGIN_END x75408,
+  DRAW_ARRAYS x36006, DRAW_INDEX (0x1824) x0. Immediate-mode elements were unhandled; now collected between BEGIN and END and drawn.
+- Renderer additions: depth test/write (Z24S8 only, 0xA6C func, 0xA70 mask, 0xA74 enable), color mask 0x324 (0 = depth-only),
+  nodepth.txt / nozs.txt switch files for experiments, [PIX]/[TARGET]/[TEXUSE]/[STATE]/[DMETH] debug lines.
+- Input: autopress is now frame driven (every 90 flips: slot 0 = Right, slot 1 = Cross), repeatable between runs.
+- Still unexplained: who should fill the 0x1100000 atlas. Candidates: a draw type my renderer drops, or an SPU/PPU job
+  that never ran (workloads 1..3 are registered but nothing wakes them).
+
+## (j) The game does issue 2D-engine (subchannel) commands (earlier "none" was wrong)
+- Every other flip from ~1286 on: 0x6184/0x6188 = FEED0000 (DMA objects), 0x630C = 0x0F8FF680 (dest offset), 0x6300 = 0xB (format),
+  0x6304 = 0x10001000 (pitches), then 0xA304 = 0x14, 0xA308/0xA30C = 0x00010004, 0xA400/0xA404/0xA408 = 0x40A0, 0xA40C = 0x3F80,
+  followed by a second set with 0xA304 = 0xC and zero payloads. Not yet decoded; these are small (16x? sized) and may be label/notify
+  style writes rather than the glyph atlas. Logged with `[2D]` lines (first 700 events).
+- Next: decode these against the NV3062/NV3089/NV309E register layout and implement transfers (NV0039 M2MF, NV3089 scaled image).
+
+## (k) Hang after pressing Cross on the 7-label menu (black screen, 1 draw/frame)
+- Input script: autopress.txt is now a button script, one char per 30 flips (R,L,U,D right/left/up/down, C cross, O circle, S start, N none),
+  and it only starts once a frame with >= 200 begin/end pairs (the terms screen) has been seen. Script that works:
+  `NNRNNCNNNNNCNCNC...`: terms -> notice dialog -> 7-label menu (frame ~900, 353 draws, 48 textures).
+- After Cross on the menu the screen goes black (frame: 1 draw, clear only) and the game stops reading GT.VOL (153 opens total).
+- Thread dump at exit: main thread (0x01000000) is in sys_cond_wait inside FUN_0015b110 (waits for a flag at obj+0xC4), called via
+  0015B210 <- 0015D928 <- 007E7370 <- 007E75B8 <- 0082AB18 <- 00898FF8 <- 00881278 <- 00882008 <- 008A0AE8 (same UI path as the old facet crash).
+  Pool workers (PDI threads, function 0x9614C8: lock, wait on cond, run job, signal) are all idle in cond waits; one pool worker (tid 0x1C,
+  cond 0x12CA) is never signalled; the manager (tid 0x17) joins PDI threads (FUN_00961750 = shutdown: clear flag +0x21, signal, join).
+- Kernel debug aids added: [JOIN] (caller + target), [COND] wait/signal traces for selected ids, [SC] syscall trace for tids 0x17/0x1C.
+- Open question: which thread should set the flag the main thread waits on (a loader job that is never started or never finishes).
+
+## (l) Hang analysis, round 2
+- FUN_0015B110 posts a named request ("boot", then "arcade") to the mode thread (tid 0x17, "PDI:1000000:40a88510"), signals cond at obj+0xAC and
+  waits on obj+0x98 for the reply. "boot" returns; "arcade" never gets its reply. Nobody ever writes obj+0xC4 (watched, zero writes).
+- tid 0x17 does handle "arcade": it opens GT.VOL, reads 0xB1F2 bytes at 0x60525000, then a zero-length read, then ping-pongs with a loader worker (tid 0x0C).
+- New tool: `--trace=<tid hex>` (call ring buffer, PPU_TRACE emitted by ppurecomp.py at every function entry; dumped at --time timeout).
+  Last calls of tid 0x17 end in a destructor/teardown chain (0x66A250 -> pool shutdown 0x961750), i.e. the arcade-mode object is torn down
+  right after the zero-length read, without the reply to main being sent. Suspect: the zero-length GT.VOL read / decrypt result is treated as failure.
+- Next: check what the game expects from the 0xB1F2 header chunk at GT.VOL+0x60525000 (decrypted by game code) and the cellFs read return values.
+
+## (m) Arcade entered: cond-var fix + FIFO sync fix (2026-12-15)
+- ROOT CAUSE of the "arcade" hang: kernel.cpp cond vars used a token counter, so a thread that signalled and then
+  immediately waited on the same cond (pool shutdown FUN_00961750: lock, clear +0x21, signal, wait, unlock, join)
+  consumed its own wake-up; the worker (FUN_009614C8) never woke and the join hung forever.
+  cond_wait/cond_signal now keep a FIFO of waiting tids with per-waiter woken flags (signal marks one existing
+  waiter, signal_all marks all, signal_to (syscall 110) targets r4). [COND] logging is off by default now.
+- Next crash: RSX "get outside IO map". The FIFO CALLed into the per-frame scratch ring (sub-lists + inline vertex
+  data), but the PPU had already overwritten it with a later frame. Fix: cellGcmSetFlipImmediate now waits (up to 2 s)
+  until the RSX thread has drained the FIFO (get == put) before reporting the flip. The FIFO decoder keeps a 16-entry
+  history and dumps build_calltgt.bin / build_caller.bin on the first out-of-map get.
+- Result: after Cross on the menu the game loads ~210 GT.VOL chunks, the mode thread (tid 0x17) runs the arcade
+  frame loop (0x11CED8 update -> 0x11A6A0 wait), and SPURS workloads 0 and 1 run real SPU code for the first time
+  (5 SPUs each, ~40-130 M instructions). Main thread waiting in FUN_0015B110 for the "arcade" reply is expected
+  (the reply comes when the mode ends).
+- Open: frames stop being submitted ~flip 1150 during arcade loading. Workload 1 SPUs mostly sit in an atomic
+  poll loop with decrementer back-off (LS 0x4540-0x4630, called from 0x15340): idle workers waiting for a task.
+  Find what the loading code waits on (which task/queue should feed workload 1; check atomic GETLLAR/PUTLLC and the
+  lock-line reservation-lost event in spu.cpp). LS dumps of busy SPUs are written on --time timeout as ls_w<wid>_<n>.bin.
+- Autopress is timing-sensitive: some runs open the "exit?" dialog instead of accepting (~1 in 3). Re-run if
+  frame 600 shows 323 draws.
+
+## (n) 2026-12-15 — VecFont text, FP constant patching, menus
+Text now renders correctly (terms screen, welcome text, bottom menu, credits, captions).
+Fixes in runtime/rsx_soft.inc / gcm.cpp:
+- Stencil test/ops implemented (Z24S8 stencil byte at zoff+y*zp+x*4+3, two-sided). VecFont rasterises glyphs with
+  stencil INVERT fans into zeta 0x1100000, then samples it as ARGB8 with remap 0xAAFF (B = stencil).
+- Texture ctl1 remap (g_tex[u][4]) applied in tex_sample.
+- Blend regs are 0x310 enable / 0x314 sfactor / 0x318 dfactor (were off by one slot); alpha test 0x304/0x308/0x30C.
+- Blend factor args: both factors take (src, srcA, dst, dstA). Swapped dst args erased earlier glyphs.
+- FP: separate fp16 H register file (R[64+n]); output H0 unless SHADER_CONTROL(0x1D60)&0x40; R[] must be 128 wide.
+- FP: texcoord inputs f4..f11 = vertex outputs 7..14 (mix(7+k)); w0 bit30 = no-dest (cc-only) write.
+- Draw batching across DRAW_ARRAYS within one BEGIN/END (fans keep pivot); top-left fill rule.
+- Constant vertex attribute methods (0x1500/0x1880/0x1940/0x1900/0x1980/0x1E40) mapped into 0x1C00 regs.
+- NV3062 (0x6184..0x630C) + NV308A image-from-CPU (0xA304/0xA308/0xA400+) implemented: the game patches
+  fragment-program constants in place with tiny 4x1 Y32 uploads to the FP area (0x0F8FF680 etc). Without it all
+  FP literals were stale (lighting/exposure = 0).
+State: autopress reaches main menu -> Dealerships (ACURA, ...). 3D/photo passes render into a 4x-SSAA ARGB8 target at
+local 0x1980000 (sfmt 0x3148, pitch 0x2800, 2560x1440 phys, zeta 0x2A80000) but NOTHING ever resolves it to the display:
+no draw samples it, no NV3089 blit. Likely gated on SPU work (SPURS workload idle, see (m)). Software shading of that
+target costs ~2 s/frame (2.3M px) -> need a real GPU backend for speed.
+Debug probes left but disabled: [2D], [FRAME], draw_state_log in soft_draw; [HDRUSE]/[HDRSURF] capped.
+Screens: screenshots/text10_0600.png (terms), text10_0900.png (welcome+menu), last112.png (dealerships).
+
+## (o) 2026-12-15 — tooling, immediate-mode vertices, scene composite
+- Tooling: `--ff=N`, `--capture=N` + `--replay=file.cap` (a frame re-renders offline in ~0.1-0.3 s),
+  `--hits=N` (per-function entry counts from flip N -> hits.bin; `python tools/hits.py hits.bin [other.bin]`),
+  Ghidra exports in ghidra_export/ (calls, datarefs, strrefs, full decompile of 37,708 functions),
+  `tools/stubmap.py` -> ghidra_export/stubs.txt (import stub address -> library function).
+- Capture writer bug: WriteFile on uncommitted guest pages failed and truncated the file. Now 64 KB chunks, zero-fill.
+- cellSpursCreateJobChain re-created at the same ea (17x) added new entries while find_chain returned the first
+  (stale, "running") one -> KickJobChain did nothing. Now reuses the slot (shuts down the old chain first).
+- SPURS workloads 0-3 idle is normal in menus: [RCS] log shows only wid 4 is signalled
+  (0x0093C3B0 <- 0x00637130). Workload task-push functions are 0x0097B0F4..0x0097B56C (called through the TOC).
+- ROOT CAUSE of the never-composited 4xAA scene: the downsampler PDIScene (0x009A01F8, called 38x) and many 2D
+  quads draw in IMMEDIATE MODE (VERTEX_DATA*_M methods between BEGIN/END, no arrays). The runtime only stored these
+  as constant attributes. Now: inside BEGIN/END the write that completes attribute 0 (0x1508/0x1884/0x1940/0x1900/
+  0x1984/0x1E40/0x1C0C) snapshots all 16 attributes as a vertex; END draws them (rsx_soft g_imm/g_imm_on).
+  Result: the legal/copyright screen (DXT1 image, screenshots/legal_imm.png), the cursor sprite, and the HDR scene
+  resolve ([HDRUSE] unit 0 off 01980000 rect 0A0002D0 fp 0F8FF681) now reach the display.
+- Open: the resolved 3D background (Altstadt menu scene) shows colour-gradient tiles (screenshots/live132.png) —
+  scene shading/textures wrong. Debug with a capture of a 3D frame (~flip 320) + --replay.
+- Swizzled render targets (SURFACE_FORMAT type 2, e.g. sfmt 08090248 = 512x256) are now written with swz_off
+  (rsx_soft surf_off) in draws and clears.
+- Replay bisect: `--replay=x.cap --upto=K` stops after the K-th BEGIN_END(0) and dumps replay_tgt.bin + display.
+  frame0700.cap (texdump2): draw 103 (HDR resolve) is correct; draw 117 (fp 057306C1: depth-of-field, decodes
+  depth from tex0 = zeta 0x02A80000 RGB-packed, then 6x TXL tex2 = 0x04300000 with LOD H1.w, plus tex1 = 16x16
+  noise sampled at f0 = WPOS) turns the screen into colour-gradient tiles. NEXT: check TXL (explicit-LOD) handling,
+  the f0/WPOS input, and sampling a Z24S8 depth buffer as A8R8G8B8 (depth bytes order) in the soft renderer.
+
+## (p) 2026-12-16 — 3D renders; FPS counter; renderer ~4.3x faster
+- 3D was broken by a stack of renderer gaps, all fixed: TXL/TXB/TXD missing; half-float (type 3) vertex attrs read as 0;
+  primitive restart (0x1DAC/0x1DB0) unimplemented; AA surfaces not rasterized at sample resolution; FP condition codes,
+  KIL predicate, compare ops, dst scale missing; FP programs truncated at 64 words; 0*inf must be 0; tex8/tex9 inputs
+  (VP o15/o6); VP constant index was masked to 8 bits; VP condition codes / ARL missing.
+- Main menu (Ahrweiler) and Dealership (Ford GT, Focus ST) render.
+- Perf: 12-thread banded rasterizer + 8-wide AVX2 fragment interpreter + gcm.cpp at -O3. Replay of frame 780:
+  ~625 ms -> ~145 ms, output identical. Live: 3D menu 2-4 -> 10-12 fps, 2D ~33 -> ~44 fps.
+- Tools: `--replay=x.cap --dstat=1` per-draw stats + [PROF] timing; [FPS] log line and on-screen counter;
+  remote.txt "<seq> <key>" presses a pad key in a running game; play.bat runs with keyboard input (cwd work/play).
+- Open: 60 fps needs a GPU (D3D11) backend with NV40->HLSL shader translation; CPU shading is the limit.
+  Visual bugs: cyan patch in the Ahrweiler sky, stray outline by the lamp sign, cars very dark in Dealership.
+  Race not reached yet. remote.txt presses still auto-repeat at low fps (untested after the 1-flip change).
+
+## (q) 2026-12-16: D3D11 renderer
+- recomp/gpu/gpu.cpp -> build/gt5p_gpu.dll (mingw g++, built by build.sh), loaded at runtime; `--soft` = old CPU renderer.
+  NV40 vertex AND fragment programs are translated to HLSL (compiled blobs cached in build/shadercache). The CPU only
+  fetches vertex attributes. Surfaces stay on the GPU; display buffer is read back at flip; depth/stencil sampled as
+  ARGB is emulated (text is stencil-then-cover and samples Z24S8).
+- Measured live: 2D screens 40-100 fps, 3D menu 20-24 fps (was 4-6). In 3D the RSX thread is idle ~76% (self-jump park
+  included, see [RPROF]): the renderer is no longer the limit, the game side is. Next: SPU recompilation
+  (workload 1 runs ~9e9 interpreted instructions per SPU in 120 s).
+- Pitfall: timeBeginPeriod(1) shortens any timeout counted in Sleep(1) calls (semaphore acquire did -> FIFO desync).
+- External reference (MIT): github.com/MormonFTP-hub/gt5-recomp = playable full-GT5 port, same engine, ps3recomp-based.
+  Worth reading before doing races/SPU/audio: GT5/scripts/lift_spu_jobs.py, joblist.py, audio*.py, GT5/patches/ps3recomp.patch.
+  github.com/sp00nznet/GT5P = a GT5 Prologue ps3recomp port, pre-alpha (no frame yet); see its docs/progress.md
+  (setjmp/longjmp patch, switch targets the lifter misses).
+
+
+## r. SPU recompiler + 60 fps (2026-12-16)
+- 3D menu went 24 fps -> 60 fps (Ryzen 5 7500F). With `--cores=4`: 48-60 fps (same fast CPU, so only an approximation
+  of a low-end PC; no test on real weak hardware yet).
+- What mattered, in order: SIMD shufb (was ~40% of SPU time); AOT basic-block SPU recompiler (tools/spugen.py);
+  QPC for the vblank thread and kwait deadlines (GetTickCount64 has 15.6 ms granularity); PPU job-wait loop
+  f_009798A8 yields (patched by build.sh); SPU idle polling backs off (spu_idle_poll), with Sleep(1) only under 8
+  logical CPUs - on 12 the Sleep(1) costs ~12 fps, on 4 its absence costs ~25.
+- Do not cap SPU threads per workload below 5: some jobs contain a 5-SPU barrier.
+- One 4-core run desynced the FIFO (stale word parsed as a jump outside the IO map) and froze at 0 fps. The RSX thread
+  now resumes at put in that case. This is a recovery; the race that produces it is not root-caused.
+- Only boot + 3D menu are measured. Races not tested; new scenes will hit unrecorded SPU blocks (interpreted).
+
+## (s) 2026-12-16: lamp-sign outline, draw-49 state
+
+- Replayed `frame0780.cap` (from texdump) to draw 49: first draw into the HDR target 0x01980000 (2560x720). Its state: blend off,
+  alpha test off, depth test on (zt=1, zw=1), colour mask 0x01010101, two textures (tex0 2048x2048 fmt 0x0C8829, tex1 1024x1024 fmt 0x0B8629),
+  111 triangles, 85 verts. Draw 101 (display copy) only passes the HDR result through, so the outline is already present at draw 49.
+- Forcing depth off for draw 49 leaves the lamp stroke unchanged. It does reveal geometry at the left and right edges that the depth
+  test currently hides, so draw 49's depth state (or the depth contents it tests against) needs a closer look. Not yet explained.
+- Replay logs, the draw-state log and the depth switch were temporary. gpu.cpp and gt5p_gpu.dll are back to their original state.
+- Still open: the cause of the lamp stroke; the cyan Ahrweiler sky patch; the dark dealership cars (not captured yet).
+- Roadmap (PORT_ROADMAP.md) updated: SPURS chains run, menus and some races render, D3D11 renderer active.
+
+## (t) 2026-12-16 — races render; one-command test loop
+Fixes:
+- Clears ignored the scissor: the mirror-rect depth clear wiped the main view -> black 3D view in races (gpu.cpp, rsx_soft.inc).
+- FP DIV (op 58) is vector / src1.x, was splatting x; FP abs modifier is bit 29 only for src0, bit 18 for src1/src2 (bits 28-30
+  of the later words are the result scale) -> black bands / checker patterns on asphalt. Both renderers.
+- VP output register 0x1F means "no output"; it was written to o15.
+- D3D11 renderer had no face culling (0x183C enable, 0x1830 face): back faces drew over guardrails -> black rails.
+- Atomics: stwcx/stdcx and PUTLLC/GETLLAR/DMA puts share a lock + per-line version counters (race-Start freeze on a job-queue
+  counter). Races have started repeatedly since; cause inferred, not proven.
+Tooling: tools/race.py (boot -> race, ~1 min), tools/check.py (7-capture regression, ~3 s), tools/ui.py (screen mapping).
+Open:
+- 2P Battle split-screen race: 3D view black, HUD fine.
+- Dark checker pattern seen on the asphalt in some live High Speed Ring frames (bend, 16th place); not in frame2232.
+- No audio at all (cellAudio stubbed). D3D-only culling: --soft still draws back faces.
+
+## (u) 2026-12-16 — audio
+- runtime/audio.cpp implements cellAudio: a time-critical host thread is the "hardware" (256 frames / 5.33 ms), downmixes running
+  ports to stereo, advances the read index, pushes to the notify event queues (kernel_queue_by_key). Output through waveOut.
+- The game mixes only 2 blocks ahead of the read index; we play 10 blocks behind it (53 ms) to absorb SPU jitter.
+- First version produced 60-75% empty blocks. Not a clock or wake-up problem: sgx-audio-thr waits for ~16 SPURS jobs per block and
+  those were too slow. Fixes: (1) AOT-recorded the audio job code, (2) crt.cpp memset was a byte loop and every job clears a 256 KB
+  LS, (3) last-hit cache for AOT variants at a pc, (4) after 160 interpreted instructions spu_run looks for the next block — unrolled
+  DSP code is longer than one recorded block and used to stay interpreted until the next branch. Result: ~0.3% empty blocks racing.
+- Enabling audio reached new code: ppurecomp.py find_jump_table under-counted a 33-entry table at 0x4E3114 (crash 004E32CC); it
+  now extends bound-based tables by scanning entries.
+- A loudness check does not catch chopped audio; use wavstat.py's dropout percentage and the spectrogram.
+- Not done: cellAdec/cellDmux (movies, GT-TV), surround output (downmixed), cellAudioOutGetConfiguration/GetDeviceInfo are stubs.
+
+
+## (v) 2026-12-16 — static SPU lifting (idea from the GT5 port)
+- Every SPU program is inside EMAIN.elf and starts with four `ila $r2` (as GT5's scripts/spu_jobs_from_eboot.py finds them):
+  14 SPURS job/policy images at 0xECDD80..0xF28200 and 4 Wws jobs (0xC0DEC0DE at +0x20) at 0x1014800..0x1050380.
+  LS bases measured against recorded blocks: jobs 0x3000, Wws 0x4000, policy module (0xF25480, workloads 0-3) 0xA00.
+  Sizes: the game stores {guest addr, size} pairs at 0x1057DCC.. (and 0x1010BB0/0x1012178); Wws text size at +0x14.
+- tools/spustatic.py: linear sweep + branch targets + return points + in-image code-address words -> 21,734 blocks.
+  It reproduces 4,819 of the 4,861 blocks recorded live (99%) with no run. gen_spu now has 21,260 blocks (build +~5 s).
+- Race (race.py --cap 70 --rec): 0 interpreted misses. Audio silent blocks 3.4% vs 53% with the recorded-only set in the same
+  race; fps 54.9 vs 53.0 (one other static run gave 42.5: race fps varies a lot run to run). check.py: all 7 frames same.
+- Backup of the recorded-only store: recomp/data/spublocks.bin.prestatic.
+
+## (w) 2026-12-16 — audio output to the right device; movies scoped
+- User reported no sound on their headset. The game's audio itself is fine (race wav: menu music from ~11 s). Output used
+  waveOut on WAVE_MAPPER, opened once, no logging. The machine's default device is "FxSound Speakers" (a virtual FxSound
+  device that forwards elsewhere); the headset jack is "Haut-parleurs (Realtek(R) Audio)".
+- audio.cpp now uses WASAPI shared mode (vtable COM calls, no SDK; AUTOCONVERTPCM 48k s16 stereo, 100 ms buffer), checks
+  the default device once a second and reopens on change or error, logs all playback devices. `--audio=<substring>` picks a
+  device (play.bat: `set AUDIO=Realtek`). `--waveout` = old path. Backup: runtime/audio.cpp.prewasapi.
+- Movies: driven by the adhoc menu scripts (MMovieFace/MMoviePS3, CONFIG_MOVIE_ROOT "/movie/%s/" inside GT.VOL, GT-TV
+  "/gttv_bd" in TV.DAT). Boot + race never call cellPamf/Dmux/Vdec/Adec (all unhandled -> return 0). Porting needs FFmpeg
+  shared DLLs (only static ffmpeg.exe is installed) and the reference port's codec code (patch lines 54-3440, 6259+).
+- Movie hunt (ui.py): idling at the title plays a real-time attract replay (no codec calls). Options has no movie entry.
+  GT-TV (main menu, 2nd icon) asks for a PSN sign-in and stops at "You did not sign in" — it needs sceNp/NetCtl stubs that
+  report signed-in plus the GT-TV catalogue from the old servers. So movie decoders alone play nothing in this build; parked.
+  FFmpeg 9.1 shared DLLs + headers are in tools/dl/ffmpeg/x/ (gyan.dev, downloaded with user OK). Reference codec sources
+  (upstream ps3recomp @4e8f3ca + GT5 patch) were rebuilt in the session scratchpad only.
+- Visible render bugs seen on the way (all reproducible with ui.py): race frames heavily overexposed (sky and rails blown
+  white, screenshots/race.png); large pitch-black areas on road/walls in the Daytona attract replay; magenta/pink
+  reflections on the C4 in the Kyoto menu; dark Ahrweiler title scene with the car apparently floating.
+- tools/ui.py now starts the game with --mute --wav (+GT5P_ARGS).
+
+## x. Race overexposure fixed: texture sRGB gamma + SHADER_PACKER sRGB output (2026-12-16)
+- Cause: texture gamma bits (0x1A08+0x20*u = g_tex[u][2], bits 20-23: R,G,B,A) were ignored, and so was
+  NV4097_SET_SHADER_PACKER (0x1FEC, nonzero = encode fragment output to sRGB; the game toggles it 1/0 per frame).
+  Per RPCS3: gamma applies after the remap, only to formats 0x81-0x88, 0x8B, 0x8D-0x8F, 0x97, 0x9D, 0x9E (format & ~0x60),
+  never to depth/X16/float formats. Texture gamma alone made frames very dark; with the output encode they are correct.
+- GPU (gpu.cpp): rmap() decodes s2l per channel from rm>>16; cbuffer field `srgb` (C struct S.pad) = g_reg[0x1FEC/4]!=0,
+  PS applies l2s. Soft (rsx_soft.inc): g_s2l table + tex_gamma(), l2s at the rasterizer output (no libm: f_exp2/f_log2).
+- check.py: 5 of 7 frames changed, all better (Daytona walls no longer black, Fuji/High Speed Ring sky blue). Re-blessed.
+- Soft renderer race replay: colours right, but black triangles in the sky (soft-only; GPU fine). Not investigated.
+- Also this session: NV3089 scaled-image blit (0xC100-0xC43F, [SIFM]), --upto=K / --dstat=1 / --dumploc, tools/upto.py,
+  GT5P_HLSL (dump HLSL), GT5P_KDUMP=<fp hex> (log FP constants), gpu_sync() readback.
+- BUT live race after the fix (race.py --cap 12, cockpit view at High Speed Ring, flip 3872): still blown out to white,
+  same in GPU replay of that capture (screenshots/race_live_replay.png). The bumper-cam race.cap from before is correct.
+  So a second cause remains, likely auto-exposure: the exposure value comes from the previous frames' luminance
+  (downsample -> readback by CPU/SPU), which a one-frame replay inherits from captured state. Next: find where the
+  exposure constant feeding the composite (HDR*k + bloom) comes from, and whether our luminance readback is wrong.
+
+## y. Auto-exposure trace (2026-12-16)
+- Chain per race frame: draw "702" fp 0F8FFD41 = HDR scene (local 0x01980000) * COL0 (immediate-mode attr 3) -> 128x64 at
+  local 0x04300000; fp 057319C1 / 057317C1 reduce it to 16x8 at 0x043A0000 (row 80 of that surface); NV3089 SIFM copies
+  that 16x8 block to main memory (IO 0x00E02240) for the CPU; composite fp 0F8FF181 = lerp of 2 horizontal samples * K[11]
+  (=5,5,5). No exposure term in post: exposure is applied in the scene itself.
+- Logs added: [LUMV] (attrs of the 0F8FFD41 draws, every 60 flips), [SIFMPX] (16x8 block avg of byte 2 *100, every 60
+  flips), REPLAY "stopped after" line now prints stencil regs 0x328-0x348, zeta and z test.
+- Good frames (Daytona, Fuji, 2nd live race): luminance weight COL0 ~ (0.80, 0.83, 0.94), block avg ~52/255 and stable
+  (live: ramps 3 -> 52 over ~2 s after race start, then flat). Looks right on screen.
+- Bad frame (Citroen C4 cockpit, High Speed Ring, flip 3872, capture since overwritten): COL0 = grey 0.101 and block
+  values <= 26/255 -> the game keeps exposure high -> white. Stencil not involved (single luminance draw).
+  Cause of the 0.101 weight NOT found. Next: reproduce (race.py picks the car the game offers; that run got the C4),
+  keep the capture under another name, and trace who writes COL0 for the luminance draw (game code / SPU).
+
+## z. 2026-12-16 — XInput gamepad
+- runtime/pad.cpp reads the first connected XInput controller (xinput1_4.dll, loaded at run time; rescans once a second
+  when none is connected) on top of the keyboard. A cross, B circle, X square, Y triangle, LB/RB L1/R1, sticks (dead zone
+  2500), LS/RS L3/R3, Start/Back. Triggers: RT -> Cross pressure (gas), LT -> Square pressure (brake), GT5P's default
+  scheme; `--padmap=ps3` sends them to R2/L2. cellPadSetActDirect -> XInputSetState (rumble).
+- Verified only that the build boots to a race (race.py --cap 12). Not tested with a physical controller.
+
+## (aa) 2026-12-16 — finish-list session (TODO.md)
+- Pad: no physical controller on this PC, so pad.cpp reads a virtual XInput state from xinput.txt in the cwd
+  ("buttons lt rt lx ly rx ry"); ui.py steps `X=0,0,255,-32768,0,0,0:3` / `X=off:1`. Verified in a race: RT gas, LT brake,
+  analog steering, Start pause / B resume, Back = change view. Rumble never fired: cellPadGetCapabilityInfo reported 1;
+  the game gates cellPadSetActDirect on bit 0x10 (FUN_00933248). Now 0x13 -> [RUMBLE] log lines, motors driven.
+  race.py/ui.py delete a leftover xinput.txt (held RT = held Cross, race.py could not press anything).
+- Cockpit overexposure (blocked): the luminance draw (fp 0F8FFD41) VS is o1 = v3, v3 not supplied inline, so the weight is the
+  attr-3 register, last set to 26/255 (0x3DD0D0D2) for draw 460 (a fill into the 128x64 luminance target) and inherited.
+  Exterior views inherit ~0.8-1.0 from HUD colours. Tried: COL0=1 when output mask lacks diffuse (draw does output it: no
+  effect; GT5P_NODIFF), latching the last array vertex into the attribute registers after array draws (`--latch=1`, breaks
+  Ahrweiler/Kyoto menus), tracing the emitter FUN_009a1bb8 (only writes attr 3 with per-vertex colours). Not found what the
+  real hardware does differently. Tools added: replay `--dlog=1` (per draw: target, fp, blend, stencil, attr3), `--dlogm=K`
+  (every method of draw K), GT5P_TDBG=<fp> (texture/VS binding of that FP), VS dumps tagged `// vp <key>`.
+- gpu.cpp: PS cbuffer S was 336 bytes; growing the struct overran the mapped buffer. Now 352.
+- 2P Battle split screen: both halves render (fixed by the scissor-limited clears of section t). race.py `--menu` stops on the
+  main menu; 2P from there: `ui.py R:2 C:4 C:4 C:4 C:4 C:3 R:1.5 C:3 C:3 C:4 C:4 C:4` (track, P1 car+options, P2 car+options, Start, OK).
+- Magenta = gpu.cpp's fallback for texture formats it did not decode (only B8/R5G6B5/ARGB8/DXT were). Seen: 0x9E D8R8G8B8 (64x64
+  noise texture of the road-marker quads, fp 05731501, tinted by a game-set colour) and 0xB0 linear DEPTH24_D8 (menu blur
+  passes: red smears in Kyoto/My Page captures). mem_texture now decodes every RSX format to RGBA8 (16-bit, D8/D1 variants,
+  G8B8/HILO, X16/Y16X16, half/float, depth as raw bytes). [TEXFMT] logs any format still unsupported. GT5P_TEXDUMP=<ea> dumps a
+  texture's raw bytes + the state of the draw using it.
+
+## (ab) 2026-12-16 — alpha-to-coverage, items 5-7
+- Dealership (Acura lot, NSX showroom) renders normally now; the dark cars were fixed by the (aa) texture formats.
+- Ahrweiler cyan patch = backdrop billboard (draw 69, fp 071FADC1, alpha = tex1.y) drawn opaque. The draw sets AA control
+  0x1D7C = 0xFFFF0011: bit 4 = alpha-to-coverage on the 4x target (sfmt 0x3148). gpu.cpp now emulates it (afunc 8: ordered
+  2x2 alpha threshold) when blend is off and the target is multisampled; also brings back catch fences and grandstand rails
+  (frame7882 Daytona, HSR). GT5P_NOA2C=1 turns it off. Lamp-sign outline gone with it.
+- Pitfall hit: an edit that cut the rest of the `S.afunc = ...` line dropped S.aref/S.out32/S.pad (sRGB output) -> every 3D
+  scene dark and high-contrast, live and replay. Debug helpers added: GT5P_TEXWHITE=<unit>, GT5P_OLDFMT, TDBG prints ctl0.
+- HSR asphalt: remaining light/dark tiles also appear in --soft; draws 534/535 (fp 0BB61FC1) differ only in attr 14.x (0/1)
+  and the per-tile u3 map (same mean). Treated as game data.
+
+## (ac) 2026-12-16 — menu modes, offline network (items 8, 11)
+- Reached with ui.py: Arcade (single race, Time Trial, Drift Trial), Event C-1 (race, restart, exit, replay, Save Replay), Replay
+  theater, Garage, Options, Dealerships, Save. Restart reloads the save (attract screen first; R leaves it). race.py waits 55 s for
+  the tip dialog and otherwise walks the menu (saved game). Event classes B/A/S are locked by the game until Class C trophies.
+- GT-TV hung in an invisible wait: it calls cellNetCtlNetStartDialogLoadAsync and waits for sysutil event 0x0802. gcm.cpp now has
+  real cellSysutilRegister/Unregister/CheckCallback (events queued, delivered on the CheckCallback thread), NetStart Load posts
+  LOADED+FINISHED, Unload writes result DIALOG_CANCELED (0x80130190) and posts UNLOADED. NetCtlGetState -> Disconnected,
+  GetInfo -> NOT_CONNECTED, sceNpManagerGetStatus -> OFFLINE (-1) (all were stubs leaving stack garbage).
+- Item 10 part: cellAudioOutGetConfiguration/GetDeviceInfo/GetState return one LPCM 2ch 48 kHz device.
+- ui.py presses are sometimes dropped or land late while the menu animates: wait >= 2.5 s between menu moves.
+
+## (ad) 2026-12-17: shader stalls, display readback, movies, window/ini
+- Shader cache key skipped the per-run `// fp <offset>` line (821 recompiles per race before). Uncached shaders now compile on
+  2 worker threads (gpu_async, off in --replay/--capture so check.py stays exact); the draw is skipped until ready. No 0-fps stalls.
+- Race fps 36-45 -> 58-60: gpu_flip read the display surface back synchronously (Map waited for the whole GPU frame).
+  Now surf_readback_async: CopyResource to staging at flip, written to guest memory at a later flip with MAP_FLAG_DO_NOT_WAIT.
+  One sync readback per frame remains (~2.6 ms, a render target the game samples as a texture).
+- Movies: no offline path plays video (GT-TV is online-only); Pamf/Dmux/Vdec/Adec open calls return their error codes.
+- gt5p.ini next to the exe: key=1 -> --key, 0 -> --nokey, else --key=value (runtime.cpp rt_cmdline). Alt+Enter/F11 borderless,
+  F9 vsync, resizable letterboxed window, --scale, --fullscreen, --novsync, --nofps. --play without --time runs until closed.
+- Item 10: after the shader fixes wavstat over boot+menu+race = 0.7% silent 5 ms blocks (was ~1-3% with stalls).
+- 4-core FIFO desync root cause: the game releases a parked RSX (jump-to-self) with an SPU put that overwrites the jump with new
+  commands. spu.cpp only wrote the jump word last when it was the transfer's first word; logs show it mid-transfer
+  (+0x3888 of a 0x4000-byte put). A plain memcpy let the RSX thread read the new header before its arguments when the copy was
+  preempted (likely with 4 cores). dma_one now scans IO-mapped puts for self-jumps (gcm_fifo_offset, EA->IO table) and stores them last.
+- race.py: `--track N` (Track Select, moves to HSR by its name label, then N x Right), `--soak S` (hold gas, 30 s checks for exit or a
+  frozen picture, soak_NN.png every 150 s), RACE_DIR=racetest2 for a second game. A 2-lap Arcade race ends after ~3 min; the soak
+  then continues through results and the replay.
+- Second half of the desync (seen once in a 4-core soak after the fix above: header 009D207F read from unwritten words): a
+  command buffer over 16 KB arrives as several puts/list elements, so releasing the jump at the end of the first one lets the RSX
+  run into the next one before it lands. Releases are now queued per SPU (t.rel_*) and stored at list end, on a tag-status read
+  (ch 24) or before any non-PUT MFC command. Not yet confirmed by a full 4-core race (later 4-core runs hit the load stall below).
+- Async display readback: under load (4 cores, two games) MAP_FLAG_DO_NOT_WAIT never succeeded -> picture never updated.
+  Flush after the staging copy; after 2 misses the Map waits. Shader workers run at normal priority (below-normal could starve).
+- Open (blocked): with --cores=4 the Daytona race load sometimes never finishes (2 of 4 runs; black 1920x1080 frames, ~550
+  draws/frame, SPUs mostly halted, one job chain thread polling in SPU job b96, no shader compiles pending, 277% of 400% CPU).
+  A good 4-core run loads in ~130 s and races at 47-58 fps. The [FS] 0x900-byte reads at 10/s are the music stream, not the load.
+- --play: the GPU DLL prints nothing (quiet(): [GPROF], logf_); runtime prints only [FPS]/[CRASH]; no dumps.
+
+## (ae) 2026-12-17 — ideas taken from gt5-recomp
+- gt5-recomp changelog (v0.1.4x): GT5's exposure sample (16x8 copy) was read from the first surface in the list that covers that
+  memory, an older taller surface from an earlier screen, so exposure followed a frozen patch. gpu.cpp sub-rect texture path
+  (the `(f & 0x20)` copy from a covering surface) had the same first-match loop; it now takes the covering surface with the
+  highest `stamp` (drawn last). check.py: all frames same; race.py --cap 12 (bumper view) exposure fine. NOT yet confirmed on the
+  cockpit-view overexposure (TODO 2): needs a cockpit race (C4 at High Speed Ring) to compare. Backup: gpu/gpu.cpp.prestale.
+- Not yet ported: few-core spin->nap (gt5-recomp: <=8 logical CPUs, yielding threads nap 50 us on a waitable timer; command
+  walker woken by SPU put) for the --cores=4 load hang (TODO 9).
+- Few-core nap ported (kernel.cpp rt_yield: <=8 logical CPUs -> 50 us timer nap instead of Sleep(0); used in SPU channel waits, RSX get waits,
+  ppu_spin_wait, sys yield). check.py unchanged; --cores=4 HSR race fine. --cores=4 Daytona (race.py --track 1): 3 of 3 runs still never
+  reach the HUD (game.log: 1920x1080 clip, music-stream FS reads only, flips continue) -> the Daytona 4-core load hang is NOT fixed by this.
+- pad.cpp remote.txt: key 'E' = Select (change view). drive.py racetest x "E:6" 4 -> screenshots. Repro of overexposure with the (ae) surface fix
+  in place: first Select press after the race start (screenshots/cockpit1.png, a trackside/TV-style camera with the dials) is blown out
+  (white grandstands, bloom), the next view (bumper, cockpit2.png) is exposed fine. So TODO 2 is not the surface-order bug; it is view
+  specific. Next: capture that frame (racetest/capture.txt) and run replay --dlog=1 on the luminance draw fp 0F8FFD41.
+- Overexposure follow-up: cockpit1.png was 3.4 s after the race start, i.e. inside the auto-exposure ramp (NOTES y: 3 -> 52 over ~2 s); the same
+  view at ~5 s (bad1.png, capture racetest/bad_view.cap flip 8642) is exposed normally and its luminance draw weight a3 = (0.80,0.83,0.94).
+  So no persistent overexposure reproduced in this car/track; TODO 2 (C4 cockpit at HSR, weight 0.101) still needs that exact car.
+- NV0039 memory-to-memory copy (subchannel 1, methods 0x2184..0x2328, trigger 0x2328 buffer notify) added to gcm.cpp from gt5-recomp
+  (their fix for wrong track textures after GT5's texture-heap defrag). [M2MF] log lines show use; none fired in an HSR Arcade race
+  (boot + menus + race), so GT5P may only use it on some tracks/loads. Backup gcm.cpp.prem2mf.
+- MISTAKE: `rm -f racetest/frame*.cap` deleted the check.py captures racetest/frame2572, frame7882, frame2232, frame_hsr20. check.py now uses
+  racetest/race, cockpit, bad_view (baselines re-saved from the 2026-12-17 build). Never glob-delete caps again.
+- Not applicable / not taken from gt5-recomp: launcher, DLSS/FSR/SMAA/frame generation, texture packs, mods, Linux/Vulkan, GT5-only camera/HUD
+  features. Possible later: per-worker SPURS wake signals (-6% CPU, +4% fps on 4 cores).
+
+## (ae) 2026-12-17 — vertical supersampling of the race scene
+- The race scene target is 2x MSAA horizontal only (surface fmt 0x3148, clip 1280x1080 -> 2560x1080), so near-horizontal edges
+  (fence wires, rails, bridge) were stair-stepped. gpu.cpp now renders that target at 2560x2160 (Surf.vs = 2, g_ssy; vs_of() when AA bits == 3).
+  Guest-visible behaviour is unchanged: surf_bytes/readback/initial upload use h/vs (every vs-th row), texture sampling of the surface
+  uses surf_hg() (game texel height), and the game's own downsample pass bilinear-averages each row pair for free.
+  GT5P_NOSSY=1 turns it off (A/B). Measured: no fps change in race.py runs (40 fps both, capture/logging overhead). check.py baseline re-blessed.
+- release/gt5p_gpu.dll still the old build: copy recomp/build/gt5p_gpu.dll there in item 15.

@@ -1,0 +1,17 @@
+build/
+obj/
+gen/
+gen_spu/
+*.log
+*.bin
+*.cap
+__pycache__/
+shadercache/
+data/
+*.exe
+*.dll
+*.pre*
+*.prejt
+*.cpuvp
+*.hd
+*.interp
