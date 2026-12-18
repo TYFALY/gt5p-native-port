@@ -531,3 +531,51 @@ Open:
   uses surf_hg() (game texel height), and the game's own downsample pass bilinear-averages each row pair for free.
   GT5P_NOSSY=1 turns it off (A/B). Measured: no fps change in race.py runs (40 fps both, capture/logging overhead). check.py baseline re-blessed.
 - release/gt5p_gpu.dll still the old build: copy recomp/build/gt5p_gpu.dll there in item 15.
+
+## (af) 2026-12-18 — depth-only passes, partial sync readback, faster vertex fetch
+- **Black Race Mode / "slow Arcade load" fixed.** Depth-only passes (shadow map: surface target 0x220 = 0, colour offset 0,
+  pitch 0x40; also 0x05732680.. linear pitch-64 cascades) were given real colour surfaces. Offset 0 is display buffer 0, so the
+  pass replaced its surface and in async (play) mode buffer 0 stayed black: race.py saw black last.bin (flips%20 -> buffer 0) and
+  waited ~150 s. gpu.cpp `target_surface()`: target 0 or linear pitch <= 64 -> scratch RGBA8 target (`null_surface`, never read back).
+  Swizzled targets keep their pitch-64 surface (a pitch-only rule dropped the glare in bad_view). Boot -> driving now ~55 s.
+- **gpu_sync partial readback**: the game reads a 16x8 auto-exposure block out of the 2048x2156 scene target at 0x04300000 every frame;
+  each read used to copy the whole surface back. `surf_readback_rows` copies only the touched rows (linear, no async copy pending,
+  < 1/4 of the height). Pixel-identical on race.cap. Readback 262 ms -> ~170 ms per 2 s.
+- **Vertex fetch**: rsx_soft.inc decodes attributes once per draw (`attr_setup`/`fetch_fast`, attribute-outer loop); pool from 4096 verts.
+- Race FPS (logging + capture on): 37.5 -> ~56. Remaining CPU hog: job-chain SPU thread (audio mixer chain, ~90% of a core).
+- gcm.cpp: M2MF copies sync the GPU source range first; `--capasync=1` keeps async readback on while capturing.
+- Tools: race.py `--film` (screenshots/film_SSS.png every 3 s), `RACE_PRESS_BLACK`; tools/rp.py <cap> <png> replays one capture; prof.py `-a`.
+- All diagnostics of (ae)/(af) removed (JOBPROF, LONGWAIT, SPINW, RDY, FS timing, FLIPDBG, SURFCMP, LASTDBG). Baselines re-blessed.
+
+## (ag) My Page black sky panels: alpha-to-coverage without MSAA (2026-12-18)
+- Symptom: in the My Page / attract Kyoto (Shorenin) scenes, big straight-edged black quads covered the sky, with trees drawn over them.
+- Cause: tree-card draws (fp ...0901, ...07c1, ...0601 variants) set AA control 0x1D7C = ffff0010 — alpha-to-coverage bit on, AA enable
+  bit 0 off, single-sample target (0x208 = 0x148), no blend, no alpha test. Their shader outputs rgb premultiplied by texture alpha,
+  so transparent texels became opaque black. gpu.cpp only emulated A2C when bit 0 and an AA surface format were both set.
+- Fix (gpu.cpp, next to the existing A2C dither): A2C bit without multisampling -> alpha test >= 0.5 (one sample's coverage).
+  GT5P_NOA2C=1 disables both paths for A/B. check.py: all 7 frames same; attract loop filmed clean.
+- How it was found (menu captures do not replay faithfully, so all live): forcing the sky texture magenta left the panels black
+  (something drew over the sky), then skipping draws by FP in two parallel runs (racetest + racetest2) isolated the group.
+  The per-FP debug switches (skip / magenta / no-z) and the per-draw log were temporary and removed; gpu.cpp.skydebug keeps them.
+- Also this session: rsx_soft.inc per-draw buffers are growable (draw_reserve, VirtualAlloc; was a fixed 64K-index cap),
+  g_bat 2M, gcm.cpp g_el 256K, build/kernel32.def gained VirtualFree; gpu.cpp logs "[GPU] draw too big" instead of dropping silently.
+
+## (ah) Audio SPU job chain: register-local SPU blocks, block-check cache (2026-12-18)
+- The "audio mixer" thread (job chain 0, ea 0x400B9B80) is paced by audio: 18 jobs per 5.33 ms block (3375 jobs/s), ~800 M SPU
+  instructions/s of real DSP (blocks b324/b96/b294: fm/fa/fma/shufb loops). It used ~97% of a core in a race (prof.py).
+- Generated blocks (tools/spugen.py) now copy the registers they touch into a local `SPUReg rf[128]` and write back the
+  ones they may write on exit (`out:` label; before g_ops calls for channel/stop ops). spu_ops.inc ops take `SPU_RFA`
+  (`, SPUReg* rf` under SPU_LOCAL_REGS, nothing for the interpreter). For the compiler to keep rf in host registers:
+  float ops use SSE intrinsics (fma/fms/fnms -> _mm_fmadd/fmsub/fnmadd: the scalar versions were already contracted to FMA,
+  so results are unchanged), ls_load/ls_store one 16-byte pshufb, and gen_ctrl (cbd/chd/cwd/cdd...) builds its mask with
+  vector compares instead of a runtime-indexed byte store (that one store had kept the whole array on the stack).
+- spu_run: per-thread cache `t.bcache[pc>>2] = {def, epoch}`. A block checked once is not re-compared against LS until the
+  epoch changes: spu_init_thread, or a write into [code_lo, code_hi) by stq*, DMA get or getllar (spu_ls_written).
+- Check: differential test of all 187 inlined ops, old vs new, interpreter and local-register forms, 37,400 random cases,
+  0 mismatches (scratch optest: includes spu_ops.inc.preregs and the new spu_ops.inc in namespaces; g++ needs
+  -ffp-contract=fast to match clang's FMA contraction). check.py: all 7 frames same.
+- Result (race, prof 105 s): audio chain thread 97% -> 63% of a core, of which a third is now waiting (busy ~42%).
+  DSP blocks 40% -> 20% of the thread, spu_run 15% -> 7%. Job rate and instruction rate unchanged. Silent 5 ms audio blocks
+  1.3-1.6% -> 0.2%. SPURS workload threads (b80) also use the new blocks.
+- Backups: spu_ops.inc.preregs, tools/spugen.py.preregs, spu.cpp.prebc, spu.h.prebc. Temporary [JOBRATE] log removed.
+- Left (not looked into): dma_one ~4% of the thread; memset of the 256 KB LS per job ~1%.

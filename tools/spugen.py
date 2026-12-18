@@ -31,30 +31,52 @@ UNCOND = {'op_br', 'op_bra', 'op_brsl', 'op_brasl', 'op_bi', 'op_bisl', 'op_bisl
 EXT = {'op_stop', 'op_stopd', 'op_rdch', 'op_wrch', 'op_rchcnt'}
 HALT = {'op_heq', 'op_hgt', 'op_hlgt', 'op_heqi', 'op_hgti', 'op_hlgti'}
 PCREL = {'op_lqr', 'op_stqr'}
+RRR = {'op_selb', 'op_shufb', 'op_mpya', 'op_fnms', 'op_fma', 'op_fms'}
+NOWRITE = {'op_stqd', 'op_stqa', 'op_stqr', 'op_stqx', 'op_br', 'op_bra', 'op_brz', 'op_brnz', 'op_brhz', 'op_brhnz', 'op_bi',
+           'op_biz', 'op_binz', 'op_bihz', 'op_bihnz', 'op_iret', 'op_hint', 'op_nop', 'op_wrch', 'op_stop', 'op_stopd'} | HALT
+INLINE = set(re.findall(r'(?:SPUOP void|(?:[WHBFD]|FC|DC)_(?:IMM|RR|RRT|RI7)\()\s*(op_\w+)', open(os.path.join(root, 'runtime', 'spu_ops.inc')).read()))
+# Registers live in a local array rf for the whole block (and its loop), so the compiler keeps them in host registers.
+# Loads: every field that may name a register (unused ones are dead and vanish). Written back on exit: rt (rt4 for RRR) of
+# every instruction that may write one. Ops not defined inline (channels, stop) go through g_ops on t.gpr: synced around them.
 def emit(k, pc, code):
     ws = struct.unpack('>%dI' % (len(code) // 4), code)
-    out = [f'static uint32_t b{k}(SPUThread& t) {{', '    uint32_t n = 0;', 'top:']
+    rd, wr = set(), set()
+    for w in ws:
+        name = ops[w >> 21]
+        if name in RRR: rd |= {w & 127, (w >> 7) & 127, (w >> 14) & 127, (w >> 21) & 127}; wr.add((w >> 21) & 127)
+        else:
+            rd |= {w & 127, (w >> 7) & 127, (w >> 14) & 127}
+            if name not in NOWRITE: wr.add(w & 127)
+    wr &= rd
+    load = ' '.join(f'rf[{r}] = t.gpr[{r}];' for r in sorted(rd))
+    wb = ' '.join(f't.gpr[{r}] = rf[{r}];' for r in sorted(wr))
+    out = [f'static uint32_t b{k}(SPUThread& t) {{', '    SPUReg rf[128];', '    ' + load, '    uint32_t n = 0;', 'top:']
     ended = False
     for i, w in enumerate(ws):
         a = pc + 4 * i; nx = (a + 4) & 0x3FFFC; name = ops[w >> 21]; W = f'0x{w:08X}u'
         if name in COND or name in UNCOND or name in EXT:
-            call = f'g_ops[{w >> 21}](t, {W});' if name in EXT else f'{name}(t, {W});'
-            out.append(f'    t.pc = 0x{a:X}; t.npc = 0x{a + 4:X}; {call}')
+            if name in EXT:   # always the last instruction of a block: write back, run it on t.gpr, leave without a second write-back
+                out.append(f'    {wb} t.pc = 0x{a:X}; t.npc = 0x{a + 4:X}; g_ops[{w >> 21}](t, {W});')
+                out.append(f'    n += {i + 1}; t.pc = t.npc & 0x3FFFC; return n;'); ended = True; break
+            out.append(f'    t.pc = 0x{a:X}; t.npc = 0x{a + 4:X}; {name}(t, rf, {W});')
             rel = None
             if name in ('op_br', 'op_brz', 'op_brnz', 'op_brhz', 'op_brhnz'):
                 v = (w >> 7) & 0xFFFF; v -= 0x10000 if v & 0x8000 else 0; rel = (a + 4 * v) & 0x3FFFC
             loop = f'if (t.npc == 0x{pc:X} && n < 200000 && !t.stop_request && !t.ie) goto top; ' if rel == pc else ''
             if name in COND:
-                out.append(f'    if (t.npc != 0x{a + 4:X}) {{ n += {i + 1}; {loop}t.pc = t.npc & 0x3FFFC; return n; }}')
+                out.append(f'    if (t.npc != 0x{a + 4:X}) {{ n += {i + 1}; {loop}t.pc = t.npc & 0x3FFFC; goto out; }}')
             else:
-                out.append(f'    n += {i + 1}; {loop}t.pc = t.npc & 0x3FFFC; return n;'); ended = True
+                out.append(f'    n += {i + 1}; {loop}t.pc = t.npc & 0x3FFFC; goto out;'); ended = True
+        elif name not in INLINE:
+            out.append(f'    {wb} t.pc = 0x{a:X}; t.npc = 0x{nx:X}; g_ops[{w >> 21}](t, {W}); {load}')
         elif name in PCREL:
-            out.append(f'    t.pc = 0x{a:X}; {name}(t, {W});')
+            out.append(f'    t.pc = 0x{a:X}; {name}(t, rf, {W});')
         elif name in HALT:
-            out.append(f'    t.pc = 0x{a:X}; {name}(t, {W}); if (t.stop_request) {{ t.pc = 0x{nx:X}; return n + {i + 1}; }}')
+            out.append(f'    t.pc = 0x{a:X}; {name}(t, rf, {W}); if (t.stop_request) {{ t.pc = 0x{nx:X}; n += {i + 1}; goto out; }}')
         else:
-            out.append(f'    {name}(t, {W});')
-    if not ended: out.append(f'    t.pc = 0x{(pc + len(code)) & 0x3FFFC:X}; return n + {len(ws)};')
+            out.append(f'    {name}(t, rf, {W});')
+    if not ended: out.append(f'    t.pc = 0x{(pc + len(code)) & 0x3FFFC:X}; n += {len(ws)};')
+    out += ['out:', f'    {wb}', '    return n;']
     out.append('}')
     le = struct.unpack('<%dI' % len(ws), code)
     out.append(f'static const uint32_t c{k}[] = {{' + ','.join(f'0x{x:X}u' for x in le) + '};')
@@ -69,7 +91,7 @@ def write(path, text):
     if os.path.exists(path) and open(path).read() == text: return
     open(path, 'w').write(text)
 for f, p in enumerate(parts):
-    o = ['#include "spu.h"', '#include "runtime.h"', '#include <immintrin.h>',
+    o = ['#define SPU_LOCAL_REGS', '#include "spu.h"', '#include "runtime.h"', '#include <immintrin.h>',
          'typedef void (*SpuOp)(SPUThread& t, uint32_t w);', 'extern SpuOp g_ops[2048];', '#include "spu_ops.inc"']
     for k, (pc, code) in enumerate(p): o.append(emit(k, pc, code))
     o.append(f'extern "C" const SpuBlockDef spu_blocks_{f}[] = {{')

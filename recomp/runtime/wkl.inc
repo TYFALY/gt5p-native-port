@@ -149,7 +149,6 @@ static void h_GetWorkloadInfo(PPUContext& c, uint8_t* m) {
     c.r[3] = 0;
 }
 static void h_ReadyCountStore(PPUContext& c, uint8_t* m) {
-    SLock l;
     Workload* w = wkl_get((uint32_t)c.r[3], (uint32_t)c.r[4]);
     if (!w) { c.r[3] = 0x80410805; return; }
     uint32_t v = (uint32_t)c.r[5]; atom_lock(); __atomic_store_n(m + w->spurs + w->wid, (uint8_t)(v > 255 ? 255 : v), __ATOMIC_RELEASE); ++*line_ver(w->spurs); atom_unlock();

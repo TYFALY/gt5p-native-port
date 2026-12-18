@@ -388,7 +388,11 @@ static void draw_tri(const SV& a, const SV& b, const SV& c, int band, int nb) {
     if (nb8) shade();
 }
 // ---- worker pool: every worker walks the whole triangle list in order and owns interleaved 4-row bands, so per-pixel order is kept
-static uint32_t g_tris[3 * 131072], g_ntris; static const SV* g_tri_vs;
+// per-draw buffers grow with the largest draw seen: a fixed 64K-index cap silently cut off the tail of big meshes
+// (the My Page photo backdrops are single draws of > 64K indices: their last panels came out black)
+extern "C" __declspec(dllimport) int WINAPI VirtualFree(void*, size_t, DWORD);
+static void* big_alloc(void* old, size_t bytes) { if (old) VirtualFree(old, 0, 0x8000 /* MEM_RELEASE */); return VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); }
+static uint32_t* g_tris; static uint32_t g_ntris, g_tcap; static const SV* g_tri_vs;
 static SRWLOCK g_pool_lk; static CONDITION_VARIABLE g_pool_go, g_pool_done; static uint32_t g_pool_gen; static int g_pool_left, g_pool_n;
 static void (*g_pool_job)(int band, int nb);
 static void run_band(int band, int nb) { for (uint32_t t = 0; t < g_ntris; t++) draw_tri(g_tri_vs[g_tris[3 * t]], g_tri_vs[g_tris[3 * t + 1]], g_tri_vs[g_tris[3 * t + 2]], band, nb); }
@@ -423,10 +427,48 @@ static bool shade_vertex(uint32_t idx, SV* sv) {
     return true;
 }
 // GPU path: each distinct index is fetched once; the vertex program itself runs on the GPU
-static uint32_t g_vmap[65536], g_vuniq[65536], g_nuniq, g_amask; static V4* g_vjob_out;
+static uint32_t *g_vmap, *g_vuniq, g_nuniq, g_amask; static V4* g_vjob_out;
+static SV* g_dvs; static bool* g_dok; static uint32_t g_vcap;
+static void draw_reserve(uint32_t n) {   // room for n indices: n shaded vertices, n unique slots, n triangles (strips/fans make n - 2)
+    if (n <= g_vcap) return;
+    uint32_t c = 65536; while (c < n) c <<= 1;
+    g_dvs = (SV*)big_alloc(g_dvs, (size_t)c * sizeof(SV)); g_dok = (bool*)big_alloc(g_dok, c);
+    g_vmap = (uint32_t*)big_alloc(g_vmap, (size_t)c * 4); g_vuniq = (uint32_t*)big_alloc(g_vuniq, (size_t)c * 4);
+    g_tris = (uint32_t*)big_alloc(g_tris, (size_t)c * 12); g_tcap = c; g_vcap = c;
+    { static int nl; if (c > 65536 && nl++ < 6) { rt_print("[DRAW] per-draw buffers grown to "); rt_print_dec(c); rt_print(" indices\n"); } }
+}
+// per-draw attribute state, decoded once instead of per vertex and attribute (fetch_attr re-read the registers and
+// translated the IO address for every component)
+struct AttrSt { const uint8_t* base; uint32_t stride, type, size; V4 def; };
+static AttrSt g_ast[16];
+static void attr_setup() {
+    for (uint32_t m = g_amask; m; m &= m - 1) { int i = __builtin_ctz(m); AttrSt& a = g_ast[i];
+        uint32_t fmt = g_reg[0x1740 / 4 + i]; a.type = fmt & 0xF; a.size = (fmt >> 4) & 0xF; a.stride = fmt >> 8; if (a.size > 4) a.size = 4;
+        a.def = V4{u2f(g_reg[0x1C00 / 4 + i * 4]), u2f(g_reg[0x1C00 / 4 + i * 4 + 1]), u2f(g_reg[0x1C00 / 4 + i * 4 + 2]), u2f(g_reg[0x1C00 / 4 + i * 4 + 3])};
+        uint32_t ea; a.base = (a.size && attr_ea(g_reg[0x1680 / 4 + i], &ea)) ? g_mem + ea : nullptr; }
+}
+static inline V4 fetch_fast(const AttrSt& a, uint32_t idx) {
+    if (!a.base) return a.def;
+    const uint8_t* p = a.base + (size_t)idx * a.stride; float c[4] = {0, 0, 0, 1};
+    switch (a.type) {
+    case 2: for (uint32_t k = 0; k < a.size; k++) { uint32_t u; __builtin_memcpy(&u, p + k * 4, 4); c[k] = u2f(__builtin_bswap32(u)); } break;
+    case 4: for (uint32_t k = 0; k < a.size; k++) c[k] = p[k] * (1.f / 255.f); break;
+    case 1: for (uint32_t k = 0; k < a.size; k++) { uint16_t u; __builtin_memcpy(&u, p + k * 2, 2); c[k] = (int16_t)__builtin_bswap16(u) / 32767.f; } break;
+    case 5: for (uint32_t k = 0; k < a.size; k++) { uint16_t u; __builtin_memcpy(&u, p + k * 2, 2); c[k] = (float)(int16_t)__builtin_bswap16(u); } break;
+    case 7: for (uint32_t k = 0; k < a.size; k++) c[k] = (float)p[k]; break;
+    case 3: for (uint32_t k = 0; k < a.size; k++) { uint32_t hv = ((uint32_t)p[k * 2] << 8) | p[k * 2 + 1], sg = (hv & 0x8000) << 16, ex = (hv >> 10) & 31, mn = hv & 0x3FF;
+            c[k] = ex ? u2f(sg | ((ex + 112) << 23) | (mn << 13)) : (sg ? -1.f : 1.f) * (float)mn * (1.f / 16777216.f); } break;
+    case 6: { uint32_t u = ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
+            c[0] = (float)((int32_t)(u << 21) >> 21) / 1023.f; c[1] = (float)((int32_t)(u << 10) >> 21) / 1023.f; c[2] = (float)((int32_t)u >> 22) / 511.f; } break;
+    default: break;
+    }
+    return V4{c[0], c[1], c[2], c[3]};
+}
 static void vp_job(int part, int np) {
     uint32_t a = (uint32_t)((uint64_t)g_nuniq * part / np), b = (uint32_t)((uint64_t)g_nuniq * (part + 1) / np);
-    for (uint32_t i = a; i < b; i++) for (uint32_t m = g_amask; m; m &= m - 1) { int k = __builtin_ctz(m); g_vjob_out[i * 16 + k] = fetch_attr(k, g_vuniq[i]); }
+    if (g_imm_on) { for (uint32_t i = a; i < b; i++) for (uint32_t m = g_amask; m; m &= m - 1) { int k = __builtin_ctz(m); g_vjob_out[i * 16 + k] = fetch_attr(k, g_vuniq[i]); } return; }
+    for (uint32_t m = g_amask; m; m &= m - 1) { int k = __builtin_ctz(m); const AttrSt& at = g_ast[k];
+        for (uint32_t i = a; i < b; i++) g_vjob_out[i * 16 + k] = fetch_fast(at, g_vuniq[i]); }
 }
 static void shade_gpu(const uint32_t* idx, uint32_t n, V4* out) {
     static uint32_t stamp[1u << 17], slot[1u << 17], gen; gen++; g_nuniq = 0;
@@ -435,8 +477,8 @@ static void shade_gpu(const uint32_t* idx, uint32_t n, V4* out) {
         if (k < (1u << 17) && !g_imm_on) { if (stamp[k] != gen) { stamp[k] = gen; slot[k] = g_nuniq; g_vuniq[g_nuniq++] = k; } g_vmap[i] = slot[k]; }
         else { g_vmap[i] = g_nuniq; g_vuniq[g_nuniq++] = k; }
     }
-    g_amask = p_gpu_vp(); g_vjob_out = out;
-    if (g_nuniq < 2048) vp_job(0, 1); else pool_run(vp_job);
+    g_amask = p_gpu_vp(); g_vjob_out = out; if (!g_imm_on) attr_setup();
+    if (g_nuniq < 4096) vp_job(0, 1); else pool_run(vp_job);
 }
 static bool g_bat_indexed;
 static uint64_t g_prof_vp, g_prof_rs[3];
@@ -447,7 +489,7 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
     { static uint32_t seen[16][3]; static int ns = 0; uint32_t k0 = g_reg[0x210 / 4], k1 = g_reg[0x20C / 4], k2 = g_reg[0x220 / 4]; bool f = false;
       for (int k = 0; k < ns; k++) if (seen[k][0] == k0 && seen[k][1] == k1 && seen[k][2] == k2) f = true;
       if (!f && ns < 16) { seen[ns][0] = k0; seen[ns][1] = k1; seen[ns][2] = k2; ns++; rt_print("[DTGT] draw colA "); rt_print_hex(k0, 8); rt_print(" pitchA "); rt_print_hex(k1, 8); rt_print(" clipW/H "); rt_print_hex(g_reg[0x200 / 4], 8); rt_print("/"); rt_print_hex(g_reg[0x204 / 4], 8); rt_print(" target "); rt_print_hex(k2, 8); rt_print(" colB "); rt_print_hex(g_reg[0x218 / 4], 8); rt_print(" pitchB "); rt_print_hex(g_reg[0x21C / 4], 8); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n"); } }
-    static SV vs[65536]; static bool ok[65536]; if (n > 65536) n = 65536;
+    draw_reserve(n); SV* vs = g_dvs; bool* ok = g_dok;
     { uint32_t fq = g_reg[0x8E4 / 4] & ~3u; if (g_flips >= 900 && fq != 0x03EFED00 && fq != 0x03EFF000 && fq != 0x0F8FFDC0 && false) draw_state_log((n - 1) << 24); }
     { static int hn = 0; for (int u = 0; u < 16; u++) { uint32_t o = g_tex[u][0]; if (o >= 0x1980000 && o < 0x1980000 + 0x2800 * 800 && hn < 20) { hn++; rt_print("[HDRUSE] unit "); rt_print_dec(u); rt_print(" off "); rt_print_hex(o, 8); rt_print(" fmt "); rt_print_hex(g_tex[u][1], 8); rt_print(" rect "); rt_print_hex(g_tex[u][6], 8); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" colA "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" sfmt "); rt_print_hex(g_reg[0x208 / 4], 8); rt_print("\n"); } } }
     { static int hs = 0; if ((g_reg[0x210 / 4] & 0x0FFFFFFF) == 0x1980000 && hs < 3) { hs++; rt_print("[HDRSURF] sfmt "); rt_print_hex(g_reg[0x208 / 4], 8); rt_print(" pitch "); rt_print_hex(g_reg[0x20C / 4], 8); rt_print(" zeta "); rt_print_hex(g_reg[0x214 / 4], 8); rt_print(" clip "); rt_print_hex(g_reg[0x200 / 4], 8); rt_print_hex(g_reg[0x204 / 4], 8); rt_print("\n"); } }
@@ -471,7 +513,7 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
         rt_print(" vpoff "); rt_print_hex(g_reg[0xA20 / 4], 8); rt_print(","); rt_print_hex(g_reg[0xA24 / 4], 8); rt_print(" sc "); rt_print_hex(g_reg[0xA30 / 4], 8); rt_print(","); rt_print_hex(g_reg[0xA34 / 4], 8); rt_print("\n");
         for (uint32_t i = 0; i < n && i < 4; i++) { rt_print("   v"); rt_print_dec(i); rt_print(" ok "); rt_print_dec(ok[i]); rt_print(" x "); rt_print_dec((int)vs[i].x); rt_print(" y "); rt_print_dec((int)vs[i].y); rt_print(" z "); rt_print_hex((uint32_t)(int)(vs[i].z * 1000), 8); rt_print("\n"); } } }
     g_ntris = 0;
-    auto tri = [&](uint32_t i, uint32_t j, uint32_t k) { if (ok[i] && ok[j] && ok[k] && g_ntris < 131072) { uint32_t* q = g_tris + 3 * g_ntris++; q[0] = i; q[1] = j; q[2] = k; } };
+    auto tri = [&](uint32_t i, uint32_t j, uint32_t k) { if (ok[i] && ok[j] && ok[k] && g_ntris < g_tcap) { uint32_t* q = g_tris + 3 * g_ntris++; q[0] = i; q[1] = j; q[2] = k; } };
     // primitive restart (0x1DAC enable, 0x1DB0 index) splits indexed draws into independent segments
     bool rs = !g_imm_on && g_bat_indexed && (g_reg[0x1DAC / 4] & 1); uint32_t ri = g_reg[0x1DB0 / 4];
     for (uint32_t b = 0; b < n;) {
@@ -507,16 +549,16 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
         rt_print("\n"); }
     g_draws_soft++; g_fdraws++; { uint32_t fq = g_reg[0x8E4 / 4]; bool f = false; for (uint32_t k = 0; k < g_nfprog; k++) if (g_fprog[k] == fq) f = true; if (!f && g_nfprog < 8) g_fprog[g_nfprog++] = fq; }
 }
-static uint32_t g_bat[65536], g_nbat;
+static const uint32_t BAT_MAX = 1u << 21; static uint32_t g_bat[BAT_MAX], g_nbat;
 static void soft_flush() { if (g_nbat) soft_draw(g_prim, g_bat, g_nbat); g_nbat = 0; }
 static void soft_draw_arrays(uint32_t arg) {
     uint32_t first = arg & 0xFFFFFF, cnt = (arg >> 24) + 1; g_bat_indexed = false;
-    for (uint32_t i = 0; i < cnt && g_nbat < 65536; i++) g_bat[g_nbat++] = first + i;
+    for (uint32_t i = 0; i < cnt && g_nbat < BAT_MAX; i++) g_bat[g_nbat++] = first + i;
 }
 static void soft_draw_indexed(uint32_t arg) {
     uint32_t first = arg & 0xFFFFFF, cnt = (arg >> 24) + 1;
     g_bat_indexed = true; uint32_t a = g_reg[0x181C / 4], fmt = g_reg[0x1820 / 4]; uint32_t ea = (fmt & 1) ? io_to_ea(a) : RSX_LOCAL + a; if (!ea) return; bool u16 = (fmt >> 4) & 1;
-    for (uint32_t i = 0; i < cnt && g_nbat < 65536; i++) g_bat[g_nbat++] = u16 ? (uint32_t)((g_mem[ea + (first + i) * 2] << 8) | g_mem[ea + (first + i) * 2 + 1]) : ld32(g_mem, ea + (first + i) * 4);
+    for (uint32_t i = 0; i < cnt && g_nbat < BAT_MAX; i++) g_bat[g_nbat++] = u16 ? (uint32_t)((g_mem[ea + (first + i) * 2] << 8) | g_mem[ea + (first + i) * 2 + 1]) : ld32(g_mem, ea + (first + i) * 4);
 }
 static void clear_scissor(uint32_t& cx, uint32_t& cy, uint32_t& cwid, uint32_t& chei) {   // clears are limited by the scissor
     uint32_t sh = g_reg[0x8C0 / 4], sv = g_reg[0x8C4 / 4]; if (!(sh >> 16) || !(sv >> 16)) return;

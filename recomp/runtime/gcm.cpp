@@ -317,7 +317,7 @@ static bool gpu_on() {
         if (h) {
             auto init = (int (*)(uint8_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_init");
             p_gpu_draw = (decltype(p_gpu_draw))GetProcAddress(h, "gpu_draw"); p_gpu_clear = (decltype(p_gpu_clear))GetProcAddress(h, "gpu_clear"); p_gpu_flip = (decltype(p_gpu_flip))GetProcAddress(h, "gpu_flip"); p_gpu_vp = (decltype(p_gpu_vp))GetProcAddress(h, "gpu_vp");
-            if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; g_replay_flip = p_gpu_flip; g_gpu_written = (void (*)(uint32_t))GetProcAddress(h, "gpu_written"); g_gpu_sync = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_sync"); auto as = (void (*)(int))GetProcAddress(h, "gpu_async"); bool off = false; for (const char* p = rt_cmdline(); *p; p++) if (p[0] == '-' && p[1] == '-' && ((p[2] == 'r' && p[3] == 'e' && p[4] == 'p' && p[5] == 'l') || (p[2] == 'c' && p[3] == 'a' && p[4] == 'p' && p[5] == 't'))) off = true; if (as && !off) as(1); }
+            if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; g_replay_flip = p_gpu_flip; g_gpu_written = (void (*)(uint32_t))GetProcAddress(h, "gpu_written"); g_gpu_sync = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_sync"); auto as = (void (*)(int))GetProcAddress(h, "gpu_async"); bool off = false; for (const char* p = rt_cmdline(); *p; p++) if (p[0] == '-' && p[1] == '-' && ((p[2] == 'r' && p[3] == 'e' && p[4] == 'p' && p[5] == 'l') || (p[2] == 'c' && p[3] == 'a' && p[4] == 'p' && p[5] == 't'))) off = true; if (off && cmdline_num("--capasync=")) off = false; if (as && !off) as(1); }
         }
         rt_print(g_gpu ? "[GPU] using D3D11 renderer\n" : "[GPU] using CPU renderer\n");
     }
@@ -330,7 +330,7 @@ static void dbg_attrs() {
 }
 
 
-static uint32_t g_el[4096], g_nel = 0;
+static const uint32_t EL_MAX = 1u << 18; static uint32_t g_el[EL_MAX], g_nel = 0;
 static uint64_t g_prof_sem;
 static void rsx_method(uint32_t method, uint32_t arg) {
     if (g_cap_on && g_cap_n < CAP_MAX) { g_cap_stream[2 * g_cap_n] = method; g_cap_stream[2 * g_cap_n + 1] = arg; g_cap_n++; }
@@ -374,6 +374,9 @@ static void rsx_method(uint32_t method, uint32_t arg) {
               uint32_t o = (uint32_t)(off + line * pitch) + x; return base ? RSX_LOCAL + o : io_to_ea(o); };
           static int nl; if (nl++ < 20) { rt_print("[M2MF] "); rt_print_dec(m_lines); rt_print(" x "); rt_print_hex(m_len, 1); rt_print(" in "); rt_print_hex(m_din, 8); rt_print(":"); rt_print_hex(m_oin, 8); rt_print(" out "); rt_print_hex(m_dout, 8); rt_print(":"); rt_print_hex(m_oout, 8); rt_print(" pitch "); rt_print_hex(m_pin, 8); rt_print("/"); rt_print_hex(m_pout, 8); rt_print(" fmt "); rt_print_hex(m_fmt, 4); rt_print("\n"); }
           bool contig = m_lines == 1 || ((int32_t)m_len == pin && (int32_t)m_len == pout);
+          if (g_gpu_sync && m_lines) {   // the source may be a GPU-rendered surface whose pixels are only on the D3D side
+              uint32_t a = at(sbase, m_oin, 0, pin, 0), b = at(sbase, m_oin, (int64_t)m_lines - 1, pin, 0);
+              if (a && b) { uint32_t lo = a < b ? a : b, hi = (a < b ? b : a) + m_len * istr; g_gpu_sync(lo, hi - lo); } }
           if (istr == 1 && ostr == 1 && contig) {
               uint32_t n = m_len * m_lines, s = at(sbase, m_oin, 0, 0, 0), d = at(dbase, m_oout, 0, 0, 0);
               if (s && d) { __builtin_memmove(g_mem + d, g_mem + s, n); if (g_gpu_written) for (uint32_t pg = d >> 12; pg <= (d + n - 1) >> 12; pg++) g_gpu_written(pg << 12); }
@@ -488,8 +491,8 @@ static void rsx_method(uint32_t method, uint32_t arg) {
                if (g_nimm) { static uint32_t ix[1024]; for (uint32_t i = 0; i < g_nimm; i++) ix[i] = i; g_imm_on = true; soft_draw(g_prim, ix, g_nimm); g_imm_on = false;
                              { static int nl = 0; static uint32_t lf; if ((g_reg[0x8E4 / 4] & ~3u) == 0x0F8FFD40u && (nl < 6 || g_flips >= lf + 60) && nl < 400) { nl++; lf = g_flips; rt_print("[LUMV] flip "); rt_print_dec(g_flips); for (int a = 0; a < 16; a++) { float* v = (float*)&g_imm[0][a * 4]; if (v[0] != 0 || v[1] != 0 || v[2] != 0 || v[3] != 0) { rt_print(" a"); rt_print_dec(a); rt_print("="); for (int k = 0; k < 4; k++) { rt_print(" "); rt_print_dec((int)(v[k] * 1000)); } } } rt_print("\n"); } }
                              static int ni = 0; if (ni++ < 10) { rt_print("[IMM] draw prim "); rt_print_dec(g_prim); rt_print(" verts "); rt_print_dec(g_nimm); rt_print(" colA "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" tex0 "); rt_print_hex(g_tex[0][0], 8); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n"); } g_nimm = 0; } } break;   // SET_BEGIN_END (end flushes immediate-mode elements)
-    case 0x1800: if (g_nel + 2 <= 4096) { g_el[g_nel++] = arg & 0xFFFF; g_el[g_nel++] = arg >> 16; } break;          // ARRAY_ELEMENT16 (two indices)
-    case 0x1804: if (g_nel < 4096) g_el[g_nel++] = arg; break;                                                    // ARRAY_ELEMENT32
+    case 0x1800: if (g_nel + 2 <= EL_MAX) { g_el[g_nel++] = arg & 0xFFFF; g_el[g_nel++] = arg >> 16; } break;          // ARRAY_ELEMENT16 (two indices)
+    case 0x1804: if (g_nel < EL_MAX) g_el[g_nel++] = arg; break;                                                    // ARRAY_ELEMENT32
     case 0x1814: { static uint32_t lc = 0xFFFFFFFF; if (g_reg[0x210 / 4] != lc) { lc = g_reg[0x210 / 4]; rt_print("[SURF] flip "); rt_print_dec(g_flips); rt_print(" colA "); rt_print_hex(lc, 8); rt_print(" fmt "); rt_print_hex(g_reg[0x208 / 4], 8); rt_print(" pitch "); rt_print_hex(g_reg[0x20C / 4], 8); rt_print(" clip "); rt_print_hex(g_reg[0x200 / 4], 8); rt_print("/"); rt_print_hex(g_reg[0x204 / 4], 8); rt_print("\n"); } }
  soft_draw_arrays(arg); g_st_draw++; if (g_flips == 700) { tex_dump_draw(arg); draw_log(arg); } break;                                                // DRAW_ARRAYS
     case 0x1824: soft_draw_indexed(arg); g_st_idx++; break;                                                 // DRAW_INDEX_ARRAY

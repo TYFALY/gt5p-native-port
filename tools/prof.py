@@ -17,7 +17,7 @@ for l in open(sys.argv[1]):
 tot = 0
 for i, (tid, cpu, ms, n) in sorted(T.items(), key=lambda x: -x[1][1]):
     tot += cpu
-    if cpu * 100 < ms * 3: continue
+    if cpu * 100 < ms * 3 and "-a" not in sys.argv: continue
     print(f'thread {i} tid {tid}: {cpu*100/ms:.0f}% of a core')
     for k, v in S[i].most_common(12): print(f'    {v*100/max(n,1):5.1f}  {k}')
 print(f'total {tot*100/ms:.0f}% of a core')

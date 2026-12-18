@@ -39,7 +39,14 @@ struct SPUThread {
     struct { uint32_t cmd, lsa, list, n, i; bool active; } stall[32];
     // FIFO releases (a parked RSX jump overwritten by a put) held back until the commands behind them are written
     uint32_t rel_ea[16], rel_w[16], nrel;
+    // recompiled-block cache: a block checked against the local store stays valid for this epoch. Any write into
+    // [code_lo, code_hi) (store, DMA get, getllar) or a new program (spu_init_thread) starts a new epoch.
+    uint32_t code_epoch, code_lo, code_hi;
+    struct SpuBlockCache* bcache;   // 64K entries, kept across spu_init_thread
 };
+struct SpuBlockCache { const struct SpuBlockDef* def; uint32_t epoch; };
+void spu_code_dirty(SPUThread& t);
+static inline void spu_ls_written(SPUThread& t, uint32_t a, uint32_t size) { if (a < t.code_hi && a + size > t.code_lo) spu_code_dirty(t); }
 
 void spu_init_thread(SPUThread& t);
 // Runs until a stop instruction whose handler returns false, or stop_request. Returns the stop code.

@@ -69,7 +69,7 @@ static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint3
         else __builtin_memcpy(g, t.ls + lsa, size);
         for (uint32_t l = ea & ~127u; l < ea + size; l += 128) __atomic_fetch_add(line_ver(l), 1, __ATOMIC_RELEASE);
     }
-    else __builtin_memcpy(t.ls + lsa, g, size);                 // GET family
+    else { __builtin_memcpy(t.ls + lsa, g, size); spu_ls_written(t, lsa, size); }   // GET family
 }
 // Runs list elements from index i; an element with the stall-and-notify bit suspends the list
 // after its transfer until the tag is acknowledged on MFC_WrListStallAck (channel 26).
@@ -128,7 +128,7 @@ static void mfc_cmd(SPUThread& t, uint32_t cmd) {
         atom_lock();
         __builtin_memcpy(t.res_data, g_mem + a, 128); t.res_ver = *line_ver(a);
         atom_unlock();
-        __builtin_memcpy(t.ls + (lsa & 0x3FF80), t.res_data, 128);
+        __builtin_memcpy(t.ls + (lsa & 0x3FF80), t.res_data, 128); spu_ls_written(t, lsa & 0x3FF80, 128);
         t.res_valid = true; t.res_ea = a; t.atomic_stat = 4; t.atomic_pending = true; break; }
     case 0xB4: {   // PUTLLC
         uint32_t a = ea & ~127u; bool ok = false;
@@ -282,10 +282,13 @@ void spu_tables_init() {
     for (auto& e : rr) put(11, e.op, e.f);
 }
 
+static volatile uint32_t g_code_epoch;   // 0 is never handed out: a fresh cache entry is invalid
+void spu_code_dirty(SPUThread& t) { t.code_epoch = __atomic_add_fetch(&g_code_epoch, 1, __ATOMIC_RELAXED); t.code_lo = ~0u; t.code_hi = 0; }
 void spu_init_thread(SPUThread& t) {
-    uint8_t* ls = t.ls;
+    uint8_t* ls = t.ls; SpuBlockCache* bc = t.bcache;
     __builtin_memset(&t, 0, sizeof(t));
-    t.ls = ls;
+    t.ls = ls; t.bcache = bc;
+    spu_code_dirty(t);
 }
 
 // ---- recompiled blocks (tools/spugen.py): looked up by pc, verified against the local store before use
@@ -359,6 +362,8 @@ static inline bool code_matches(const uint8_t* ls, const uint32_t* code, uint32_
 
 uint32_t spu_run(SPUThread& t) {
     if (g_spu_mode < 0) spu_blocks_init();
+    if (!t.bcache) t.bcache = (SpuBlockCache*)VirtualAlloc(nullptr, sizeof(SpuBlockCache) << 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!t.code_epoch) spu_code_dirty(t);
     const int mode = g_spu_mode;
     t.stop_request = false;
     bool head = true;   // at the start of a basic block
@@ -368,13 +373,25 @@ uint32_t spu_run(SPUThread& t) {
         if (run == 160) head = true;   // recorded blocks are capped at 160: long straight-line code continues in the next one
         if (head && mode) {
             run = 0;
-            SpuBlk* e = (mode & 1) ? __atomic_load_n(&g_blk_last[pc >> 2], __ATOMIC_RELAXED) : nullptr;
-            if ((mode & 1) && !(e && code_matches(t.ls + pc, e->def->code, e->def->len))) {
-                for (e = g_blk[pc >> 2]; e; e = e->next) if (code_matches(t.ls + pc, e->def->code, e->def->len)) {
-                    __atomic_store_n(&g_blk_last[pc >> 2], e, __ATOMIC_RELAXED); break; }
+            const SpuBlockDef* def = nullptr;
+            if (mode & 1) {
+                SpuBlockCache& bc = t.bcache[pc >> 2];
+                if (bc.epoch == t.code_epoch) def = bc.def;   // checked earlier in this epoch: the code there is unchanged
+                else {
+                    SpuBlk* e = __atomic_load_n(&g_blk_last[pc >> 2], __ATOMIC_RELAXED);
+                    if (!(e && code_matches(t.ls + pc, e->def->code, e->def->len))) {
+                        for (e = g_blk[pc >> 2]; e; e = e->next) if (code_matches(t.ls + pc, e->def->code, e->def->len)) {
+                            __atomic_store_n(&g_blk_last[pc >> 2], e, __ATOMIC_RELAXED); break; }
+                    }
+                    if (e) {
+                        def = e->def; bc.def = def; bc.epoch = t.code_epoch;
+                        if (pc < t.code_lo) t.code_lo = pc;
+                        if (pc + 4 * def->len > t.code_hi) t.code_hi = pc + 4 * def->len;
+                    }
+                }
             }
-            if (e) {
-                t.insn_count += e->def->fn(t);
+            if (def) {
+                t.insn_count += def->fn(t);
                 if (t.ie && t.event_mask && pending_events(t)) { t.srr0 = t.pc; t.ie = false; t.pc = 0; }
                 continue;
             }

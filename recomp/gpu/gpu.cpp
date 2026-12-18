@@ -18,6 +18,7 @@ static uint8_t* g_mem; static uint32_t* g_reg; static uint32_t (*g_tex)[8]; stat
 static const uint32_t RSX_LOCAL = 0xC0000000u;
 static ID3D11Device* dev; static ID3D11DeviceContext* ctx;
 static uint32_t g_frame = 1;
+static bool g_async;   // play mode: shaders compile on worker threads, display readback deferred (see gpu_async)
 // per-second profile, printed from gpu_flip
 struct Prof { uint64_t draw, tex, readback, compile; uint32_t draws, readbacks, compiles, decodes, frames; };
 static Prof g_prof;
@@ -176,6 +177,27 @@ static Surf* color_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t
     n.memhash = surf_hash(n); n.checked = g_frame;
     *slot = n; return slot;
 }
+// depth-only passes (surface target 0, colour offset 0, pitch 64 - the shadow map) have no colour buffer on RSX: draw
+// into a scratch target that never touches guest memory, or the pass replaces display buffer 0's surface (black menus)
+static Surf g_nullrt[8]; static uint32_t g_nullnext;
+static Surf* null_surface(uint32_t sfmt, uint32_t w, uint32_t h, uint32_t vs) {
+    for (auto& n : g_nullrt) if (n.t && n.w == w && n.h == h) { n.sfmt = sfmt; n.vs = vs; return &n; }
+    Surf& n = g_nullrt[g_nullnext++ & 7];
+    if (n.rtv) n.rtv->Release(); if (n.srv) n.srv->Release(); if (n.t) n.t->Release(); memset(&n, 0, sizeof n);
+    D3D11_TEXTURE2D_DESC d; memset(&d, 0, sizeof d);
+    d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(dev->CreateTexture2D(&d, NULL, &n.t))) return NULL;
+    dev->CreateRenderTargetView(n.t, NULL, &n.rtv); dev->CreateShaderResourceView(n.t, NULL, &n.srv);
+    n.w = w; n.h = h; n.off = 0xFFFFFFFFu; n.sfmt = sfmt; n.vs = vs; n.pitch = 64;
+    { static int nl; if (nl++ < 8) logf_("[GPU] depth-only pass (no colour buffer): scratch target %ux%u\n", w, h); }
+    return &n;
+}
+static Surf* target_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t w, uint32_t h, uint32_t vs) {
+    // no colour buffer: surface target 0, or a linear surface with pitch <= 64 (swizzled targets ignore the pitch)
+    bool swz = ((sfmt >> 8) & 0xF) == 2;
+    if ((g_reg[0x220 / 4] & 0xF) == 0 || (pitch <= 64 && !swz)) return null_surface(sfmt, w, h, vs);
+    return color_surface(off, pitch, sfmt, w, h, vs);
+}
 static Surf* depth_surface(uint32_t off, uint32_t w, uint32_t h, uint32_t vs) {
     Surf* slot = NULL;
     for (auto& s : g_surf) {
@@ -265,8 +287,31 @@ static ID3D11ShaderResourceView* solid(uint32_t rgba) {
     D3D11_SUBRESOURCE_DATA sd = {&rgba, 4, 0}; ID3D11Texture2D* t; ID3D11ShaderResourceView* v;
     dev->CreateTexture2D(&d, &sd, &t); dev->CreateShaderResourceView(t, NULL, &v); t->Release(); return v;
 }
+// read back only guest rows [y0, y1) of a linear surface: the surface stays dirty (the other rows are still GPU-only)
+static void surf_readback_rows(Surf& s, uint32_t y0, uint32_t y1) {
+    Timer tm(g_prof.readback); g_prof.readbacks++;
+    if (!surf_stage(s)) return;
+    uint32_t vs = surf_vs(s); D3D11_BOX bx = {0, y0 * vs, 0, s.w, y1 * vs, 1};
+    ctx->CopySubresourceRegion(s.stage, 0, 0, y0 * vs, 0, s.t, 0, &bx); s.pending = false;
+    D3D11_MAPPED_SUBRESOURCE m; if (FAILED(ctx->Map(s.stage, 0, D3D11_MAP_READ, 0, &m))) return;
+    uint32_t w = s.w, bpp = surf_bpp(s); if (w * bpp > s.pitch) w = s.pitch / bpp;
+    uint8_t* base = g_mem + RSX_LOCAL + s.off;
+    for (uint32_t y = y0; y < y1; y++) {
+        const uint8_t* src = (const uint8_t*)m.pData + (size_t)y * vs * m.RowPitch;
+        if (bpp == 4) { uint32_t* d = (uint32_t*)(base + (size_t)y * s.pitch); const uint32_t* q = (const uint32_t*)src; for (uint32_t x = 0; x < w; x++) d[x] = (q[x] << 8) | (q[x] >> 24); }
+        else for (uint32_t x = 0; x < w; x++) { uint8_t* d = base + y * s.pitch + x * 2; const uint8_t* q = src + x * 4;
+            uint16_t v = (uint16_t)((((q[0] * 31 + 127) / 255) << 11) | (((q[1] * 63 + 127) / 255) << 5) | ((q[2] * 31 + 127) / 255)); d[0] = v >> 8; d[1] = (uint8_t)v; }
+    }
+    ctx->Unmap(s.stage, 0);
+    s.memhash = surf_hash(s); mark_written(RSX_LOCAL + s.off + y0 * s.pitch, (y1 - y0) * s.pitch);
+}
 extern "C" __declspec(dllexport) void gpu_sync(uint32_t ea, uint32_t bytes) {
-    for (auto& s : g_surf) if (s.used && s.dirty && !s.depth && RSX_LOCAL + s.off < ea + bytes && RSX_LOCAL + s.off + surf_bytes(s) > ea) surf_readback(s);
+    for (auto& s : g_surf) if (s.used && s.dirty && !s.depth && RSX_LOCAL + s.off < ea + bytes && RSX_LOCAL + s.off + surf_bytes(s) > ea) {
+        // small reads from a big target (the 16x8 auto-exposure block of the 2048x2156 scene buffer) only need their rows
+        uint32_t lo = ea > RSX_LOCAL + s.off ? ea - (RSX_LOCAL + s.off) : 0, hi = ea + bytes - (RSX_LOCAL + s.off), y0 = lo / s.pitch, y1 = (hi + s.pitch - 1) / s.pitch, hg = s.h / surf_vs(s);
+        if (y1 > hg) y1 = hg;
+        if (!surf_swz(s) && !s.pending && s.pitch && y1 > y0 && (y1 - y0) * 4 < hg) surf_readback_rows(s, y0, y1); else surf_readback(s);
+    }
 }
 static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, uint32_t w, uint32_t h) {
     Timer tm(g_prof.tex);
@@ -348,7 +393,6 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
 // ---- HLSL compilation, cached on disk (next to the exe) so later runs don't stall on new shaders
 // Uncached shaders compile on worker threads while the game runs (--replay/--capture stay synchronous): the draw that
 // needs one is skipped for a frame or two instead of stalling the whole game ~85 ms per new shader.
-static bool g_async;
 struct CJob { char* src; size_t n; char target[8]; char path[MAX_PATH]; void* volatile* slot; };
 static CJob g_jobs[2048]; static volatile long g_jh, g_jt; static CRITICAL_SECTION g_jcs; static HANDLE g_jsem;
 static DWORD WINAPI compile_worker(void*) {
@@ -788,7 +832,7 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
     uint32_t cw = g_reg[0x200 / 4] >> 16, ch = g_reg[0x204 / 4] >> 16; if (!pitch || !cw || !ch) return;
     uint32_t ax, ay; aa_of(&ax, &ay); cw *= ax; ch *= ay;
     if (cw > 8192 || ch > 8192) return;
-    Surf* rt = color_surface(off, pitch, sfmt, cw, ch, vs_of()); if (!rt) return;
+    Surf* rt = target_surface(off, pitch, sfmt, cw, ch, vs_of()); if (!rt) return;
     bool zbuf = ((sfmt >> 5) & 7) == 2;
     uint32_t zoff = g_reg[0x214 / 4] & 0x0FFFFFFF, zp = g_reg[0x22C / 4] & 0xFFFFFF;
     if (!zp || !zoff) zbuf = false;
@@ -858,6 +902,9 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
     S.afunc = (g_reg[0x304 / 4] & 1) ? (g_reg[0x308 / 4] & 7) : 7; S.aref = (g_reg[0x30C / 4] & 0xFF) / 255.f; S.out32 = (g_reg[0x1D60 / 4] & 0x40) != 0; S.pad = g_reg[0x1FEC / 4] != 0;
     // alpha-to-coverage (AA control 0x1D7C bit 4) on a multisampled target: we render without MSAA, so approximate it with an ordered 2x2 alpha threshold
     if (S.afunc == 7 && (g_reg[0x1D7C / 4] & 0x11) == 0x11 && (g_reg[0x208 / 4] & 0xF000) && !(g_reg[0x310 / 4] & 1) && !getenv("GT5P_NOA2C")) S.afunc = 8;
+    // alpha-to-coverage bit without multisampling (My Page tree cards: 0x1D7C = ffff0010, 1-sample target, no blend): one sample's
+    // coverage is alpha >= 0.5. Without this the cards' transparent texels (rgb premultiplied to 0) wrote opaque black panels over the sky.
+    else if (S.afunc == 7 && (g_reg[0x1D7C / 4] & 0x10) && !(g_reg[0x310 / 4] & 1) && !getenv("GT5P_NOA2C")) { S.afunc = 6; S.aref = 0.5f; }
     S.nodiff = !(g_reg[0x1FF4 / 4] & 1) && getenv("GT5P_NODIFF");   // experiment: COL0 = 1 when the VP does not output front diffuse (no visible effect, off)
     put(g_cbs, &S, sizeof S);
     { static float K[512 * 4]; int n = nfp < 512 ? nfp : 512; for (int i = 0; i < n; i++) memcpy(K + i * 4, fp[i].k, 16); put(g_cbk, K, n * 16); }
@@ -867,7 +914,7 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
     put(g_cbv, V, sizeof V);
 
     uint32_t vbytes = nv * VSTRIDE, ibytes = ntris * 12;
-    if (vbytes > VB_BYTES || ibytes > IB_BYTES) return;
+    if (vbytes > VB_BYTES || ibytes > IB_BYTES) { static int nl; if (nl++ < 4) logf_("[GPU] draw too big for the vertex/index buffers: %u vertices, %u triangles (dropped)\n", nv, ntris); return; }
     D3D11_MAP vm = D3D11_MAP_WRITE_NO_OVERWRITE, im = D3D11_MAP_WRITE_NO_OVERWRITE;
     if (g_vb_pos + vbytes > VB_BYTES || !g_vb_pos) { g_vb_pos = 0; vm = D3D11_MAP_WRITE_DISCARD; }
     if (g_ib_pos + ibytes > IB_BYTES || !g_ib_pos) { g_ib_pos = 0; im = D3D11_MAP_WRITE_DISCARD; }
@@ -923,7 +970,7 @@ extern "C" __declspec(dllexport) void gpu_clear(uint32_t mask) {
     }
     if (cx + cwid > cw) cwid = cw > cx ? cw - cx : 0; if (cy + chei > ch) chei = ch > cy ? ch - cy : 0;
     if (!cwid || !chei) return;
-    Surf* rt = pitch ? color_surface(off, pitch, sfmt, cw, ch, vs_of()) : NULL; if (!rt) return;
+    Surf* rt = pitch ? target_surface(off, pitch, sfmt, cw, ch, vs_of()) : NULL; if (!rt) return;
     uint32_t zoff = g_reg[0x214 / 4] & 0x0FFFFFFF, zp = g_reg[0x22C / 4] & 0xFFFFFF;
     Surf* ds = (mask & 3) && zp && zoff ? depth_surface(zoff, rt->w, rt->h, surf_vs(*rt)) : NULL;
     bool colour = mask & 0xF0; if (!colour && !ds) return;

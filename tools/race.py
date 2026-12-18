@@ -39,13 +39,16 @@ def on(n, im):
     return u > 0 and i / u > (0.4 if n == 'hsr' else 0.55)   # the track name pulses
 def press(k, frames=5): open(d + '/remote.txt', 'w').write('%d %s %d\n' % (time.time_ns() // 1000000 % 100000000, k, frames))
 t0 = time.time()
+film = [0] if '--film' in sys.argv else None
 def until(n, key=None, every=4.0, timeout=90, first=0.0):
     start = time.time(); nxt = start + first
     while time.time() - start < timeout:
         if p.poll() is not None: sys.exit(f'FAIL: game exited (code {p.returncode}) waiting for {n}, see {d}/game.log')
         im = grab()
+        if film and im is not None and time.time() >= film[0]:   # --film: a frame every 3 s while waiting -> screenshots/film_NNN.png
+            im.save('screenshots/%sfilm_%03d.png' % (tag, int(time.time() - t0))); film[0] = time.time() + 3
         if on(n, im): print('%6.1fs  %s' % (time.time() - t0, n), flush=True); return
-        if key and time.time() >= nxt and im is not None and im.convert('L').getextrema()[1] > 60:   # not on a black loading frame
+        if key and time.time() >= nxt and im is not None and (im.convert('L').getextrema()[1] > 60 or os.environ.get('RACE_PRESS_BLACK')):   # not on a black loading frame
             press(key); nxt = time.time() + every
         time.sleep(0.15)
     im = grab(); im and im.save('screenshots/' + tag + 'race_stuck.png'); stop()
