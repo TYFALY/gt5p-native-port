@@ -9,6 +9,7 @@
 ![Status](https://img.shields.io/badge/status-playable-brightgreen)
 ![Performance](https://img.shields.io/badge/races-58--60%20fps-brightgreen)
 ![PRs](https://img.shields.io/badge/PRs-welcome-orange)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 <img src="docs/img/race.jpg" width="860" alt="Gran Turismo 5 Prologue running natively at High Speed Ring">
 
@@ -174,6 +175,11 @@ and ordering bugs show up. That is how the Daytona hang was found.
   ideas and reference fixes.
 - [N64Recomp](https://github.com/N64Recomp/N64Recomp) and XenonRecomp for proving the approach.
 - [Ghidra](https://ghidra-sre.org/) for the function map and decompiler exports.
+
+## License
+
+The code in this repository is licensed under the [GNU GPL v3.0](LICENSE). The license covers this project's own code only, not the
+game. Game files and anything extracted from them are not part of this repository and are not licensed by it.
 
 ## Legal
 
