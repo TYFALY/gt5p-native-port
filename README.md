@@ -136,7 +136,7 @@ but nobody has proven it against real hardware. A comparison against PS3 footage
 
 - A Vulkan backend, which opens the door to Linux and Steam Deck.
 - A Linux or macOS runtime. The recompiled code is mostly portable and the OS layer is the Windows-specific part.
-- Widescreen, higher internal resolution, and a proper frame limiter.
+- Widescreen, higher internal resolution, a proper frame limiter, and motion vectors plus jitter for temporal upscalers.
 
 ### 5. Easier wins
 
@@ -147,6 +147,23 @@ but nobody has proven it against real hardware. A comparison against PS3 footage
 - Package the build and the first-run experience: an in-app setup wizard, clearer error messages.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and ground rules.
+
+## Image quality options
+
+All are off by default and set in `gt5p.ini` (or as `--option` on the command line). The first four switch presentation to a
+Direct3D 11 swapchain, which has no FPS overlay (the `[FPS]` log line still prints).
+
+| Option | What it does |
+|---|---|
+| `fxaa=1` | FXAA 3.11 anti-aliasing on the final image |
+| `upscale=1` | Catmull-Rom bicubic upscale to the window size with contrast-adaptive sharpening |
+| `framegen=1` | Frame generation: block-matching motion estimation and an interpolated frame between real frames (about 2x output rate, about half a frame of added latency) |
+| `dxpresent=1` | Swapchain presentation only |
+| `ssao=1` | Experimental screen-space ambient occlusion (mild; tune with `--ssao_rad`, `--ssao_fov`) |
+| `shadowcmp=1` | Experimental depth-compare for the car shadow map. Lights the road but still blackens some far geometry |
+
+DLSS is not integrated: it needs the NVIDIA Streamline SDK, per-pixel motion vectors and camera jitter, which this renderer
+does not produce yet. Frame generation here is the port's own and works on any GPU.
 
 ## Hardware and compatibility reports
 

@@ -3,6 +3,7 @@
 // Colour/depth surfaces live on the GPU, keyed by RSX local offset; guest memory is updated only when something
 // needs the pixels there (display buffer at flip, or a surface re-read in a format we can't bind).
 #define COBJMACROS
+#include <vector>
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -61,6 +62,7 @@ struct Surf {
     ID3D11ShaderResourceView *zsrv, *ssrv;
     ID3D11Texture2D* at; ID3D11RenderTargetView* artv; ID3D11ShaderResourceView* asrv;   // depth/stencil re-read as ARGB8
 };
+static Surf* g_scene_ds; static uint64_t g_scene_ds_frame;   // largest depth surface drawn with depth writes this frame (SSAO input)
 static uint32_t g_ssy = 2;   // vertical supersampling factor for the 2x-MSAA race scene (see vs_of)
 static uint64_t g_stamp = 1;
 static Surf g_surf[96];
@@ -459,7 +461,7 @@ static const char* PS_HEAD =
 "cbuffer C : register(b0) { float4 K[512]; };\n"
 "cbuffer S : register(b1) { uint4 remap[4]; float4 tscale[16]; uint afunc; float aref; uint out32; uint srgb; uint nodiff; uint3 pad3; };\n"
 "float l2s(float x) { return x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1.0 / 2.4) - 0.055; }\n"
-"Texture2D T[16] : register(t0); SamplerState SM[16] : register(s0);\n"
+"Texture2D T[16] : register(t0); SamplerState SM[16] : register(s0); Texture2D<float> TZ[16] : register(t16);\n"
 "struct I { float4 pos : SV_Position; float4 f1 : V0; float4 f2 : V1; float4 f3 : V2; float4 f4 : V3; float4 f5 : V4; float4 f6 : V5; float4 f7 : V6; float4 f8 : V7; float4 f9 : V8; float4 f10 : V9; float4 f11 : V10; float4 f12 : V11; float4 f13 : V12; };\n"
 "float m0(float a, float b) { return (a == 0 || b == 0) ? 0 : a * b; }\n"
 "float4 m04(float4 a, float4 b) { return float4(m0(a.x, b.x), m0(a.y, b.y), m0(a.z, b.z), m0(a.w, b.w)); }\n"
@@ -470,7 +472,23 @@ static const char* PS_HEAD =
 "    [unroll] for (uint i = 0; i < 4; i++) { uint m = (rm >> (8 + 2 * i)) & 3; o[i] = m == 0 ? 0 : m == 1 ? 1 : i4[(rm >> (2 * i)) & 3]; }\n"
 "    r = float4(o[1], o[2], o[3], o[0]); }\n"
 "  uint g = rm >> 16; if (g) { if (g & 1) r.r = s2l(r.r); if (g & 2) r.g = s2l(r.g); if (g & 4) r.b = s2l(r.b); if (g & 8) r.a = s2l(r.a); }\n"
-"  return r; }\n";
+"  return r; }\n"
+// RSX depth-format textures (DEPTH24_D8, shadow maps) return (stored depth FUNC coordinate r), 1 = lit in GT5P's shaders; see zcmp (zfunc, address word bits 28-30),
+// bilinearly filtered over the 4 compare results (hardware PCF) when the min filter is linear. ts.z = zfunc, ts.w = linear.
+"float zcmp(uint f, float r, float z) { return f == 0 ? 0 : f == 1 ? (z < r) : f == 2 ? (z == r) : f == 3 ? (z <= r) : f == 4 ? (z > r) : f == 5 ? (z != r) : f == 6 ? (z >= r) : 1; }\n"
+"float ztap(Texture2D<float> t, int2 p, int2 mx, uint f, float r) { if (any(p < 0) || any(p > mx)) return 1; return zcmp(f, r, t.Load(int3(p, 0))); }\n"
+"float zsamp(Texture2D<float> t, float3 c, float4 ts) { float w, h; t.GetDimensions(w, h); int2 mx = int2(w - 1, h - 1); uint f = (uint)ts.z; float r = saturate(c.z); float2 st = c.xy * float2(w, h);\n"
+"  if (ts.w < 0.5) return ztap(t, (int2)floor(st), mx, f, r);\n"
+"  st -= 0.5; float2 fr = frac(st); int2 p = (int2)floor(st);\n"
+"  float a = ztap(t, p, mx, f, r), b = ztap(t, p + int2(1, 0), mx, f, r), c2 = ztap(t, p + int2(0, 1), mx, f, r), d = ztap(t, p + int2(1, 1), mx, f, r);\n"
+"  return lerp(lerp(a, b, fr.x), lerp(c2, d, fr.x), fr.y); }\n"
+"float4 txc(uint m, Texture2D t, SamplerState sm, Texture2D<float> z, float2 uv, float4 ts, float zr, uint rm) {\n"
+"  float2 dx = ddx(uv), dy = ddy(uv);\n"
+"  [branch] if (m) return zsamp(z, float3(uv, zr), ts).xxxx;\n"
+"  return rmap(t.SampleGrad(sm, uv, dx, dy), rm); }\n";
+// experimental (--shadowcmp / ini shadowcmp=1): RSX depth-format textures do a depth compare (+PCF). Off by default: with it on the road gets its sun but some
+// far geometry (cockpit view, left guardrail) turns black, so the shadow projection/bias is still not fully right.
+static bool shadowcmp_on() { static int v = -1; if (v < 0) { const char* c = GetCommandLineA(); v = strstr(c, "--shadowcmp") && !strstr(c, "--shadowcmp=0") ? 1 : 0; } return v == 1; }
 struct Str { char* p; size_t n, cap;
     void f(const char* fmt, ...) { va_list ap; va_start(ap, fmt); int k = vsnprintf(p + n, cap - n, fmt, ap); va_end(ap); if (k > 0) n += (size_t)k < cap - n ? (size_t)k : cap - n - 1; } };
 static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask, void* volatile* slot) {
@@ -529,9 +547,9 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
             s.f(") discard; }\n"); wr = false; } break;
         case 21: case 22: case 33: e = "(float4)0"; break;
         case 23: case 25: case 47: case 49:
-            *texmask |= 1u << u; sprintf(tb, "rmap(T[%u].Sample(SM[%u], a.xy * tscale[%u].xy), remap[%u][%u])", u, u, u, u >> 2, u & 3); e = tb; break;
+            *texmask |= 1u << u; sprintf(tb, "txc((pad3.x >> %u) & 1, T[%u], SM[%u], TZ[%u], a.xy * tscale[%u].xy, tscale[%u], a.z, remap[%u][%u])", u, u, u, u, u, u, u >> 2, u & 3); e = tb; break;
         case 24:
-            *texmask |= 1u << u; sprintf(tb, "rmap(T[%u].Sample(SM[%u], a.xy / a.w * tscale[%u].xy), remap[%u][%u])", u, u, u, u >> 2, u & 3); e = tb; break;
+            *texmask |= 1u << u; sprintf(tb, "txc((pad3.x >> %u) & 1, T[%u], SM[%u], TZ[%u], a.xy / a.w * tscale[%u].xy, tscale[%u], a.z / a.w, remap[%u][%u])", u, u, u, u, u, u, u >> 2, u & 3); e = tb; break;
         case 26: e = "(1.0 / a.x).xxxx"; break;
         case 27: e = "rsqrt(abs(a.x)).xxxx"; break;
         case 28: e = "exp2(a.x).xxxx"; break;
@@ -838,12 +856,13 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
     if (!zp || !zoff) zbuf = false;
     bool zt = zbuf && (g_reg[0xA74 / 4] & 1), zw = g_reg[0xA70 / 4] & 1, st = zbuf && (g_reg[0x328 / 4] & 1);
     Surf* ds = (zt || st) ? depth_surface(zoff, rt->w, rt->h, surf_vs(*rt)) : NULL;
+    if (ds && zw && (uint64_t)ds->w * ds->h >= 1500000) { g_scene_ds = ds; g_scene_ds_frame = g_frame; }
 
     PSEntry* ps = get_ps(fp, nfp); if (!ps || !ps->ps || !g_curvs || !g_curvs->vs) return;
     put(g_cbc, g_vconst, 512 * 16);
 
     // shader resources
-    ID3D11ShaderResourceView* srv[16]; ID3D11SamplerState* smp[16]; ID3D11Texture2D* tmp[16]; ID3D11ShaderResourceView* tmpv[16]; int ntmp = 0;
+    ID3D11ShaderResourceView* zv[16] = {}; ID3D11ShaderResourceView* srv[16]; ID3D11SamplerState* smp[16]; ID3D11Texture2D* tmp[16]; ID3D11ShaderResourceView* tmpv[16]; int ntmp = 0;
     struct { uint32_t remap[16]; float tscale[64]; uint32_t afunc; float aref; uint32_t out32, pad, nodiff, pad3[3]; } S; memset(&S, 0, sizeof S);
     for (int u = 0; u < 16; u++) {
         srv[u] = g_black; smp[u] = sampler(g_tex[u][2], g_tex[u][5]); S.remap[u] = 0xAAE4; S.tscale[u * 4] = S.tscale[u * 4 + 1] = 1;
@@ -854,6 +873,24 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
         S.remap[u] = g_tex[u][4] & 0xFFFF;
         { uint32_t tf = ((g_tex[u][1] >> 8) & 0xFF) & ~0x60u;   // gamma (address reg bits 20-23) only on 8-bit/DXT formats
           if ((tf >= 0x81 && tf <= 0x88) || tf == 0x8B || tf == 0x8D || tf == 0x8E || tf == 0x8F || tf == 0x97 || tf == 0x9D || tf == 0x9E) S.remap[u] |= ((g_tex[u][2] >> 20) & 0xF) << 16; }
+        if ((fmt & 3) == 1 && (ft == 0x10 || ft == 0x11) && shadowcmp_on()) {   // depth-format texture = shadow map: compare against the live depth surface
+            Surf* zs = NULL; for (auto& s : g_surf) if (s.used && s.depth && s.off == toff) { zs = &s; break; }
+            if (zs && zs->zsrv) {
+                zv[u] = zs->zsrv; S.pad3[0] |= 1u << u;
+                S.tscale[u * 4] = un ? 1.f / w : 1.f; S.tscale[u * 4 + 1] = un ? 1.f / h : 1.f;
+                S.tscale[u * 4 + 2] = (float)((g_tex[u][2] >> 28) & 7); S.tscale[u * 4 + 3] = ((g_tex[u][5] >> 24) & 0xF) == 2 ? 1.f : 0.f;
+                static int nl; if (nl++ < 40) logf_("[SHADOW] u%d depth tex %08x %ux%u zfunc %u lin %g surf %ux%u addr %08x ctl0 %08x ctl1 %08x filt %08x border %08x fp %08x\n", u, toff, w, h, (unsigned)S.tscale[u * 4 + 2], S.tscale[u * 4 + 3], zs->w, zs->h, g_tex[u][2], g_tex[u][3], g_tex[u][4], g_tex[u][5], g_tex[u][7], g_reg[0x8E4 / 4]);
+                if (getenv("GT5P_SHDUMP")) { static int dumped; if (!dumped++) {   // debug: write the shadow depth map as shadowmap.pgm (24-bit depth -> 8 bit) + stats
+                    D3D11_TEXTURE2D_DESC dd; zs->t->GetDesc(&dd); dd.Usage = D3D11_USAGE_STAGING; dd.BindFlags = 0; dd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; ID3D11Texture2D* st = NULL;
+                    if (SUCCEEDED(dev->CreateTexture2D(&dd, NULL, &st))) { ctx->CopyResource(st, zs->t); D3D11_MAPPED_SUBRESOURCE mp;
+                        if (SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &mp))) { uint32_t mn = 0xFFFFFF, mxv = 0, nfar = 0; std::vector<uint8_t> img(dd.Width * dd.Height);
+                            for (uint32_t y = 0; y < dd.Height; y++) for (uint32_t x = 0; x < dd.Width; x++) { uint32_t v = ((uint32_t*)((uint8_t*)mp.pData + y * mp.RowPitch))[x] & 0xFFFFFF; if (v >= 0xFFFFF0) nfar++; else { if (v < mn) mn = v; if (v > mxv) mxv = v; } img[y * dd.Width + x] = (uint8_t)(v >> 16); }
+                            logf_("[SHDUMP] %ux%u min %06x max(non-far) %06x far %u of %u\n", dd.Width, dd.Height, mn, mxv, nfar, dd.Width * dd.Height);
+                            FILE* fo = fopen("shadowmap.pgm", "wb"); if (fo) { fprintf(fo, "P5 %u %u 255\n", dd.Width, dd.Height); fwrite(img.data(), 1, img.size(), fo); fclose(fo); }
+                            ctx->Unmap(st, 0); } st->Release(); } } }
+                continue;
+            }
+        }
         Surf* ts = NULL;
         if ((fmt & 3) == 1) for (auto& s : g_surf) if (s.used && !s.depth && s.off == toff) { ts = &s; break; }
         if (ts && !surf_valid(*ts)) ts = NULL;
@@ -924,7 +961,7 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
     if (FAILED(ctx->Map(g_ib, 0, im, 0, &m))) return;
     memcpy((uint8_t*)m.pData + g_ib_pos, tris, ibytes); ctx->Unmap(g_ib, 0);
 
-    ID3D11ShaderResourceView* none[16] = {}; ctx->PSSetShaderResources(0, 16, none);
+    ID3D11ShaderResourceView* none[16] = {}; ctx->PSSetShaderResources(0, 16, none); ctx->PSSetShaderResources(16, 16, none);
     ctx->OMSetRenderTargets(1, &rt->rtv, ds ? ds->dsv : NULL);
     ctx->OMSetBlendState(blend_state(g_reg[0x324 / 4] != 0, surf_bpp(*rt) == 2), NULL, 0xFFFFFFFF);
     ctx->OMSetDepthStencilState(ds_state(zt && ds, zw, st && ds), g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF);
@@ -944,7 +981,7 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
     ctx->VSSetShader(g_curvs->vs, NULL, 0); ctx->VSSetConstantBuffers(0, 2, vcb);
     ctx->PSSetShader(ps->ps, NULL, 0);
     ID3D11Buffer* cbs[2] = {g_cbk, g_cbs}; ctx->PSSetConstantBuffers(0, 2, cbs);
-    ctx->PSSetShaderResources(0, 16, srv); ctx->PSSetSamplers(0, 16, smp);
+    ctx->PSSetShaderResources(0, 16, srv); ctx->PSSetShaderResources(16, 16, zv); ctx->PSSetSamplers(0, 16, smp);
     ctx->DrawIndexed(ntris * 3, 0, 0);
     g_vb_pos += (vbytes + 15) & ~15u; g_ib_pos += (ibytes + 15) & ~15u;
     if (cw && ch) { rt->dirty = true; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
@@ -1011,8 +1048,12 @@ extern "C" __declspec(dllexport) void gpu_clear(uint32_t mask) {
 }
 
 // end of frame: bring the display buffer into guest memory for the window / dumps
+#include "ssao.inc"
+static uint32_t g_dispw, g_disph;
+extern "C" __declspec(dllexport) void gpu_set_display(uint32_t w, uint32_t h) { g_dispw = w; g_disph = h; }
+#include "present.inc"
 extern "C" __declspec(dllexport) void gpu_flip(uint32_t off) {
-    for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { if (surf_valid(s)) { if (g_async) surf_readback_async(s); else surf_readback(s); } break; }
+    for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { if (surf_valid(s)) { ssao_apply(s); if (g_async) surf_readback_async(s); else surf_readback(s); pres_flip(s, g_dispw, g_disph, surf_vs(s)); } break; }
     g_frame++;
     g_prof.frames++;
     static uint64_t last; uint64_t now = qpc(); LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);

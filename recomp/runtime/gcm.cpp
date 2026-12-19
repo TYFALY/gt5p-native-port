@@ -181,7 +181,7 @@ static void cap_frame_end(uint32_t buf) {
     CloseHandle(h);
     rt_print("[CAP] wrote "); rt_print(nm); rt_print(": "); rt_print_dec(g_cap_n); rt_print(" methods, "); rt_print_dec(nmb); rt_print(" MB main memory\n");
 }
-static bool gpu_on(); extern void (*g_replay_flip)(uint32_t); extern void (*g_gpu_written)(uint32_t); extern void (*g_gpu_sync)(uint32_t, uint32_t);
+static bool gpu_on(); extern void (*g_replay_flip)(uint32_t); extern void (*g_gpu_setdisp)(uint32_t, uint32_t); void (*g_gpu_setdisp)(uint32_t, uint32_t); extern void (*g_gpu_written)(uint32_t); extern void (*g_gpu_sync)(uint32_t, uint32_t);
 extern "C" void gcm_replay(const char* path) {
     HANDLE h = CreateFileA(path, GENERIC_READ, 1, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) { rt_print("[REPLAY] cannot open capture\n"); return; }
@@ -242,7 +242,7 @@ static bool dumps_on() {   // debug frame dumps are off in --play runs
 }
 static bool dumps_on_fwd() { return dumps_on(); }
 static void flip_done(uint32_t buf) {
-    if (buf < 8 && g_replay_flip) g_replay_flip(g_display[buf][0]);
+    if (buf < 8 && g_replay_flip) { if (g_gpu_setdisp) g_gpu_setdisp(g_display[buf][2], g_display[buf][3]); g_replay_flip(g_display[buf][0]); }
     cap_frame_end(buf);
     if (false && g_flips >= 960) { static uint64_t t0 = 0; uint64_t t = GetTickCount64(); rt_print("[FRAME] "); rt_print_dec(g_flips); rt_print(" ms "); rt_print_dec((uint32_t)(t - t0)); rt_print(" draws "); rt_print_dec(g_fdraws); rt_print(" px "); rt_print_dec(g_fpxs); rt_print(" fps:"); for (uint32_t k = 0; k < g_nfprog; k++) { rt_print(" "); rt_print_hex(g_fprog[k], 8); } rt_print("\n"); t0 = t; }
     g_fdraws = 0; g_fpxs = 0; g_nfprog = 0;
@@ -317,7 +317,7 @@ static bool gpu_on() {
         if (h) {
             auto init = (int (*)(uint8_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_init");
             p_gpu_draw = (decltype(p_gpu_draw))GetProcAddress(h, "gpu_draw"); p_gpu_clear = (decltype(p_gpu_clear))GetProcAddress(h, "gpu_clear"); p_gpu_flip = (decltype(p_gpu_flip))GetProcAddress(h, "gpu_flip"); p_gpu_vp = (decltype(p_gpu_vp))GetProcAddress(h, "gpu_vp");
-            if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; g_replay_flip = p_gpu_flip; g_gpu_written = (void (*)(uint32_t))GetProcAddress(h, "gpu_written"); g_gpu_sync = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_sync"); auto as = (void (*)(int))GetProcAddress(h, "gpu_async"); bool off = false; for (const char* p = rt_cmdline(); *p; p++) if (p[0] == '-' && p[1] == '-' && ((p[2] == 'r' && p[3] == 'e' && p[4] == 'p' && p[5] == 'l') || (p[2] == 'c' && p[3] == 'a' && p[4] == 'p' && p[5] == 't'))) off = true; if (off && cmdline_num("--capasync=")) off = false; if (as && !off) as(1); }
+            if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; g_replay_flip = p_gpu_flip; g_gpu_setdisp = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_set_display"); g_gpu_written = (void (*)(uint32_t))GetProcAddress(h, "gpu_written"); g_gpu_sync = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_sync"); auto as = (void (*)(int))GetProcAddress(h, "gpu_async"); bool off = false; for (const char* p = rt_cmdline(); *p; p++) if (p[0] == '-' && p[1] == '-' && ((p[2] == 'r' && p[3] == 'e' && p[4] == 'p' && p[5] == 'l') || (p[2] == 'c' && p[3] == 'a' && p[4] == 'p' && p[5] == 't'))) off = true; if (off && cmdline_num("--capasync=")) off = false; if (as && !off) as(1); }
         }
         rt_print(g_gpu ? "[GPU] using D3D11 renderer\n" : "[GPU] using CPU renderer\n");
     }
@@ -346,6 +346,7 @@ static void rsx_method(uint32_t method, uint32_t arg) {
         else if (method >= 0x1900 && method < 0x1940) { uint32_t i = (method - 0x1900) / 4; setc(i, 0, (float)(int16_t)(arg & 0xFFFF)); setc(i, 1, (float)(int16_t)(arg >> 16)); setc(i, 2, 0.f); setc(i, 3, 1.f); }
         else if (method >= 0x1980 && method < 0x1A00) { uint32_t i = (method - 0x1980) / 8, k = ((method - 0x1980) % 8) / 4; setc(i, k * 2, (float)(int16_t)(arg & 0xFFFF)); setc(i, k * 2 + 1, (float)(int16_t)(arg >> 16)); }
         else if (method >= 0x1E40 && method < 0x1E80) { uint32_t i = (method - 0x1E40) / 4; setc(i, 0, fl(arg)); setc(i, 1, 0.f); setc(i, 2, 0.f); setc(i, 3, 1.f); }
+        if (g_dlog && ((method >= 0x1500 && method < 0x15C0 && (method - 0x1500) / 12 == 3) || (method == 0x194C) || (method >= 0x1C30 && method < 0x1C40) || (method >= 0x1900 && method < 0x1940 && (method - 0x1900) / 4 == 3) || (method >= 0x1980 && method < 0x1A00 && (method - 0x1980) / 8 == 3) || method == 0x1E4C)) { static int nl = 0; if (nl++ < 400000) { rt_print("[A3W] "); rt_print_hex(method, 4); rt_print(" "); rt_print_hex(arg, 8); rt_print(g_in_begin ? " inbegin\n" : "\n"); } }
         // the write that completes attribute 0 emits an immediate-mode vertex
         bool emit = g_in_begin && (method == 0x1508 || method == 0x1884 || method == 0x1940 || method == 0x1900 || method == 0x1984 || method == 0x1E40 || method == 0x1C0C);
         if (emit && g_nimm < 1024) __builtin_memcpy(g_imm[g_nimm++], &g_reg[0x1C00 / 4], 64 * 4);
@@ -488,6 +489,12 @@ static void rsx_method(uint32_t method, uint32_t arg) {
                  if (lat && g_nbat) { uint32_t last = g_bat[g_nbat - 1]; for (int i = 0; i < 16; i++) if ((g_reg[0x1740 / 4 + i] >> 4) & 0xF) {
                      V4 q = fetch_attr(i, last); __builtin_memcpy(&g_reg[0x1C00 / 4 + i * 4], &q, 16); } } }
                soft_flush(); if (g_nel) { soft_draw(g_prim, g_el, g_nel); g_nel = 0; }
+               // Auto-exposure luminance draw (HDR scene -> 128x64 at local 0x04300000, fp 0F8FFD41): its vertex colour (the exposure weight) is never set
+               // by the draw, so it is whatever attribute 3 held. Every exterior/bumper frame ends up with ~(0.80,0.83,0.94); the C4 cockpit inherits
+               // 26/255 from the previous fill draw and the exposure loop then runs away (blown-out white). Pin the weight (experimental, off by default: --expfix=1 turns it on; did not clearly fix the cockpit).
+               if (g_nimm && (g_reg[0x8E4 / 4] & ~3u) == 0x0F8FFD40u && (g_reg[0x210 / 4] & 0x0FFFFFFF) == 0x04300000u) {
+                   static int off = -1; if (off < 0) off = cmdline_num("--expfix=") ? 0 : 1;
+                   if (!off) for (uint32_t i = 0; i < g_nimm; i++) { float w[4] = {0.80f, 0.83f, 0.94f, 1.0f}; __builtin_memcpy(&g_imm[i][12], w, 16); } }
                if (g_nimm) { static uint32_t ix[1024]; for (uint32_t i = 0; i < g_nimm; i++) ix[i] = i; g_imm_on = true; soft_draw(g_prim, ix, g_nimm); g_imm_on = false;
                              { static int nl = 0; static uint32_t lf; if ((g_reg[0x8E4 / 4] & ~3u) == 0x0F8FFD40u && (nl < 6 || g_flips >= lf + 60) && nl < 400) { nl++; lf = g_flips; rt_print("[LUMV] flip "); rt_print_dec(g_flips); for (int a = 0; a < 16; a++) { float* v = (float*)&g_imm[0][a * 4]; if (v[0] != 0 || v[1] != 0 || v[2] != 0 || v[3] != 0) { rt_print(" a"); rt_print_dec(a); rt_print("="); for (int k = 0; k < 4; k++) { rt_print(" "); rt_print_dec((int)(v[k] * 1000)); } } } rt_print("\n"); } }
                              static int ni = 0; if (ni++ < 10) { rt_print("[IMM] draw prim "); rt_print_dec(g_prim); rt_print(" verts "); rt_print_dec(g_nimm); rt_print(" colA "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" tex0 "); rt_print_hex(g_tex[0][0], 8); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n"); } g_nimm = 0; } } break;   // SET_BEGIN_END (end flushes immediate-mode elements)

@@ -579,3 +579,17 @@ Open:
   1.3-1.6% -> 0.2%. SPURS workload threads (b80) also use the new blocks.
 - Backups: spu_ops.inc.preregs, tools/spugen.py.preregs, spu.cpp.prebc, spu.h.prebc. Temporary [JOBRATE] log removed.
 - Left (not looked into): dma_one ~4% of the thread; memset of the 256 KB LS per job ~1%.
+
+## (ab) Frame generation, direct present, FXAA/upscale, shadow compare (2026-12-18)
+- present.inc: swapchain present, motion-search frame interpolation, FXAA + bicubic upscale + CAS. DLSS not integrated (needs Streamline SDK, motion vectors, jitter).
+- Shadow map (tex unit 13) was never depth-compared before; implemented in gpu.cpp behind --shadowcmp. Result: road lit, but black patches on far geometry, so it stays off.
+  Open: compare with real PS3 footage to fix projection/bias; cockpit exposure still unresolved (see --expfix=1, experimental).
+
+## (ac) PS3 reference footage (2026-12-19)
+- work/reference/: gt5p_hsr_fwd.mp4, gt5p_hsr_rev.mp4 (YouTube, channel dlimes13, 1080p60, Arcade Single Race High Speed Ring, Ferrari F2007 bumper/chase cams). Frames: ffmpeg -ss T -i clip -frames:v 1 out.png.
+- PS3 look: asphalt is very dark grey/near black with only a few soft cast-shadow bands and a soft contact shadow under cars; strong bloom at tunnel exits; sky/clouds bright.
+  => shadowcmp=1 (bright striped road) is further from the PS3 than the default (dark road); the default road darkness is roughly right. Compare like-for-like needs our capture of the same car/camera (F2007, chase cam).
+- Same-spot comparison (lap 0'21, 8th, banked corner; PS3 reference/ps3_t21.png vs port screenshots/fx_race.png): layout identical, HUD identical.
+  Road mean RGB PS3 (80,80,77) vs port live (33,42,55) navy-tinted; sky PS3 (120,160,212) vs port (157,212,249) = ~30% brighter => exposure too high (same family as the cockpit white-out).
+  Replay of race.cap gives a neutral grey road (90,89,87); live run with --shadowcmp gives neutral dark grey road (38,38,40) with cast-shadow stripes, live without it gives navy.
+  So shadowcmp may look better LIVE than in replays (the black patches were seen in replays only). Not yet confirmed with a matched frame.

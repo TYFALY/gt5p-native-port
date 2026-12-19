@@ -23,6 +23,7 @@ __declspec(dllimport) void* __stdcall LoadCursorA(void*, const char*);
 __declspec(dllimport) int __stdcall SetProcessDPIAware();
 __declspec(dllimport) int __stdcall GetSystemMetrics(int);
 __declspec(dllimport) int __stdcall SetStretchBltMode(HW, int);
+__declspec(dllimport) void* __stdcall GetPropA(HW, const char*);
 __declspec(dllimport) int __stdcall StretchDIBits(HW, int, int, int, int, int, int, int, int, const void*, const BMI*, unsigned, unsigned);
 __declspec(dllimport) LP __stdcall SetWindowLongPtrA(HW, int, LP);
 __declspec(dllimport) int __stdcall SetWindowPos(HW, HW, int, int, int, int, unsigned);
@@ -111,6 +112,7 @@ static DWORD WINAPI window_thread(void*) {
                 do { d[m++] = '0' + v % 10; v /= 10; } while (v && m < 8);
                 while (m) b[k++] = d[--m];
                 b[k++] = '.'; b[k++] = '0' + fps10 % 10; b[k++] = '\n'; b[k] = 0; rt_print(b); } } }
+        if (seq != seen && GetPropA(win, "gt5p_dx")) seen = seq;   // the GPU DLL presents through its own swapchain
         if (seq != seen && g_win_ea) {
             seen = seq;
             uint32_t w = g_win_w, h = g_win_h, pitch = g_win_pitch, ea = g_win_ea;

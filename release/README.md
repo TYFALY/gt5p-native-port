@@ -57,7 +57,7 @@ Keyboard:
 ## Settings (gt5p.ini)
 
 `fullscreen`, `vsync`, `scale` (window size as a multiple of 1280x720), `audio` (part of an output device name; game.log lists
-the devices on `[AUDIO]` lines), `mute`, `padmap`, `fps` (counter in the top-right corner), `iso`, `elf`.
+the devices on `[AUDIO]` lines), `mute`, `padmap`, `fps` (counter in the top-right corner), `fxaa`, `upscale`, `framegen`, `dxpresent`, `ssao`, `shadowcmp` (image quality, all off by default; see the main README), `iso`, `elf`.
 Options on the command line (`play.bat --fullscreen`) override the file.
 
 ## Known issues

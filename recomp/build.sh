@@ -10,7 +10,7 @@ LDF="-nologo -subsystem:console -entry:mainCRTStartup -nodefaultlib -stack:16777
 mkdir -p obj/gen build
 
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/kernel32.def -l build/kernel32.lib -m i386:x86-64
-printf "LIBRARY user32.dll\nEXPORTS\nGetAsyncKeyState\nRegisterClassA\nCreateWindowExA\nDefWindowProcA\nPeekMessageA\nDispatchMessageA\nAdjustWindowRect\nGetDC\nReleaseDC\nGetClientRect\nLoadCursorA\nSetProcessDPIAware\nGetSystemMetrics\nSetWindowLongPtrA\nSetWindowPos\nGetWindowRect\nMonitorFromWindow\nGetMonitorInfoA\nShowCursor\n" > build/user32.def
+printf "LIBRARY user32.dll\nEXPORTS\nGetAsyncKeyState\nRegisterClassA\nCreateWindowExA\nDefWindowProcA\nPeekMessageA\nDispatchMessageA\nAdjustWindowRect\nGetDC\nReleaseDC\nGetClientRect\nLoadCursorA\nSetProcessDPIAware\nGetSystemMetrics\nSetWindowLongPtrA\nSetWindowPos\nGetWindowRect\nMonitorFromWindow\nGetMonitorInfoA\nShowCursor\nGetPropA\n" > build/user32.def
 printf "LIBRARY gdi32.dll\nEXPORTS\nStretchDIBits\nSetStretchBltMode\nPatBlt\n" > build/gdi32.def
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/gdi32.def -l build/gdi32.lib -m i386:x86-64
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/user32.def -l build/user32.lib -m i386:x86-64
@@ -37,5 +37,5 @@ for f in runtime hle hle_names lv2 fs kernel spurs savedata pad audio window boo
 COMMON="build/runtime.obj build/gcm.obj build/fs.obj build/kernel.obj build/spurs.obj build/spu.obj build/savedata.obj build/pad.obj build/audio.obj build/window.obj build/hle.obj build/hle_names.obj build/lv2.obj build/crt.obj obj/gen/*.obj obj/gen_spu/*.obj build/kernel32.lib build/user32.lib build/gdi32.lib"
 "$LLD" $LDF -map:build/gt5p.map -out:build/gt5p.exe build/boot.obj $COMMON
 "$LLD" $LDF -out:build/find_libc.exe build/find_libc.obj build/leaf_list.obj $COMMON
-PATH="/c/msys64/mingw64/bin:$PATH" g++ -O2 -shared -static -s gpu/gpu.cpp -o build/gt5p_gpu.dll -ld3d11 -ld3dcompiler_47 -lwinmm
+PATH="/c/msys64/mingw64/bin:$PATH" g++ -O2 -shared -static -s gpu/gpu.cpp -o build/gt5p_gpu.dll -ld3d11 -ld3dcompiler_47 -ldxgi -lwinmm
 echo built build/gt5p.exe build/find_libc.exe
