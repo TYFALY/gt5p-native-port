@@ -593,3 +593,7 @@ Open:
   Road mean RGB PS3 (80,80,77) vs port live (33,42,55) navy-tinted; sky PS3 (120,160,212) vs port (157,212,249) = ~30% brighter => exposure too high (same family as the cockpit white-out).
   Replay of race.cap gives a neutral grey road (90,89,87); live run with --shadowcmp gives neutral dark grey road (38,38,40) with cast-shadow stripes, live without it gives navy.
   So shadowcmp may look better LIVE than in replays (the black patches were seen in replays only). Not yet confirmed with a matched frame.
+
+## (ad2) Exposure check with --expfix=1 (2026-12-19)
+- Live race at High Speed Ring with --expfix=1: replay --dlog=1 confirms the luminance draw (fp 0F8FFD41, target 04300000) gets a3 = 0.80/0.83/0.94, yet the frame is still washed out (27.8% of pixels saturated, sky mean ~198/209/211 vs ~120/160/212 in PS3 footage).
+- So the attr-3 weight is not the (only) cause. Next suspects: the reduction chain after draw 688 (fps 057319C1, 057317C1, 05731241 into 04300000 / 05732680 / 057B2680 / 057D2680) and the final tone-map/bloom pass constants. Note that --expfix lives in the runtime, so replays cannot test it.
