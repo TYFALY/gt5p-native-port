@@ -24,11 +24,27 @@ extern const PPUFuncEntry g_ppu_funcs[];
 extern const size_t g_ppu_func_count;
 
 // Argument is the bare 8-digit hex address (always starts with a digit): PPU_FUNC(0001ABCD) -> f_0001ABCD
+// PPU_FAST (build.sh, generated code only): the register file never overlaps guest memory, so the compiler may keep guest registers in host registers
+// between calls. Guest loads and stores are volatile then: other threads and the SPUs see and make every access, in program order, as on the console.
+// The asm names keep the plain linker name: the hint would become part of it.
+#ifdef PPU_FAST
+#define PPU_VOL volatile
+#define PPU_DECL(a) void f_##a(PPUContext& __restrict c, uint8_t* m) asm("?f_" #a "@@YAXAEAUPPUContext@@PEAE@Z")
+#define PPU_FUNC(a) PPU_DECL(a); void f_##a(PPUContext& __restrict c, uint8_t* m)
+#else
+#define PPU_VOL
 #define PPU_DECL(a) void f_##a(PPUContext& c, uint8_t* m)
 #define PPU_FUNC(a) void f_##a(PPUContext& c, uint8_t* m)
+#endif
 extern volatile uint32_t g_trace_tid; void rt_trace(PPUContext& c, uint32_t addr); void rt_trace_dump(int n);
 extern uint32_t* volatile g_hits;   // --hits=N: per-function entry counts from flip N, index (addr - 0x10000) >> 2
+extern volatile uint32_t g_ppu_watch;   // 1 while either of the two is in use: a single check per function
+#ifdef PPU_FAST
+#define PPU_TRACE(a) do { if (__builtin_expect(g_ppu_watch, 0)) rt_watch(c, 0x##a); } while (0)
+void rt_watch(PPUContext& c, uint32_t addr);
+#else
 #define PPU_TRACE(a) do { if (__builtin_expect(c.thread_id == g_trace_tid, 0)) rt_trace(c, 0x##a); uint32_t* h_ = g_hits; if (__builtin_expect(h_ != nullptr, 0)) h_[(0x##a - 0x10000u) >> 2]++; } while (0)
+#endif
 
 // runtime entry points (runtime.cpp)
 void ppu_call_indirect(PPUContext& c, uint8_t* m, uint32_t addr);
@@ -41,20 +57,24 @@ void** ppu_host_jmpbuf(uint32_t guest_jb, bool create);
 [[noreturn]] void ppu_longjmp_host(uint32_t guest_jb);
 extern "C" __attribute__((returns_twice)) int host_setjmp(void** buf);
 extern "C" [[noreturn]] void host_longjmp(void** buf, int val);
+#ifdef PPU_FAST   // a longjmp must find every guest register in memory, and what follows must read them again
+#define host_setjmp(b) do { void** b_ = (b); asm volatile("" : "+m"(c)); host_setjmp(b_); asm volatile("" : "+m"(c)); } while (0)
+#endif
 
 // ---- memory
-static inline uint8_t  ld8 (uint8_t* m, uint32_t a) { return m[a]; }
-static inline uint16_t ld16(uint8_t* m, uint32_t a) { uint16_t v; __builtin_memcpy(&v, m + a, 2); return __builtin_bswap16(v); }
-static inline uint32_t ld32(uint8_t* m, uint32_t a) { uint32_t v; __builtin_memcpy(&v, m + a, 4); return __builtin_bswap32(v); }
-static inline uint64_t ld64(uint8_t* m, uint32_t a) { uint64_t v; __builtin_memcpy(&v, m + a, 8); return __builtin_bswap64(v); }
-static inline uint16_t ld16le(uint8_t* m, uint32_t a) { uint16_t v; __builtin_memcpy(&v, m + a, 2); return v; }
-static inline uint32_t ld32le(uint8_t* m, uint32_t a) { uint32_t v; __builtin_memcpy(&v, m + a, 4); return v; }
-static inline void st8 (uint8_t* m, uint32_t a, uint64_t v) { m[a] = (uint8_t)v; }
-static inline void st16(uint8_t* m, uint32_t a, uint64_t v) { uint16_t x = __builtin_bswap16((uint16_t)v); __builtin_memcpy(m + a, &x, 2); }
-static inline void st32(uint8_t* m, uint32_t a, uint64_t v) { uint32_t x = __builtin_bswap32((uint32_t)v); __builtin_memcpy(m + a, &x, 4); }
-static inline void st64(uint8_t* m, uint32_t a, uint64_t v) { uint64_t x = __builtin_bswap64(v); __builtin_memcpy(m + a, &x, 8); }
-static inline void st16le(uint8_t* m, uint32_t a, uint16_t v) { __builtin_memcpy(m + a, &v, 2); }
-static inline void st32le(uint8_t* m, uint32_t a, uint32_t v) { __builtin_memcpy(m + a, &v, 4); }
+typedef uint16_t __attribute__((aligned(1), may_alias)) pu16; typedef uint32_t __attribute__((aligned(1), may_alias)) pu32; typedef uint64_t __attribute__((aligned(1), may_alias)) pu64;
+static inline uint8_t  ld8 (uint8_t* m, uint32_t a) { return *(PPU_VOL uint8_t*)(m + a); }
+static inline uint16_t ld16(uint8_t* m, uint32_t a) { return __builtin_bswap16(*(PPU_VOL pu16*)(m + a)); }
+static inline uint32_t ld32(uint8_t* m, uint32_t a) { return __builtin_bswap32(*(PPU_VOL pu32*)(m + a)); }
+static inline uint64_t ld64(uint8_t* m, uint32_t a) { return __builtin_bswap64(*(PPU_VOL pu64*)(m + a)); }
+static inline uint16_t ld16le(uint8_t* m, uint32_t a) { return *(PPU_VOL pu16*)(m + a); }
+static inline uint32_t ld32le(uint8_t* m, uint32_t a) { return *(PPU_VOL pu32*)(m + a); }
+static inline void st8 (uint8_t* m, uint32_t a, uint64_t v) { *(PPU_VOL uint8_t*)(m + a) = (uint8_t)v; }
+static inline void st16(uint8_t* m, uint32_t a, uint64_t v) { *(PPU_VOL pu16*)(m + a) = __builtin_bswap16((uint16_t)v); }
+static inline void st32(uint8_t* m, uint32_t a, uint64_t v) { *(PPU_VOL pu32*)(m + a) = __builtin_bswap32((uint32_t)v); }
+static inline void st64(uint8_t* m, uint32_t a, uint64_t v) { *(PPU_VOL pu64*)(m + a) = __builtin_bswap64(v); }
+static inline void st16le(uint8_t* m, uint32_t a, uint16_t v) { *(PPU_VOL pu16*)(m + a) = v; }
+static inline void st32le(uint8_t* m, uint32_t a, uint32_t v) { *(PPU_VOL pu32*)(m + a) = v; }
 
 static inline uint64_t ppu_f2u(double d) { uint64_t u; __builtin_memcpy(&u, &d, 8); return u; }
 static inline double   ppu_u2f(uint64_t u) { double d; __builtin_memcpy(&d, &u, 8); return d; }

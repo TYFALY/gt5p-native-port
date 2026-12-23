@@ -1,4 +1,6 @@
-// cellPad: one DualShock 3 on port 0, driven from the host keyboard (GetAsyncKeyState).
+// cellPad: one DualShock 3 on port 0, driven from the host keyboard (GetAsyncKeyState) and any controller: XInput here, PlayStation,
+// Switch Pro and other HID pads in pad_hid.inc. The device that gave input last is the active one; it also picks the button prompts
+// the renderer shows (gpu/padicons.inc; --padicons=auto|ps|xbox|switch|keyboard, ini padicons).
 // Keys: arrows = d-pad, Z/Enter = cross, X/Backspace = circle, A = square, S = triangle, Q/E = L1/R1,
 // 1/3 = L2/R2, Space = start, Tab = select, W/A... are left stick: I/K/J/L = left stick.
 #include "ppu.h"
@@ -54,11 +56,12 @@ struct XPad { uint32_t packet; uint16_t buttons; uint8_t lt, rt; int16_t lx, ly,
 typedef unsigned long (__stdcall* XGetState)(unsigned long, XPad*);
 typedef unsigned long (__stdcall* XSetState)(unsigned long, uint16_t*);
 static XGetState g_xget; static XSetState g_xset; static int g_xslot = -1; static bool g_ps3map;
+#include "pad_hid.inc"
 static void xinput_init() {
     static bool done = false; if (done) return; done = true;
+    g_ps3map = has_arg("--padmap=ps3"); hid_init();
     void* h = LoadLibraryA("xinput1_4.dll"); if (!h) h = LoadLibraryA("xinput9_1_0.dll"); if (!h) return;
     g_xget = (XGetState)GetProcAddress(h, "XInputGetState"); g_xset = (XSetState)GetProcAddress(h, "XInputSetState");
-    g_ps3map = has_arg("--padmap=ps3");
 }
 // Virtual controller for tests: xinput.txt in the cwd = "buttons lt rt lx ly rx ry" (decimal, XInput units, buttons may be 0x..).
 // Read every 100 ms; when present it replaces the physical pad, so the whole XInput mapping can be checked without hardware.
@@ -88,6 +91,46 @@ static bool xinput_read(XPad& x) {
     t = n; g_xslot = -1;
     for (int i = 0; i < 4; i++) if (g_xget(i, &x) == 0) { g_xslot = i; return true; }
     return false;
+}
+// The pad to read this frame: the XInput one or a HID one, whichever gave input last; `keys` = a mapped key is down.
+// Also tells the renderer which prompts to draw.
+static int g_hid_active = -1;
+static void pad_style(int style) {
+    static int forced = -2, shown = -1;
+    if (forced == -2) {
+        forced = -1; static char buf[16]; const char* v = rt_option("--padicons=", buf, sizeof buf);
+        if (v) forced = has_text(v, "xbox") ? PS_XBOX : has_text(v, "switch") ? PS_SWITCH : has_text(v, "key") ? PS_KEYBOARD : has_text(v, "ps") ? PS_PLAYSTATION : -1;
+    }
+    if (forced >= 0) style = forced;
+    if (style == shown) return;
+    static void (*set)(int); static HANDLE (__stdcall* module)(const char*);
+    if (!set) {
+        if (!module) module = (HANDLE (__stdcall*)(const char*))GetProcAddress(LoadLibraryA("kernel32.dll"), "GetModuleHandleA");
+        HANDLE dll = module ? module("gt5p_gpu.dll") : nullptr; if (dll) set = (void (*)(int))GetProcAddress(dll, "gpu_padstyle");
+        if (!set) return;
+    }
+    shown = style; set(style);
+    static int n; if (n++ < 200) rt_print(style == PS_XBOX ? "[PAD] prompts: xbox\n" : style == PS_SWITCH ? "[PAD] prompts: switch\n" : style == PS_KEYBOARD ? "[PAD] prompts: keyboard\n" : "[PAD] prompts: playstation\n");
+}
+static bool pad_read(XPad& x, bool keys) {
+    static unsigned long long t_key, t_xi; static XPad seen; static bool had;
+    unsigned long long now = GetTickCount64();
+    if (keys) t_key = now;
+    XPad xi; bool have_xi = xinput_read(xi);
+    if (have_xi) {
+        if (!had) seen = xi;
+        if (pad_moved(xi, seen)) { t_xi = now; seen = xi; }
+        pad_follow(seen, xi);
+    } else t_xi = 0;
+    had = have_xi;
+    XPad hx; unsigned long long t_hid = 0; int hstyle = 0, h = hid_get(hx, t_hid, hstyle);
+    bool use_hid = h >= 0 && (!have_xi || t_hid > t_xi);
+    g_hid_active = use_hid ? h : -1;
+    unsigned long long t_pad = use_hid ? t_hid : t_xi;
+    int style = (!have_xi && h < 0) || (t_key > t_pad) ? PS_KEYBOARD : use_hid ? hstyle : PS_XBOX;
+    pad_style(style);
+    if (use_hid) x = hx; else if (have_xi) x = xi;
+    return use_hid || have_xi;
 }
 static uint8_t stick(int v, bool inv) {      // -32768..32767 -> 0..255 with a small dead zone, PS3 y grows downward
     if (inv) v = -v - 1; if (v > -2500 && v < 2500) return 0x80;
@@ -126,6 +169,7 @@ static void h_PadGetData(PPUContext& c, uint8_t* m) {
     if (key(0x20)) d1 |= 0x08; if (key(0x09)) d1 |= 0x01;                                                            // start select
     if (key('1')) d2 |= 1; if (key('3')) d2 |= 2; if (key('Q')) d2 |= 4; if (key('E')) d2 |= 8;
     if (key('S')) d2 |= 0x10; if (key('X') || key(0x08)) d2 |= 0x20; if (key('Z') || key(0x0D)) d2 |= 0x40; if (key('A')) d2 |= 0x80;
+    bool keys = d1 || d2; if (key('J') || key('L') || key('I') || key('K')) keys = true;   // the real keyboard, before any injected input
     uint16_t lx = 0x80, ly = 0x80;
     {   char one[2] = {0, 0}; const char* ks = remote_tok();
         if (!*ks && autopress()) { one[0] = script_tok(); ks = one; }
@@ -139,7 +183,7 @@ static void h_PadGetData(PPUContext& c, uint8_t* m) {
     if (key('J')) lx = 0x00; if (key('L')) lx = 0xFF; if (key('I')) ly = 0x00; if (key('K')) ly = 0xFF;
     uint16_t rx = 0x80, ry = 0x80; uint8_t pr[12] = {0};      // pressure override (0 = derive from the digital bit)
     xinput_init(); XPad x;
-    if (xinput_read(x)) {
+    if (pad_read(x, keys)) {
         uint16_t w = x.buttons;
         if (w & 0x0001) d1 |= 0x10; if (w & 0x0002) d1 |= 0x40; if (w & 0x0004) d1 |= 0x80; if (w & 0x0008) d1 |= 0x20;
         if (w & 0x0010) d1 |= 0x08; if (w & 0x0020) d1 |= 0x01; if (w & 0x0040) d1 |= 0x02; if (w & 0x0080) d1 |= 0x04;
@@ -172,8 +216,12 @@ static void h_PadSetActDirect(PPUContext& c, uint8_t* m) {
     uint32_t p = (uint32_t)c.r[4]; xinput_init();
     { static int n = 0; static uint8_t l0 = 0, l1 = 0; if (p && (m[p] != l0 || m[p + 1] != l1) && n < 40) { n++; l0 = m[p]; l1 = m[p + 1];
         rt_print("[RUMBLE] port "); rt_print_dec(c.r[3]); rt_print(" small "); rt_print_dec(m[p]); rt_print(" large "); rt_print_dec(m[p + 1]);
-        rt_print(g_xslot >= 0 ? " -> XInput\n" : " (no controller)\n"); } }
-    if (c.r[3] == 0 && p && g_xset && g_xslot >= 0 && !g_vpad) { uint16_t v[2] = { (uint16_t)(m[p + 1] * 257), (uint16_t)(m[p] ? 0xC000 : 0) }; g_xset(g_xslot, v); }
+        rt_print(g_hid_active >= 0 ? " -> HID\n" : g_xslot >= 0 ? " -> XInput\n" : " (no controller)\n"); } }
+    if (c.r[3] == 0 && p) {
+        bool hid = g_hid_active >= 0;
+        hid_rumble(g_hid_active, hid ? m[p] : 0, hid ? m[p + 1] : 0);
+        if (g_xset && g_xslot >= 0 && !g_vpad) { uint16_t v[2] = { (uint16_t)(hid ? 0 : m[p + 1] * 257), (uint16_t)(!hid && m[p] ? 0xC000 : 0) }; g_xset(g_xslot, v); }
+    }
     c.r[3] = 0;
 }
 extern const HleReg g_pad_handlers[] = {

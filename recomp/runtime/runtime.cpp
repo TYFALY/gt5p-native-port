@@ -266,6 +266,8 @@ void ppu_illegal(PPUContext&, uint8_t*, uint32_t addr, uint32_t) {
 extern "C" void rt_yield();
 void ppu_spin_wait() {
     static volatile uint32_t n;
+    if (__builtin_expect(g_dbg.trace_on, 0)) {   // trace kind 14: one record per wait for SPU jobs (calls less than 10 us apart belong together)
+        static uint64_t st, last; uint64_t t = __builtin_ia32_rdtsc(); if (t - last > 37000) { if (last > st) dbg_tr(g_dbg, 0x01000015u, 14, 0, st, last); st = t; } last = t; }
     if ((++n & 63) == 0) rt_yield(); else for (int k = 0; k < 16; k++) __builtin_ia32_pause();
 }
 // Debug block (debug.h): with --debug the guest clock can be stopped or scaled. dbg_clock(percent) is called at pause / resume / speed changes.
@@ -307,10 +309,11 @@ void dbg_init() {
 
 // ---- function hit counts (--hits=N, armed from gcm flip_done, written at exit as hits.bin: u32 per 4-byte code slot)
 uint32_t* volatile g_hits = nullptr; static const uint32_t HITS_N = (0x00F40000u - 0x10000u) >> 2;
-extern "C" void rt_hits_start() { if (!g_hits) g_hits = (uint32_t*)VirtualAlloc(nullptr, HITS_N * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); }
+extern "C" void rt_hits_start() { if (!g_hits) g_hits = (uint32_t*)VirtualAlloc(nullptr, HITS_N * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); g_ppu_watch = 1; }
 extern "C" void rt_hits_write() { uint32_t* h = g_hits; if (!h) return; HANDLE f = CreateFileA("hits.bin", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w; WriteFile(f, h, HITS_N * 4, &w, nullptr); CloseHandle(f); rt_print("[HITS] wrote hits.bin\n"); }
 // ---- call tracer: ring buffer of the last function entries of one guest thread (--trace=<tid hex>)
-volatile uint32_t g_trace_tid = 0xFFFFFFFFu;
+volatile uint32_t g_trace_tid = 0xFFFFFFFFu; volatile uint32_t g_ppu_watch = 0;
+void rt_watch(PPUContext& c, uint32_t addr) { if (c.thread_id == g_trace_tid) rt_trace(c, addr); uint32_t* h = g_hits; if (h) h[(addr - 0x10000u) >> 2]++; }
 static uint32_t g_trace_ring[4096]; static volatile uint32_t g_trace_pos = 0;
 void rt_trace(PPUContext& c, uint32_t addr) { (void)c; g_trace_ring[(g_trace_pos++) & 4095] = addr; }
 void rt_trace_dump(int n) {

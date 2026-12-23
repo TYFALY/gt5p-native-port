@@ -22,7 +22,7 @@ static void q_run(QHdr* h) {
     case Q_DRAW: g_drawvs = h->vs; r_draw(h->verts, h->a, (const uint32_t*)p, h->b, (const FPIns*)(p + (size_t)h->b * 12), (int)h->c); break;
     case Q_CLEAR: r_clear(h->a); break;
     case Q_FLIP: { uint64_t t0 = __rdtsc(); r_flip(h->a); if (g_dbg) dbg_tr(*g_dbg, 0xB0000002u, 10, g_drawseq, t0, __rdtsc()); } InterlockedIncrement(&Q.flips_out); break;
-    case Q_SYNC: r_sync(h->a, h->b); break;
+    case Q_SYNC: g_sync_late = true; r_sync(h->a, h->b); g_sync_late = false; break;
     }
 }
 static DWORD WINAPI q_thread(void*) {
@@ -42,7 +42,8 @@ static void q_wait(bool (*ok)(uint64_t), uint64_t arg) {
     for (int k = 0; !ok(arg); k++) { if (k < 500) { YieldProcessor(); continue; } InterlockedExchange(&Q.waiting, 1); if (!ok(arg)) WaitForSingleObject(Q.done, 2); InterlockedExchange(&Q.waiting, 0); }
 }
 static void q_publish() { InterlockedExchange64(&Q.head, (LONG64)Q.res); if (Q.asleep) SetEvent(Q.wake); }
-static void q_drain() { if (Q.on && GetCurrentThreadId() != Q.tid) { q_publish(); q_wait([](uint64_t) { return Q.tail == Q.head; }, 0); } }   // (a trailing Q_VERTS would keep tail behind: q_draw always follows it, see gpu_verts)
+static uint32_t g_drain_why;   // debug trace: what made the RSX thread wait for the renderer
+static void q_drain() { if (Q.on && GetCurrentThreadId() != Q.tid) { q_publish(); uint64_t t0 = __rdtsc(); q_wait([](uint64_t) { return Q.tail == Q.head; }, 0); if (g_dbg) dbg_tr(*g_dbg, 0xB0000001u, 13, g_drain_why, t0, __rdtsc()); g_drain_why = 0; } }   // (a trailing Q_VERTS would keep tail behind: q_draw always follows it, see gpu_verts)
 static QHdr* q_new(uint32_t op, uint64_t bytes) {
     bytes = (bytes + sizeof(QHdr) + 63) & ~63ull; uint64_t pos = Q.res % Q_BYTES, left = Q_BYTES - pos;
     if (pos > (2u << 20) && bytes < pos && (uint64_t)Q.tail == Q.res) {   // the worker has caught up: start over at the front, whose memory is still in the CPU cache
@@ -81,7 +82,7 @@ extern "C" __declspec(dllexport) void gpu_sync(uint32_t ea, uint32_t bytes) {
     if (!Q.on) { r_sync(ea, bytes); return; }
     decltype(&Q.pat[0]) e = NULL, old = &Q.pat[0]; for (auto& p : Q.pat) { if (p.bytes == bytes && p.ea == ea) e = &p; if (p.flip < old->flip) old = &p; }
     if (e && e->light && Q.flips_in - e->flip <= 3) { e->flip = Q.flips_in; QHdr* h = q_new(Q_SYNC, 0); h->a = ea; h->b = bytes; q_publish(); return; }
-    q_drain(); if (!e) { e = old; e->ea = ea; e->bytes = bytes; } e->flip = Q.flips_in; e->light = bytes <= 131072 && sync_light(ea, bytes); r_sync(ea, bytes);
+    g_drain_why = ea; q_drain(); if (!e) { e = old; e->ea = ea; e->bytes = bytes; } e->flip = Q.flips_in; e->light = bytes <= 1048576 && sync_light(ea, bytes); r_sync(ea, bytes);
 }
 extern "C" __declspec(dllexport) void gpu_set_display(uint32_t w, uint32_t h) { if (w == g_dispw && h == g_disph) return; q_drain(); g_dispw = w; g_disph = h; }
 extern "C" __declspec(dllexport) void gpu_idle() { q_drain(); r_idle(); }

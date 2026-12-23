@@ -284,6 +284,7 @@ struct Tex { uint32_t ea, fmt, w, h, pitch, bytes, checked, gen, up, decoded;   
     uint64_t hash; ID3D11Texture2D* t; ID3D11ShaderResourceView* srv; uint64_t hq[4]; uint32_t still; };   // hq: hash of each quarter; still: frames without a change
 static Tex g_tc[4096];
 #include "texup.inc"
+#include "padicons.inc"
 static void tex_drop(Tex* e) { e->srv->Release(); e->t->Release(); e->srv = NULL; TU.bytes -= e->up; e->up = 0; }
 static void rgb565(uint16_t c, int* o) { o[0] = ((c >> 11) & 31) * 255 / 31; o[1] = ((c >> 5) & 63) * 255 / 63; o[2] = (c & 31) * 255 / 31; }
 static void decode_dxt(const uint8_t* base, uint32_t w, uint32_t h, int kind, uint8_t* out) {
@@ -350,9 +351,24 @@ static void surf_readback_rows(Surf& s, uint32_t y0, uint32_t y1) {
     ctx->Unmap(from, 0);
     s.memhash = surf_hash(s); mark_written(RSX_LOCAL + s.off + y0 * s.pitch, (y1 - y0) * s.pitch);
 }
+// Small pictures the game copies every frame (the cars' reflection map, shrunk into its smaller versions): waiting for them stopped the RSX thread until both the
+// renderer and the graphics card had caught up, 6.4 of 22 ms at a race start. When the same copy comes every frame, the memory gets the picture of the
+// previous frame instead (g_sync_late, only set for queued syncs). GT5P_NOFIX=y: always wait.
+static bool g_sync_late;
+static bool surf_late_ok(const Surf& s) { return surf_bytes(s) <= (1u << 20) && !nofix('y'); }
+static void surf_readback_late(Surf& s) {
+    if (s.pending) {
+        D3D11_MAPPED_SUBRESOURCE m; if (ctx->Map(s.stage, 0, D3D11_MAP_READ, s.misses >= 4 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m) != S_OK) { s.misses++; s.dirty = false; return; }
+        Timer tm(g_prof.readback); g_prof.readbacks++;
+        surf_write(s, m); s.pending = false; s.misses = 0; s.memhash = surf_hash(s); mark_written(RSX_LOCAL + s.off, surf_bytes(s));
+    }
+    if (!surf_stage(s)) { surf_readback(s); return; }
+    ctx->CopyResource(s.stage, s.t); s.pending = true; s.dirty = false;   // clean: textures come from guest memory, which holds the smaller versions as well
+}
 // would r_sync only touch a few rows of a surface, or nothing? (such a sync may be queued, see mt.inc)
 static bool sync_light(uint32_t ea, uint32_t bytes) {
     for (auto& s : g_surf) if (s.used && s.dirty && !s.depth && RSX_LOCAL + s.off < ea + bytes && RSX_LOCAL + s.off + surf_bytes(s) > ea) {
+        if (surf_late_ok(s)) continue;
         uint32_t lo = ea > RSX_LOCAL + s.off ? ea - (RSX_LOCAL + s.off) : 0, hi = ea + bytes - (RSX_LOCAL + s.off), y0 = s.pitch ? lo / s.pitch : 0, y1 = s.pitch ? (hi + s.pitch - 1) / s.pitch : 0;
         if (surf_swz(s) || s.pending || !s.pitch || y1 <= y0 || y1 - y0 > 16 || (y1 - y0) * 4 >= s.h / surf_vs(s)) return false;
     }
@@ -360,6 +376,7 @@ static bool sync_light(uint32_t ea, uint32_t bytes) {
 }
 static void r_sync(uint32_t ea, uint32_t bytes) {
     for (auto& s : g_surf) if (s.used && s.dirty && !s.depth && RSX_LOCAL + s.off < ea + bytes && RSX_LOCAL + s.off + surf_bytes(s) > ea) {
+        if (g_sync_late && surf_late_ok(s)) { surf_readback_late(s); continue; }
         // small reads from a big target (the 16x8 auto-exposure block of the 2048x2156 scene buffer) only need their rows
         uint32_t lo = ea > RSX_LOCAL + s.off ? ea - (RSX_LOCAL + s.off) : 0, hi = ea + bytes - (RSX_LOCAL + s.off), y0 = lo / s.pitch, y1 = (hi + s.pitch - 1) / s.pitch, hg = s.h / surf_vs(s);
         if (y1 > hg) y1 = hg;
@@ -411,6 +428,7 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
     if (!e) { e = &g_tc[key & 4095]; tex_drop(e); e->decoded = 0; }
     if (e->srv && !(e->ea == ea && e->fmt == f && e->w == w && e->h == h && e->pitch == pitch)) { tex_drop(e); e->decoded = 0; }
     g_mt = e;
+    if (e->srv && g_iconent[e - g_tc] && g_iconent[e - g_tc] != g_padgen) { e->hash = 0; e->checked = 0; e->still = 0; }   // controller changed: draw the prompt again
     bool wr = touched(ea, bytes, e->gen); e->gen = g_gen;
     if (e->srv && e->checked == g_frame && !wr) return e->srv;
     // CPU and SPU writes are not tracked, so every texture in use is hashed each frame. One that has not changed for a second only gets one quarter
@@ -431,6 +449,7 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
     if (ft >= 6 && ft <= 8) decode_dxt(base, w, h, ft == 6 ? 1 : ft == 7 ? 3 : 5, buf);
     else for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++)
         decode_px(ft, base + (lin ? y * pitch + x * bpp : swz_off(x, y, w, h) * bpp), buf + (y * w + x) * 4);
+    padicons_apply((int)(e - g_tc), base, bytes, w, h, f, buf);
     // swizzled and DXT textures are material textures: give them a mip chain so anisotropic filtering has something to use
     bool mips = ((ft >= 6 && ft <= 8) || !lin) && w >= 16 && h >= 16;
     bool fresh = !e->decoded || g_frame - e->decoded > 120; e->decoded = g_frame;   // not one the game rewrites all the time
@@ -1051,10 +1070,11 @@ static ID3D11SamplerState* sampler(uint32_t addr, uint32_t filter) {
 // The camera of the 3D scene, recovered from a draw's own transform: four consecutive vertex constants r0..r3 with clip = (r0.v, r1.v, r2.v, r3.v).
 // For an unscaled object r3.xyz is a unit vector, r0 / r1 are perpendicular to it with lengths 1/tan(half fov), and r2 = A * r3 + (0,0,0,B).
 static uint64_t g_mirror_frame;
-static struct { float tx, ty, A, B, zo, zs; uint64_t frame; } g_cam;   // depth buffer value = zoff + zscl * (A + B / viewz)
+static struct { float tx, ty, A, B, zo, zs; uint64_t frame; uint32_t at; } g_cam;   // depth buffer value = zoff + zscl * (A + B / viewz)
 #include "rtgi.inc"
+#include "dxr.inc"
 static void find_camera() {
-    const float* K = (const float*)g_vconst; static uint32_t hint = 0;
+    const float* K = (const float*)g_vconst; static uint32_t hint = 0; g_cam.at = ~0u;
     auto d3 = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
     for (uint32_t n = 0; n < 508; n++) { uint32_t i = (hint + n) % 508; const float *a = K + i * 4, *b = a + 4, *c = a + 8, *d = a + 12;
         float dd = d3(d, d); if (!(fabsf(dd - 1) < 1e-3f)) continue;
@@ -1064,7 +1084,7 @@ static void find_camera() {
         float B = c[3] - A * d[3]; if (fabsf(B) < 1e-4f || fabsf(A) < 0.5f) continue;
         float vx, vy, sx, sy, cw = (float)(g_reg[0x200 / 4] >> 16), ch = (float)(g_reg[0x204 / 4] >> 16); memcpy(&vx, &g_reg[0xA20 / 4], 4); memcpy(&vy, &g_reg[0xA24 / 4], 4); memcpy(&sx, &g_reg[0xA30 / 4], 4); memcpy(&sy, &g_reg[0xA34 / 4], 4); sx = fabsf(sx); sy = fabsf(sy);
         hint = i; if (sx * 2 < 0.9f * cw || sy * 2 < 0.9f * ch) { g_mirror[0] = (vx - sx) / cw; g_mirror[1] = (vy - sy) / ch; g_mirror[2] = (vx + sx) / cw; g_mirror[3] = (vy + sy) / ch; g_mirror_frame = g_frame; return; }   // a view inside the picture: the mirror
-        g_cam.tx = 1 / sqrtf(aa); g_cam.ty = 1 / sqrtf(bb); g_cam.A = A; g_cam.B = B; memcpy(&g_cam.zo, &g_reg[0xA28 / 4], 4); memcpy(&g_cam.zs, &g_reg[0xA38 / 4], 4); g_cam.frame = g_frame; if (g_mirror_frame != g_frame) memset(g_mirror, 0, sizeof g_mirror);
+        g_cam.tx = 1 / sqrtf(aa); g_cam.ty = 1 / sqrtf(bb); g_cam.A = A; g_cam.B = B; memcpy(&g_cam.zo, &g_reg[0xA28 / 4], 4); memcpy(&g_cam.zs, &g_reg[0xA38 / 4], 4); g_cam.frame = g_frame; g_cam.at = i; if (g_mirror_frame != g_frame) memset(g_mirror, 0, sizeof g_mirror);
         static int nl; if (nl++ < 12) logf_("[CAM] c%u tanx %.4f tany %.4f A %.6f B %.5f zoff %g zscl %g fp %08x\n", i, g_cam.tx, g_cam.ty, A, B, *(float*)&g_reg[0xA28 / 4], *(float*)&g_reg[0xA38 / 4], g_reg[0x8E4 / 4]);
         return; }
 }
@@ -1096,7 +1116,8 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (!zp || !zoff) zbuf = false;
     bool zt = zbuf && (g_reg[0xA74 / 4] & 1), zw = g_reg[0xA70 / 4] & 1, st = zbuf && (g_reg[0x328 / 4] & 1);
     Surf* ds = (zt || st) ? depth_surface(zoff, rt->w, rt->h, surf_vs(*rt), surf_hs(*rt)) : NULL;
-    if (ds && zw && (uint64_t)ds->w * ds->h >= 1500000) { g_scene_ds = ds; g_scene_ds_frame = g_frame; if (ntris > 20 && ((sfmt >> 12) & 0xF) == 3) find_camera(); }
+    const bool menu3d = off == 0x01980000 && !((sfmt >> 12) & 0xF) && cw / ax == g_dispw && ch / ay == g_disph;   // the 3D scene of the menus (My Page, showroom, garage): no anti-aliasing of its own
+    if (ds && zw && (uint64_t)ds->w * ds->h >= 1500000) { g_scene_ds = ds; g_scene_ds_frame = g_frame; if (ntris > 20 && (((sfmt >> 12) & 0xF) == 3 || menu3d)) find_camera(); else g_cam.at = ~0u; }
 
     PSEntry* ps = get_ps(fp, nfp); if (!ps || !ps->ps || !g_drawvs || !g_drawvs->vs) return;
     if (g_dbg) {
@@ -1161,7 +1182,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         }
         if (ts && !((ft == 5 && surf_bpp(*ts) == 4) || (ft == 4 && surf_bpp(*ts) == 2))) { surf_readback(*ts); ts = NULL; }
         if (ts) {
-            if (ts != rt && ((ts->sfmt >> 12) & 0xF) == 3 && (cw / ax) == g_dispw && (ch / ay) == g_disph) { if (u == 0) scene0 = true; rt_apply(*ts); }   // the game composites its finished 3D scene into the picture
+            if (ts != rt && (cw / ax) == g_dispw && (ch / ay) == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { if (u == 0) scene0 = true; rt_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) rt_apply(*ts); }   // the game composites its finished 3D scene into the picture
             if (ts == rt) {   // feedback: sample a copy
                 D3D11_TEXTURE2D_DESC d; ts->t->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
@@ -1247,7 +1268,10 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     ctx->PSSetShader(ps->ps, NULL, 0);
     ID3D11Buffer* cbs[2] = {g_cbk, g_cbs}; ctx->PSSetConstantBuffers(0, 2, cbs);
     ctx->PSSetShaderResources(0, 16, srv); ctx->PSSetShaderResources(16, 16, zv); ctx->PSSetShaderResources(32, 16, cv); ctx->PSSetShaderResources(48, 16, vv); ctx->PSSetSamplers(0, 16, smp);
-    ctx->DrawIndexed(ntris * 3, 0, 0);
+    bool so = false; if (ds && zt && (((sfmt >> 12) & 0xF) == 3 || menu3d)) {   // the ray-traced world: solid triangles seen by the main camera
+        float vsx, vsy; memcpy(&vsx, &g_reg[0xA30 / 4], 4); memcpy(&vsy, &g_reg[0xA34 / 4], 4);
+        if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0); }
+    ctx->DrawIndexed(ntris * 3, 0, 0); if (so) dxr_end();
     g_vb_pos += (vbytes + 15) & ~15u; g_ib_pos += (ibytes + 15) & ~15u;
     if (cw && ch) { rt->dirty = true; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
     for (int i = 0; i < ntmp; i++) { tmpv[i]->Release(); tmp[i]->Release(); }
@@ -1314,7 +1338,7 @@ static void r_clear(uint32_t mask) {
 
 // end of frame: bring the display buffer into guest memory for the window / dumps
 #include "ssao.inc"
-static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, ID3D11RenderTargetView* rt1, float vx, float vy, float vh);
+static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, ID3D11RenderTargetView** gen, int ngen, float vx, float vy, float vh);
 #include "present.inc"
 #include "debug.inc"
 #include "vram.inc"

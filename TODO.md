@@ -28,7 +28,7 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 12. Movies: wire cellPamf/Dmux/Vdec/Adec to FFmpeg if any offline path plays video; otherwise skip cleanly.
   (no offline path plays video; the open calls fail cleanly with their error codes.)
 - [x] 13. Window: resizable, Alt+Enter fullscreen, vsync toggle, gt5p.ini (audio device, pad mapping, resolution scale, fullscreen).
-- [ ] 14. Performance: race starts run at 30 fps for ~13 s with the full grid (PPU threads, not graphics; NOTES am), 60 after that.
+- [ ] 14. Performance: race starts average ~53 fps (was 30) with dips to 37, 60 after that; next: the waits for SPU jobs (NOTES an).
   (async shader compile + deferred display readback: 58-60 fps in an Arcade race, no stalls.)
   2026-12-23: reopened. The fps counter counted every picture twice, so the "58-60 fps" above was about 30. Fixes are in release/ since 17:01; true count 58 fps median, 43 min over 4 s at the race start with a second game running. Left: the comparison on a free PC, tools/speedab.sh (NOTES ag).
 - [x] 15. Release build: work/release/ (gt5p.exe, gt5p_gpu.dll, gt5p.ini, play.bat, README.md); no debug logging/dumps in --play.
@@ -36,4 +36,7 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 17. Rare freeze: solved, a store by the main code could be undone by a worker (NOTES am).
 - [x] 18. Car check: all 72 complete with tinted glass. Open: Mustang wheels look very dark, no console picture to compare.
 - [ ] 20. Fresh install: a car seen for the first time fills in over some seconds while its shaders compile.
+- [ ] 21. `dxr=1`: find the crash, check live menus, then make it the default.
+- [ ] 22. Controllers: test real DualShock 4 / DualSense / Switch Pro; button symbols other than Cross.
+- [ ] 23. 15-minute runs on the build with PPU_FAST and sleeping workers.
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).

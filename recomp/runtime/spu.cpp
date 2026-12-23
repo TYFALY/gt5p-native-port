@@ -41,6 +41,7 @@ static void fhist_note(uint32_t off, uint32_t size, uint32_t first, uint32_t id)
     uint64_t now = __builtin_ia32_rdtsc();
     for (uint32_t l = off >> 7; l <= (off + size - 1) >> 7; l++) { FifoHist* h = g_fhist[l & 65535]; uint32_t k = __atomic_fetch_add(&h[0].n, 1, __ATOMIC_RELAXED) & 7; h[k].off = off; h[k].size = size; h[k].first = first; h[k].spu = id; h[k].tsc = now; }
 }
+extern "C" void spu_watch(SPUThread& t, uint32_t ea, uint32_t size);
 static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size) {
     if (!size) return;
     { static uint32_t st = ~0u; if (st == ~0u) st = cmdline_value("--starve="); static uint32_t sn = ~0u; if (sn == ~0u) sn = cmdline_value("--starven="); if (__builtin_expect(st && t.id <= 0x103 && t.id >= 0x103 - sn && t.id >= 0x100, 0)) { static uint32_t k; if (++k % st == 0) Sleep(1); } }   // test: hold one geometry thread back (NOTES am)
@@ -87,7 +88,7 @@ static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint3
         else __builtin_memcpy(g, t.ls + lsa, size);
         for (uint32_t l = ea & ~127u; l < ea + size; l += 128) __atomic_fetch_add(line_ver(l), 1, __ATOMIC_RELEASE);
     }
-    else { __builtin_memcpy(t.ls + lsa, g, size); spu_ls_written(t, lsa, size); }   // GET family
+    else { if (__builtin_expect(t.poll >= 200, 0)) spu_watch(t, ea, size); __builtin_memcpy(t.ls + lsa, g, size); spu_ls_written(t, lsa, size); }   // GET family
 }
 // Runs list elements from index i; an element with the stall-and-notify bit suspends the list
 // after its transfer until the tag is acknowledged on MFC_WrListStallAck (channel 26).
@@ -120,11 +121,65 @@ static bool spu_few_cores() {   // only give up the time slice for a whole ms wh
 extern "C" void rt_yield();
 #include "debug.h"
 extern GtDbg g_dbg;
+extern "C" __declspec(dllimport) void* __stdcall LoadLibraryA(const char*);
+extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void*, const char*);
+// Parking idle workers. The game's worker sets take turns, one per picture, so half of the SPU threads have nothing to do for a whole picture. Polling with
+// Sleep(0) they used 3 of 6 cores and slowed the threads that had work. Now a worker that found nothing for 0.3 ms goes to sleep, and ONE watcher thread looks
+// at the memory all the sleepers were polling and wakes them the moment it changes (the game posts work with plain stores, which nothing else can catch).
+//  1. note every line the worker reads during 64 polls   2. copy those lines   3. if 64 more polls read the same lines, unchanged: sleep (at most 2 ms).
+// --spupark=2: old way.
+static int (WINAPI* p_wait)(volatile void*, void*, uint64_t, uint32_t); static void (WINAPI* p_wake)(void*);
+struct SpuPark { volatile uint32_t asleep; uint32_t phase, cnt, n; bool bad, changed; uint64_t t0; uint32_t ea[12]; uint8_t snap[12][128]; };
+static SpuPark g_park[320]; static volatile uint32_t g_parked, g_park_hi;
+extern uint32_t cmdline_value(const char* key);
+extern "C" __declspec(dllimport) int WINAPI SetThreadPriority(HANDLE, int);
+extern "C" __declspec(dllimport) HANDLE WINAPI GetCurrentThread();
+static DWORD WINAPI park_watch(void*) {
+    SetThreadPriority(GetCurrentThread(), 1);
+    for (;;) {
+        uint32_t zero = 0; if (!g_parked) { p_wait(&g_parked, &zero, 4, 50); continue; }
+        for (uint32_t i = 0; i < g_park_hi; i++) { SpuPark& q = g_park[i]; if (!__atomic_load_n(&q.asleep, __ATOMIC_ACQUIRE)) continue;
+            for (uint32_t k = 0; k < q.n; k++) if (__builtin_memcmp(g_mem + q.ea[k], q.snap[k], 128)) { q.changed = true; __atomic_store_n(&q.asleep, 0, __ATOMIC_RELEASE); p_wake((void*)&q.asleep); break; } }
+        for (int k = 0; k < 8; k++) __builtin_ia32_pause();
+    }
+}
+static bool spu_park_init() {
+    static int on = -1; if (on >= 0) return on;
+    static volatile uint32_t lk; if (__atomic_exchange_n(&lk, 1, __ATOMIC_SEQ_CST)) return false;
+    void* h = LoadLibraryA("kernelbase.dll"); int ok = 0;
+    if (h && cmdline_value("--spupark=") != 2) { p_wait = (decltype(p_wait))GetProcAddress(h, "WaitOnAddress"); p_wake = (decltype(p_wake))GetProcAddress(h, "WakeByAddressAll"); ok = p_wait && p_wake; }
+    if (ok) CreateThread(nullptr, 1 << 20, park_watch, nullptr, 0, nullptr);
+    return on = ok;
+}
+extern "C" void spu_watch(SPUThread& t, uint32_t ea, uint32_t size) {   // the worker has just read this memory while looking for work
+    uint32_t id = t.id; if (id >= 320) return; SpuPark& q = g_park[id];
+    for (uint32_t l = ea & ~127u; l < ea + size; l += 128) {
+        uint32_t k = 0; while (k < q.n && q.ea[k] != l) k++;
+        if (k < q.n) continue;
+        if (q.n >= 12) { q.bad = true; return; }
+        q.ea[q.n++] = l; q.phase = 0; q.cnt = 0;
+    }
+}
 extern "C" void spu_idle_poll(SPUThread& t) {
     uint32_t n = ++t.poll; if (g_dbg.trace_on) dbg_tr(g_dbg, 0xA0000000u | t.id, 12, n, __builtin_ia32_rdtsc(), 0);
     if (n < 32) __builtin_ia32_pause();
     else if (n < 200) { if (!(n & 7)) Sleep(0); else __builtin_ia32_pause(); }
-    else { Sleep(spu_few_cores() ? 1 : 0); t.poll = 192; }
+    else {
+        if (spu_few_cores()) { Sleep(1); t.poll = 192; return; }
+        if (t.id >= 320) { Sleep(0); t.poll = 192; return; }
+        SpuPark& q = g_park[t.id]; uint64_t now = __builtin_ia32_rdtsc();
+        if (n == 200) { q.t0 = now; q.n = 0; q.phase = q.cnt = 0; q.bad = false; }
+        t.poll = 200;   // stay in this branch
+        if (now - q.t0 < 1100000 || q.bad || !spu_park_init()) { Sleep(0); return; }
+        if (++q.cnt < 64) { __builtin_ia32_pause(); return; }
+        q.cnt = 0;
+        if (q.phase == 0) { for (uint32_t k = 0; k < q.n; k++) __builtin_memcpy(q.snap[k], g_mem + q.ea[k], 128); q.phase = q.n ? 1 : 0; return; }
+        q.phase = 0; for (uint32_t k = 0; k < q.n; k++) if (__builtin_memcmp(q.snap[k], g_mem + q.ea[k], 128)) return;
+        for (uint32_t h = g_park_hi; h <= t.id && !__atomic_compare_exchange_n(&g_park_hi, &h, t.id + 1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);) {}
+        uint32_t one = 1; q.changed = false; __atomic_store_n(&q.asleep, 1, __ATOMIC_SEQ_CST); if (!__atomic_fetch_add(&g_parked, 1, __ATOMIC_SEQ_CST)) p_wake((void*)&g_parked);
+        uint64_t tp0 = __builtin_ia32_rdtsc(); p_wait(&q.asleep, &one, 4, 2); if (g_dbg.trace_on) dbg_tr(g_dbg, 0xA0000000u | t.id, 15, q.changed, tp0, __builtin_ia32_rdtsc()); __atomic_store_n(&q.asleep, 0, __ATOMIC_SEQ_CST); __atomic_fetch_sub(&g_parked, 1, __ATOMIC_SEQ_CST);
+        if (q.changed) q.t0 = __builtin_ia32_rdtsc();
+    }
 }
 // The store half of PUTLLC. A plain PPU store to the same line does not take the lock, so it can land between the compare and
 // the copy; writing all 128 bytes back would undo it (that lost job queue entries: the rare freeze, NOTES am). Only the
@@ -166,7 +221,7 @@ static void mfc_cmd(SPUThread& t, uint32_t cmd) {
     case 0x24: case 0x25: case 0x26: case 0x44: case 0x45: case 0x46: case 0x34: case 0x35: case 0x36:
         if (!(cmd & 0x40)) t.poll = 0; dma_list(t, cmd & 0x40 ? 0x40 : 0x20, lsa, ea & 0x3FFF8, size / 8, 0, t.mfc_tag & 31); break;
     case 0xD0: {   // GETLLAR
-        uint32_t a = ea & ~127u;
+        uint32_t a = ea & ~127u; if (__builtin_expect(t.poll >= 200, 0)) spu_watch(t, a, 128);
         if (a == t.res_ea && !__builtin_memcmp(t.res_data, g_mem + a, 128)) {   // polling an unchanged line: let other threads run
             spu_idle_poll(t);
         }

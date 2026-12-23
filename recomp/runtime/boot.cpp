@@ -76,7 +76,7 @@ extern "C" void mainCRTStartup() {
         const char* cl = rt_cmdline(); const char* w = nullptr;
         for (const char* p = cl; *p; p++) if (p[0] == '-' && p[1] == '-' && p[2] == 't' && p[3] == 'r' && p[4] == 'a' && p[5] == 'c' && p[6] == 'e' && p[7] == '=') { w = p + 8; break; }
         if (w) { uint32_t v = 0; for (; *w; w++) { char ch = *w; int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : -1; if (d < 0) break; v = v * 16 + d; }
-                 g_trace_tid = v; }
+                 g_trace_tid = v; g_ppu_watch = 1; }
     }
     {   // --replay=<capture file>: render one captured frame offline and exit, without running the game
         const char* cl = rt_cmdline();

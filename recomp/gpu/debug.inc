@@ -28,7 +28,7 @@ static const DOpt D_OPT[] = {
     {"shadows", "Sun shadows", 0, 1, 1, [] { return (double)g_shadowcmp; }, [](double v) { g_shadowcmp = v > 0; }},
     {"fxaa", "Edge smoothing (FXAA)", 0, 1, 1, [] { return (double)P.aa; }, [](double v) { P.aa = v > 0; }},
     {"upscale", "Sharpened window scaling", 0, 1, 1, [] { return (double)P.up; }, [](double v) { P.up = v > 0; }},
-    {"framegen", "Frame generation", 0, 1, 1, [] { return (double)P.fg; }, [](double v) { P.fg = v > 0; P.prevValid = false; }},
+    {"framegen", "Frame generation (added pictures)", 0, 3, 1, [] { return (double)P.fg; }, [](double v) { P.fg = (int)v; P.prevValid = false; }},
     {"fps", "FPS counter", 0, 1, 1, [] { return (double)!g_nofps; }, [](double v) { g_nofps = v <= 0; }},
     {"drawlimit", "Draw only the first N x100", 0, 100, 1, [] { return g_dbgr.limit / 100.0; }, [](double v) { g_dbgr.limit = (uint32_t)(v * 100); }},
     {"speed", "Game speed %", 10, 400, 10, [] { return (double)g_dbg->speed; }, [](double v) { g_dbg->speed = (uint32_t)v; }},
@@ -180,7 +180,7 @@ static bool d_menu_init() {
 }
 static void d_text(int x, int y, COLORREF c, const char* f, ...) { char b[200]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a); SetTextColor(D.dc, c); TextOutA(D.dc, x, y, b, n < 200 ? n : 199); }
 // called by pres_flip with the deferred context, after the picture was drawn into rt0 (and rt1, the generated frame)
-static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, ID3D11RenderTargetView* rt1, float vx, float vy, float vh) {
+static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, ID3D11RenderTargetView** gen, int ngen, float vx, float vy, float vh) {
     if (!g_dbg || !D.open || !d_menu_init()) return;
     RECT r = {0, 0, DM_W, dm_h()}; FillRect(D.dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
     d_text(14, 8, RGB(255, 210, 80), "GT5P DEBUG   %.0f fps   flip %u   %u draws%s", D.fps, g_dbg->flips, g_dbgr.last, g_dbg->frozen ? "   PAUSED" : "");
@@ -190,7 +190,7 @@ static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, I
     GdiFlush(); c->UpdateSubresource(D.mt, 0, NULL, D.px, DM_W * 4, 0);
     float k = vh / 1080.f; if (k < 0.75f) k = 0.75f; D3D11_VIEWPORT vp = {vx + 40 * k, vy + 40 * k, DM_W * k, dm_h() * k, 0, 1}; c->RSSetViewports(1, &vp);
     c->OMSetBlendState(D.bs, NULL, 0xFFFFFFFF); c->PSSetShader(D.ps, NULL, 0); c->PSSetShaderResources(0, 1, &D.ms);
-    ID3D11RenderTargetView* rt[2] = {rt0, rt1}; for (auto t : rt) if (t) { c->OMSetRenderTargets(1, &t, NULL); c->Draw(3, 0); }
+    for (int k = -1; k < ngen; k++) { ID3D11RenderTargetView* t = k < 0 ? rt0 : gen[k]; c->OMSetRenderTargets(1, &t, NULL); c->Draw(3, 0); }
     c->OMSetBlendState(NULL, NULL, 0xFFFFFFFF);
 }
 static bool d_key(int vk) { static uint8_t was[256]; bool d = (GetAsyncKeyState(vk) & 0x8000) != 0, e = d && !was[vk]; was[vk] = d; return e; }

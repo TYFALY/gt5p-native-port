@@ -720,3 +720,21 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 - Speed, free PC, release build (tools/startfps.py): High Speed Ring start 30 fps for ~13 s, then 60. The same with --res=1 and with the full 4K settings, graphics card at 30-60 %, RSX thread idle 60 %: the limit is the
   game's own frame work on the PPU threads. Next step for speed: `gt5.py trace` during the first 10 s and see which PPU thread runs longer than 16.7 ms.
 - Daytona on 4 cores, 15 min, fixed build: no bad lines, median 37 fps with a second game running, one 5 s wait while the race loaded that ended by itself.
+
+## (an) Race start, frame generation, controllers, hardware ray tracing (2026-12-23 late night)
+- Why the start ran at exactly 30 fps: the game asks for 2 vblanks per picture in show scenes (004D9DB0 writes app+0x1C), and 009605C0 makes the next four pictures as slow as the slowest one. rt_pace (gcm.cpp) sets the
+  interval to 1 and skips the smoother; `--ps3pace=1` = as on the console. The game clock follows real time, so nothing runs faster.
+- The RSX thread waited 6.4 ms per picture for the 512x128 car reflection map: it now gets the previous picture's copy (surf_readback_late, gpu.cpp; `GT5P_NOFIX=y` = wait).
+- Idle SPU workers polled with Sleep(0). They now sleep, and one watcher thread wakes them when a line they polled changes (spu.cpp park_watch; `--spupark=2` = old). Start: 47 -> 53 fps. Not used with fewer than 8 logical CPUs.
+- The game code was built with -O1 and the compiler had to assume that a store to guest memory changes the guest registers. PPU_FAST (ppu.h): `__restrict` context, volatile guest accesses, one check for tracing, -O2. Start: 53 -> 55 fps.
+  The hint would change the linker names, so the functions carry asm names; host_setjmp flushes the context around it.
+- Measured start, High Speed Ring, full 4K settings: about 55 fps, 53 with frame generation, was 30. Single runs, so +-2 fps.
+- What limits it now: the main thread waits 9.4-9.8 ms per picture in 009798A8 for SPU jobs (trace kind 14, `tools/spinwait.py`), the D3D11 thread is 92 % busy. Open: which job set the 1.5-2.5 ms waits at 10-12 ms belong to. The trace shows no
+  sleeps (kind 15) in that run; not explained yet.
+- `tools/profline.py prof.txt exe` = hottest functions and lines per thread, from a build with `DBG="-g -gcodeview"`. tools/prof.py uses the map of recomp/build: with an exe from another folder its names are wrong.
+- Frame generation uses the optical flow engine of the card (nvof.inc, nvofapi64.dll of the driver, interface 2.0, both directions, ~1 ms each); block matching stays for other cards. `--framegen=1..3` generated pictures, `--nvof=0` = block matching.
+- `--dxr=1` (dxr.inc, D3D12 on the same card): contact shade, one bounce, reflections on cars and road; triangles come from stream output, so only what the camera sees. One live race crashed with C0000005, cause unknown: off by default.
+  In the menus the passes ran on replays without a visible change; live menus not checked. Shaders: `python tools/dxilc.py` (dxcompiler.dll).
+- Controllers: pad_hid.inc reads DualShock 3/4, DualSense, Switch Pro over HID; parsing, checksums and rumble bytes were checked with a test hook only, never with a real pad. padicons.inc replaces the Cross prompt (seen live: keyboard); the other
+  symbols are not identified yet.
+- Checked with the final build: check.py 8 x same, `ringtest.py 45 --atomgap=60000` 10 cars without a freeze, races at High Speed Ring, Suzuka and London, My Page, Dealership. No 15-minute run on this build.

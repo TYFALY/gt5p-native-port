@@ -473,7 +473,9 @@ static void rsx_method(uint32_t method, uint32_t arg) {
               rt_print(" -> "); rt_print_hex(s2d_dst, 8); rt_print(" pitch "); rt_print_hex(s2d_pitch, 4); rt_print(" fmt "); rt_print_dec(cfmt); rt_print("/"); rt_print_dec(s2d_fmt);
               rt_print(" out "); rt_print_dec(ow); rt_print("x"); rt_print_dec(oh); rt_print(" ds "); rt_print_hex(dsdx, 8); rt_print(" interp "); rt_print_dec(interp); rt_print("\n"); }
           if (sbase && dsdx && dtdy && iw && ih && ipitch && s2d_pitch && sbpp == dbpp) {
-              if (g_gpu_sync) { g_gpu_sync(sbase, ipitch * ih); }
+              if (g_gpu_sync) {   // only the rows the copy reads: the size given for the source is often far too large (car reflection map: 1024 rows given, 128 used)
+                  uint64_t r0 = v0 / 16, r1 = r0 + (((uint64_t)oh * dtdy) >> 20) + 2; if (r1 > ih) r1 = ih; if (r0 > r1) r0 = 0;
+                  g_gpu_sync(sbase + (uint32_t)r0 * ipitch, (uint32_t)(r1 - r0) * ipitch); }
               uint32_t x0 = ox > clx ? ox : clx, y0 = oy > cly ? oy : cly, x1 = ox + ow < clx + clw ? ox + ow : clx + clw, y1 = oy + oh < cly + clh ? oy + oh : cly + clh;
               uint32_t dbase = (s2d_dma == 0xFEED0001) ? io_to_ea(s2d_dst) : RSX_LOCAL + s2d_dst;
               if (dbase && x1 > x0 && y1 > y0) {
@@ -712,6 +714,13 @@ static void h_MapMainMemory(PPUContext& c, uint8_t* m) {
 extern "C++" void rt_vring(uint8_t* m) {
     if (!g_vring) return;
     for (uint32_t i = 0, r = 0x0119CAA0u; i < 2; i++, r += 0x180) if (ld32(m, r + 12) == 0x100000u && ld32(m, r + 4)) { uint32_t kb = cmdline_num("--ringkb="); st32(m, r + 4, g_vring); st32(m, r + 12, kb ? kb << 10 : VRING_EACH);   /* --ringkb=300: small rings, freezes at once (test) */ static int n; if (n++ < 2) rt_print("[RING] geometry rings enlarged\n"); }
+}
+// Frame pacing. The game asks for one picture per two vblanks (30 fps) in show scenes: grid cameras, replays, demos. After one slow picture it also sleeps
+// so that the next four take as long as the slowest. Its clock follows real time, so neither is needed here. --ps3pace=1 = as on the console.
+extern "C++" { volatile uint32_t g_free_pace = 1; }
+extern "C++" void rt_pace(uint8_t* m, uint32_t app) {
+    static bool once = false; if (!once) { once = true; g_free_pace = cmdline_num("--ps3pace=") ? 0 : 1; }
+    if (g_free_pace && ld32(m, app + 0x1C) == 2) st32(m, app + 0x1C, 1);
 }
 static void h_SetDisplayBuffer(PPUContext& c, uint8_t*) {
     uint32_t id = (uint32_t)c.r[3] & 7;

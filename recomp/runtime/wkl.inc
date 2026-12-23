@@ -16,10 +16,11 @@ enum : uint32_t { LS_KCTX = 0x100, LS_EXIT = 0x800, LS_SELECT = 0x810, LS_PM = 0
 struct WklSpu { Workload* w; int num; SPUThread* t; };
 static WklSpu* g_wspu[64]; static int g_nwspu;
 
-extern "C" void spu_idle_poll(SPUThread& t);
+extern "C" void spu_idle_poll(SPUThread& t); extern "C" void spu_watch(SPUThread& t, uint32_t ea, uint32_t size);
 static bool wkl_stop(SPUThread& t, uint32_t code) {
     WklSpu& s = *(WklSpu*)t.user;
     if (code == 0x3FF1) {   // selectWorkload(isPoll)
+        if (t.poll >= 200) spu_watch(t, s.w->spurs, 128);
         spu_idle_poll(t);
         Workload& w = *s.w;   // lock-free: polled by every running SPU
         bool keep = !w.shutdown && wkl_ready(w) >= w.contention;
@@ -157,7 +158,7 @@ static void h_ReadyCountStore(PPUContext& c, uint8_t* m) {
       if (!f && ns < 64) { seen[ns][0] = w->wid; seen[ns][1] = l1; seen[ns][2] = l2; ns++;
         rt_print("[RCS] wid "); rt_print_dec(w->wid); rt_print(" v "); rt_print_dec(v); rt_print(" lr "); rt_print_hex((uint32_t)c.lr, 8);
         rt_print(" <- "); rt_print_hex(l1, 8); rt_print(" <- "); rt_print_hex(l2, 8); rt_print("\n"); } }
-    if (v) WakeAllConditionVariable(&g_scv);
+    if (v) { WakeAllConditionVariable(&g_scv); }
     c.r[3] = 0;
 }
 static void h_RequestIdleSpu(PPUContext& c, uint8_t* m) { c.r[3] = 0; }

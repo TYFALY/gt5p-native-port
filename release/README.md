@@ -26,7 +26,7 @@ while new shaders compile in the background).
 
 ## Controls
 
-Gamepad (XInput: Xbox controllers and compatible pads):
+Gamepad: Xbox (XInput) pads. DualShock 4, DualSense and Switch Pro pads are new and not yet tested with real hardware. The confirm prompt follows the device used last (`padicons=`):
 
 | Pad | PS3 | In the game |
 |---|---|---|
@@ -72,7 +72,8 @@ The file explains every setting. The picture ones:
 | `texup` | 1 | road, wall and decal textures enlarged 2x along their edges (up to 1.8 GB of video memory) |
 | `rtgi` | 1 | screen-space ray-traced ambient light, 0 to 3 |
 | `fxaa` | 1 | edge smoothing |
-| `framegen` | 0 | shows a generated picture between two real ones (up to ~120 per second); needs a screen above 60 Hz, adds a little delay |
+| `dxr` | 0 | experimental hardware ray tracing for `rtgi`; has crashed once in a race |
+| `framegen` | 1 | 1 to 3 generated pictures between two real ones (1 = up to ~120 per second); needs a screen above 60 Hz, adds a little delay |
 | `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
 | `debug` | 1 | F1 menu and the local pipe for `tools/gt5.py`; 0 turns both off |
 

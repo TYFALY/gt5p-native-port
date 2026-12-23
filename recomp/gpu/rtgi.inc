@@ -114,7 +114,9 @@ static bool rt_init() {
     logf_("[RTGI] on: strength %.2f\n", RT.str); return RT.ok = true;
 }
 // scene: the colour target the 3D scene was drawn into, about to be sampled by the game's composite draw
+static bool dxr_apply(Surf& scene);
 static void rt_apply(Surf& scene) {
+    if (dxr_apply(scene)) return;   // hardware ray tracing (dxr.inc)
     if (RT.frame == g_frame || !rt_init() || !g_scene_ds || g_scene_ds_frame != g_frame || g_cam.frame != g_frame || !g_scene_ds->used || !g_scene_ds->zsrv || g_scene_ds->w != scene.w || g_scene_ds->h != scene.h) return;
     RT.frame = g_frame; Surf& z = *g_scene_ds; uint32_t w = (scene.w / surf_hs(scene) + 1) / 2, h = (scene.h + 1) / 2;
     while (h > 1200) h = (h + 1) / 2;   // supersampled scene: trace at about half the output resolution, not half the scene's
