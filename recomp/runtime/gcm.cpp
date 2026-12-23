@@ -704,7 +704,7 @@ static void h_MapMainMemory(PPUContext& c, uint8_t* m) {
     uint32_t ea = (uint32_t)c.r[3], size = (uint32_t)c.r[4];
     io_map(ea, g_io_next, size); st32(m, (uint32_t)c.r[5], g_io_next);
     g_io_next += (size + 0xFFFFF) & ~0xFFFFFu; c.r[3] = 0;
-    if (ea == 0x40000000u && ea + size <= VRING_EA && !cmdline_num("--ringold=")) { io_map(VRING_EA, g_io_next, VRING_EACH * 5); g_io_next += VRING_EACH * 5; g_vring = VRING_EA; }
+    if (ea == 0x40000000u && ea + size <= VRING_EA && cmdline_num("--ringbig=")) { io_map(VRING_EA, g_io_next, VRING_EACH * 5); g_io_next += VRING_EACH * 5; g_vring = VRING_EA; }
 }
 // The five SPU threads of the geometry jobs each write into their own 1 MB ring; a full ring waits for the RSX. A frame needs up to 4.2 MB, which only fits when the five share the work
 // evenly. When Windows holds one thread back (busy PC) the others fill their rings while jobs the RSX waits for are still queued behind them: everything stood still for good (freeze in

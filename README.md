@@ -179,12 +179,7 @@ but nobody has proven it against real hardware. A comparison against PS3 footage
 - Real path tracing: a D3D12/DXR backend that rebuilds the track and car geometry as a scene. Today's `rtgi` only traces what is on screen.
 - Motion vectors plus jitter for temporal upscalers.
 
-### 3. A rare freeze (hard)
-
-Seen three times, always on a fully loaded PC: the workers that prepare the car and track geometry fill their buffers and wait for the graphics thread, which waits for them. The buffers are now three
-times larger, which should cure it, but it is too rare to be sure. If a game stops for good, please attach the `[STALL]` lines of the log and the output of `python tools/spulive.py`.
-
-### 4. Easier wins
+### 3. Easier wins
 
 - Test on your hardware and send a report (see below). We especially need AMD and Intel GPUs and low core-count CPUs.
 - Try every track and car and note crashes or visual glitches.

@@ -33,6 +33,6 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
   2026-12-23: reopened. The fps counter counted every picture twice, so the "58-60 fps" above was about 30. Fixes are in release/ since 17:01; true count 58 fps median, 43 min over 4 s at the race start with a second game running. Left: the comparison on a free PC, tools/speedab.sh (NOTES ag).
 - [x] 15. Release build: work/release/ (gt5p.exe, gt5p_gpu.dll, gt5p.ini, play.bat, README.md); no debug logging/dumps in --play.
 - [ ] 16. Final pass: check.py + race.py, update PORT_ROADMAP.md.
-- [ ] 17. Rare freeze: geometry rings enlarged (NOTES am); close this after several long runs on a busy PC without `[STALL] flip`.
+- [x] 17. Rare freeze: solved, a store by the main code could be undone by a worker (NOTES am).
 - [ ] 18. Car check: all 72 photographed; second pass on the build with coloured glass (tools/cars/allcars.py), then look at allsheet.py. The Mustang's rims look very dark: real colour or bug?
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).

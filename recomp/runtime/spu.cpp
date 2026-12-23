@@ -126,6 +126,31 @@ extern "C" void spu_idle_poll(SPUThread& t) {
     else if (n < 200) { if (!(n & 7)) Sleep(0); else __builtin_ia32_pause(); }
     else { Sleep(spu_few_cores() ? 1 : 0); t.poll = 192; }
 }
+// The store half of PUTLLC. A plain PPU store to the same line does not take the lock, so it can land between the compare and
+// the copy; writing all 128 bytes back would undo it (that lost job queue entries: the rare freeze, NOTES am). Only the
+// doublewords the SPU changed are written, each with a compare-and-swap; if the first one already changed, the PUTLLC fails.
+// Test: --atomgap=N holds the gap open for N ticks and logs stores that land in it, --atomold=1 = whole-line copy as before.
+extern uint32_t cmdline_value(const char* key);
+static bool line_commit(SPUThread& t, uint32_t a, const uint8_t* src) {
+    static uint32_t gap = ~0u, old = 0; if (gap == ~0u) { old = cmdline_value("--atomold="); gap = cmdline_value("--atomgap="); }
+    if (__builtin_expect(gap != 0, 0)) {
+        uint64_t t0 = __builtin_ia32_rdtsc(); while (__builtin_ia32_rdtsc() - t0 < gap) __builtin_ia32_pause();
+        for (int i = 0; i < 16; i++) { uint64_t now = ((volatile uint64_t*)(g_mem + a))[i];
+            if (now != ((uint64_t*)t.res_data)[i]) { static uint32_t seen[64]; static volatile int nl = 0; bool f = false; for (int k = 0; k < nl && k < 64; k++) if (seen[k] == a + 8 * i) f = true; if (!f && nl < 64) { seen[nl] = a + 8 * i; nl++; rt_print("[ATOM] store into the gap at "); rt_print_hex(a + 8 * i, 8); rt_print(" value "); rt_print_hex(__builtin_bswap64(now), 16); rt_print(old ? " LOST\n" : " kept\n"); } } }
+    }
+    if (__builtin_expect(old != 0, 0)) { __builtin_memcpy(g_mem + a, src, 128); return true; }
+    bool first = true;
+    for (int i = 0; i < 16; i++) {
+        uint64_t was = ((uint64_t*)t.res_data)[i], v = ((const uint64_t*)src)[i];
+        if (v == was) continue;
+        if (!__atomic_compare_exchange_n((uint64_t*)(g_mem + a) + i, &was, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            if (first) return false;
+            __atomic_store_n((uint64_t*)(g_mem + a) + i, v, __ATOMIC_SEQ_CST);
+        }
+        first = false;
+    }
+    return true;
+}
 static int g_mfc_trace = 0;
 static void mfc_cmd(SPUThread& t, uint32_t cmd) {
     uint32_t lsa = t.mfc_lsa, ea = t.mfc_eal, size = t.mfc_size;
@@ -154,7 +179,8 @@ static void mfc_cmd(SPUThread& t, uint32_t cmd) {
         uint32_t a = ea & ~127u; bool ok = false;
         if (t.res_valid && t.res_ea == a) {
             spin_lock(&g_dma_lock_state);
-            if (*line_ver(a) == t.res_ver && __builtin_memcmp(g_mem + a, t.res_data, 128) == 0) { __builtin_memcpy(g_mem + a, t.ls + (lsa & 0x3FF80), 128); ++*line_ver(a); ok = true; }
+            if (*line_ver(a) == t.res_ver && __builtin_memcmp(g_mem + a, t.res_data, 128) == 0) ok = line_commit(t, a, t.ls + (lsa & 0x3FF80));
+            if (ok) ++*line_ver(a);
             spin_unlock(&g_dma_lock_state);
         }
         t.res_valid = false; t.atomic_stat = ok ? 0 : 1; t.atomic_pending = true; break; }

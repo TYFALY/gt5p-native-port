@@ -700,15 +700,13 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 - The freeze logger's table mixed lines 512 KB apart (index & 4095); now 65536 lines and only lines that really match are printed.
 - Speed of the first pictures at 4K was limited by other programs holding 5 GB of graphics memory; two 4K games at once fill 8 GB and run at 3 to 10 fps.
 
-## (am) The rare freeze: geometry rings full (2026-12-23 night)
-- Caught alive a second time (car walk + 4-core soak, PC at 100 % CPU, flip 27122; dumps in soaks/hang2). Facts:
-  - Every geometry SPU (group 0x100..0x104) writes vertices to its own 1 MB ring. Tables at 0119CA00 and 0119CB80 (two frames in turn): {start, end, current, label EA} x 5, filled each frame by 0099B0D0 from the
-    record {first label, base, ?, size per ring} at 0119CAA0 / 0119CC20. 0099B240 resets the labels.
-  - In the freeze SPUs 0, 1, 4 wait at LS 0x461C with rings at 1014, 1015, 1015 KB; SPU 3 had used only 222 KB. No label had moved in this frame: the RSX was parked at the first of ten gaps
-    nobody had filled (4DBA2FF0..4DBA3C80). A gap = parked jump, NOP that skips it, old contents of an earlier frame behind; the PPU also puts a parked jump at every 128-byte line of a gap.
-  - The jobs of those ten gaps were not running on any SPU, and SPUs 2 and 3 were idle.
-- Reading: the load was uneven because Windows held one SPU thread back, the rings of the others filled, and jobs the RSX needed were still queued behind the waiting ones. NOT proven: small rings
-  (--ringkb=300), held-back threads (--starve=1 --starven=1..2) and both together did not freeze in 30 to 48 s runs (tools/ringtest.py).
-- Change: rings of 3.25 MB each at guest 4EE00000 (free, mapped right behind the game's own RSX range, still a 28-bit offset), set by rt_vring() at the start of 0099B240. With one thread held back the others
-  reached 1386 KB, so the old limit was really exceeded. `--ringold=1` = the game's own rings.
-- Still open: a game ended twice without any message (20:07 and in a starved test). `[EXIT] quit by the debug channel` is now logged, so the next one tells whether a script closed it.
+## (am) The rare freeze: solved (2026-12-23 night)
+- Symptom: `[STALL] flip`, the RSX parked at the first of ten draw gaps nobody filled, always behind the same job queue slot (0x115 in the showroom). Three different sightings, one cause.
+- How the game works: the PPU builds one job queue per frame (headers 40017B00 / 4001FB80, entries 8 bytes from +0x80, up to 0x120), then starts the workers once (ready count 5, from 0099B1A0). Small draws are
+  batched: the PPU reserves a slot, SPU workload 2/3 (threads 0x110, 0x118) fills it later with GETLLAR/PUTLLC. An empty slot looks like the end of the queue: to the workers, and to the game's own wait (009798A8).
+- Cause: our PUTLLC compared the 128-byte line, then copied all 128 bytes back. The PPU's plain stores do not take that lock, so one landing between compare and copy was undone. It hit the renderer state line 0119D100:
+  0119D100 (number of batched draws waiting) and 0119D138 (which of the two frame buffers is in use). With either one lost, a reserved slot is never filled and the frame never finishes.
+- Fix: line_commit() in spu.cpp writes only the doublewords the SPU changed, each with a compare-and-swap; if the first one has changed, the PUTLLC fails, as on the console.
+- Proof: `--atomgap=60000` holds the gap open. With `--atomold=1` (old copy): stores LOST, frozen after 2 cars. Without it: the same stores kept, 10 cars, no freeze (`tools/ringtest.py 45 --atomgap=60000 [--atomold=1]`).
+- Wrong turn: full geometry rings. In one sighting they were full, so they were enlarged; the next freeze had them a quarter full. The game's own 1 MB size is back, `--ringbig=1` gives 3.25 MB, `--ringkb=N` any size.
+- Tools: `tools/queuewatch.py` (empty slots in the live queues; normal while a frame is being built), `tools/spulive.py` (worker registers and local stores of a stuck game).
