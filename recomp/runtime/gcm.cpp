@@ -586,7 +586,8 @@ static void rsx_watchdog(uint32_t get, uint32_t put) {   // one report per stall
     uint32_t ea = io_to_ea(get);
     if (ea) for (int i = -8; i < 12; i++) { rt_print(i ? " " : " >"); rt_print_hex(ald32(ea + 4 * i), 8); }
     rt_print("  sem_off "); rt_print_hex(g_sem_offset_406e, 4); rt_print(" label "); rt_print_hex(ald32(GCM_LABEL + g_sem_offset_406e), 8); rt_print("\n");
-    { uint64_t t = __builtin_ia32_rdtsc(); for (uint32_t l = (get >> 7) - 1; l != (get >> 7) + 3; l++) for (uint32_t k = 0; k < 8; k++) { FifoHist& h = g_fhist[l & 4095][k]; if (!h.size) continue;   // who wrote there last?
+    { uint64_t t = __builtin_ia32_rdtsc(); for (uint32_t l = (get >> 7) - 1; l != (get >> 7) + 3; l++) for (uint32_t k = 0; k < 8; k++) { FifoHist& h = g_fhist[l & 65535][k]; if (!h.size || (h.off >> 7) > l || ((h.off + h.size - 1) >> 7) < l) continue;   // (other lines share the slot)
+          // who wrote there last?
         rt_print("[STALL] line "); rt_print_hex(l << 7, 8); rt_print(" put "); rt_print_hex(h.off, 8); rt_print("+"); rt_print_hex(h.size, 4); rt_print(" first "); rt_print_hex(__builtin_bswap32(h.first), 8); rt_print(" spu "); rt_print_hex(h.spu, 3); rt_print(" "); rt_print_dec((uint32_t)((t - h.tsc) / 3700000)); rt_print(" ms ago\n"); } }
     jobq_report();
 }

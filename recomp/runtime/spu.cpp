@@ -36,10 +36,10 @@ static void rel_flush(SPUThread& t) {
 // Last SPU writes into the command buffer (offset, size, first parked jump found or ~0, tsc, SPU id): printed by the RSX thread when it reads garbage (gcm.cpp fifo_report).
 FifoPut g_fput[256]; volatile uint32_t g_nfput;
 static void fput_note(uint32_t off, uint32_t size, uint32_t jump, uint32_t id) { FifoPut& p = g_fput[__atomic_fetch_add(&g_nfput, 1, __ATOMIC_RELAXED) & 255]; p.off = off; p.size = size; p.jump = jump; p.spu = id; p.tsc = __builtin_ia32_rdtsc(); }
-FifoHist g_fhist[4096][8];   // the last 8 SPU puts that touched each 128-byte line of the command buffers: printed for the place where the RSX is parked for good (gcm.cpp rsx_watchdog)
+FifoHist g_fhist[65536][8];   // the last 8 SPU puts that touched each 128-byte line of the command buffers: printed for the place where the RSX is parked for good (gcm.cpp rsx_watchdog)
 static void fhist_note(uint32_t off, uint32_t size, uint32_t first, uint32_t id) {
     uint64_t now = __builtin_ia32_rdtsc();
-    for (uint32_t l = off >> 7; l <= (off + size - 1) >> 7; l++) { FifoHist* h = g_fhist[l & 4095]; uint32_t k = __atomic_fetch_add(&h[0].n, 1, __ATOMIC_RELAXED) & 7; h[k].off = off; h[k].size = size; h[k].first = first; h[k].spu = id; h[k].tsc = now; }
+    for (uint32_t l = off >> 7; l <= (off + size - 1) >> 7; l++) { FifoHist* h = g_fhist[l & 65535]; uint32_t k = __atomic_fetch_add(&h[0].n, 1, __ATOMIC_RELAXED) & 7; h[k].off = off; h[k].size = size; h[k].first = first; h[k].spu = id; h[k].tsc = now; }
 }
 static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size) {
     if (!size) return;

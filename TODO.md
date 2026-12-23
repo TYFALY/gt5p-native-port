@@ -34,4 +34,5 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 15. Release build: work/release/ (gt5p.exe, gt5p_gpu.dll, gt5p.ini, play.bat, README.md); no debug logging/dumps in --play.
 - [ ] 16. Final pass: check.py + race.py, update PORT_ROADMAP.md.
 - [ ] 17. Rare freeze: RSX parked on a jump no SPU released (NOTES ak). Wait for the next one with the new [STALL] line log.
-- [ ] 18. Car check: about 26 of 72 seen complete; `python tools/cars/allcars.py` continues, then allsheet.py.
+- [ ] 18. Car check: all 72 photographed; second pass on the build with coloured glass (tools/cars/allcars.py), then look at allsheet.py. The Mustang's rims look very dark: real colour or bug?
+- [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).

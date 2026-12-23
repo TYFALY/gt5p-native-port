@@ -10,11 +10,9 @@
 ![Status](https://img.shields.io/badge/status-playable-2EA043?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-GPL--3.0-D22128?style=for-the-badge)
 
-<img src="docs/img/tracks.jpg" width="100%" alt="High Speed Ring, Eiger Nordwand, London, Suzuka, Daytona and Fuji running in the port">
+<img src="docs/img/hero.jpg" width="100%" alt="Cockpit of the Ferrari F2007 in London, running in the port">
 
-<sub>High Speed Ring · Eiger Nordwand · London<br>Suzuka · Daytona · Fuji</sub>
-
-[**See it**](#the-showroom) · [**Control it**](#drive-the-game-from-your-terminal) · [**How it works**](#how-it-works) · [**Build it**](#build-and-run) · [**Help out**](#help-wanted)
+[**See it**](#see-it) · [**Control it**](#drive-the-game-from-your-terminal) · [**How it works**](#how-it-works) · [**Build it**](#build-and-run) · [**Help out**](#help-wanted)
 
 </div>
 
@@ -31,11 +29,23 @@ Suzuka run had a median of 60 on a Ryzen 5 7500F and RTX 5060 Ti. Race starts di
 > **There is no game content here.** You need your own disc image (EU, BCES00104, v01.00) and your own decrypted `EMAIN.elf`.
 > The generated C++ is not published either: you create it locally from your own copy.
 
-## The showroom
+## See it
 
-<img src="docs/img/showroom.jpg" width="100%" alt="Ferrari F2007, Ferrari F40, Dodge Viper GTS, Ferrari 599 and Ford Focus ST in the showroom">
+<img src="docs/img/eiger.jpg" width="100%" alt="Ferrari F40 at Eiger Nordwand">
 
-These are pictures from the port, not from a PS3. A script picked these cars and turned them.
+<div align="center">
+
+<img src="docs/img/tracks.jpg" width="100%" alt="High Speed Ring, Eiger Nordwand, London, Suzuka, Daytona and Fuji running in the port">
+
+<sub>High Speed Ring · Eiger Nordwand · London<br>Suzuka · Daytona · Fuji</sub>
+
+</div>
+
+### The showroom
+
+<img src="docs/img/showroom.jpg" width="100%" alt="Six cars in the port's showroom">
+
+All of these are pictures from the port, not from a PS3. A script picked the cars and tracks, and turned the showroom cars.
 
 ## Drive the game from your terminal
 
@@ -46,6 +56,8 @@ python tools/gt5.py start race --track london --car F2007    # cold start to dri
 python tools/gt5.py car "Viper GTS"                          # put any of the 72 cars in the showroom
 python tools/gt5.py scene setModelRotation 0 180 0           # talk to the game's own scene console
 ```
+
+<img src="docs/img/menu.jpg" width="100%" alt="The F1 menu over a race in London">
 
 | You want to | Use |
 |---|---|
@@ -96,6 +108,17 @@ SPU images ──► spustatic/spugen ──► SPU blocks ───┘        �
 | `recomp/gpu/gpu.cpp` | The Direct3D 11 renderer and RSX shader translator |
 | `tools/` | Ghidra scripts, NID resolver, SPU lifter, capture/replay and regression tools, automated race driver |
 | `NOTES.md` | Reverse-engineering notes: register maps, pitfalls, every bug hunt |
+
+### One bug, from sight to fix
+
+<img src="docs/img/glass.jpg" width="100%" alt="Mustang tail lamps: clear glass before, red glass after">
+
+*Left: the Mustang's tail lamps had no red. Right: fixed.*
+
+1. A script photographed every car, and the lamps looked wrong.
+2. One command captured the frame. It replays without the game in under a second.
+3. `python tools/pixhist.py frame.cap 505,345` listed every draw that touched that pixel, in 45 seconds.
+4. The last one blended with a *constant colour*, `980300` (dark red), that the renderer ignored. Four lines fixed every lamp and tinted window in the game.
 
 ### A short loop for a huge game
 

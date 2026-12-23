@@ -691,3 +691,11 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
   ring start), so nobody releases the jump. Theory "rel_flush writes a re-parked jump over a filled gap" tested and wrong: 0 cases in 524288 releases. New: g_fhist (who wrote each command buffer line, printed with
   [STALL]) and tools/spulive.py (all SPUs of a hung game from outside).
 - build.sh renames the exe and DLL before linking, so it no longer fails while a game runs; kernel32.def is now in recomp/.
+
+## (al) All tinted glass was drawn clear (2026-12-23 night)
+- Found by photographing every showroom car: Mustang, Jaguar XK and Copen tail lamps had no red. Glass draws use blend dst factor 0x8001 (GL_CONSTANT_COLOR) with the tint in register 0x31C (ARGB: 980300 red
+  lamp, F54C00 orange, 779494 window). blend_of() returned ONE for 0x8001..0x8004 and OMSetBlendState got no factor. Fixed in gpu.cpp; `GT5P_NOFIX=b` = the old picture. Constant alpha (0x8003/4) uses alpha in rgb.
+  The soft renderer (rsx_soft.inc blend_f) still ignores the constant colour.
+- New `python tools/pixhist.py file.cap x,y ...` = pixel history: every draw that changes a point, with blend state and shader, in about 45 s for a 532-draw frame. Use it first for any wrong colour.
+- The freeze logger's table mixed lines 512 KB apart (index & 4095); now 65536 lines and only lines that really match are printed.
+- Speed of the first pictures at 4K was limited by other programs holding 5 GB of graphics memory; two 4K games at once fill 8 GB and run at 3 to 10 fps.

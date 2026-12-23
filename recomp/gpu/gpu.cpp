@@ -968,6 +968,7 @@ static D3D11_BLEND blend_of(uint32_t f, bool alpha) {
     case 0x304: return D3D11_BLEND_DEST_ALPHA; case 0x305: return D3D11_BLEND_INV_DEST_ALPHA;
     case 0x306: return alpha ? D3D11_BLEND_DEST_ALPHA : D3D11_BLEND_DEST_COLOR;
     case 0x307: return alpha ? D3D11_BLEND_INV_DEST_ALPHA : D3D11_BLEND_INV_DEST_COLOR;
+    case 0x8001: case 0x8003: return D3D11_BLEND_BLEND_FACTOR; case 0x8002: case 0x8004: return D3D11_BLEND_INV_BLEND_FACTOR;   // constant colour / alpha (register 0x31C): the tint of all coloured glass
     default: return D3D11_BLEND_ONE;
     }
 }
@@ -1224,7 +1225,10 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
 
     ID3D11ShaderResourceView* none[16] = {}; ctx->PSSetShaderResources(0, 16, none); ctx->PSSetShaderResources(16, 16, none);
     ctx->OMSetRenderTargets(1, &rt->rtv, ds ? ds->dsv : NULL);
-    ctx->OMSetBlendState(blend_state(g_reg[0x324 / 4] != 0, surf_bpp(*rt) == 2), NULL, 0xFFFFFFFF);
+    { uint32_t bc = g_reg[0x31C / 4], c1 = g_reg[0x314 / 4] & 0xFFFF, c2 = g_reg[0x318 / 4] & 0xFFFF; float al = (bc >> 24) / 255.f, bf[4] = {((bc >> 16) & 255) / 255.f, ((bc >> 8) & 255) / 255.f, (bc & 255) / 255.f, al};
+      if (c1 == 0x8003 || c1 == 0x8004 || c2 == 0x8003 || c2 == 0x8004) bf[0] = bf[1] = bf[2] = al;
+      static const char* nf = getenv("GT5P_NOFIX"); if (nf && strchr(nf, 'b')) bf[0] = bf[1] = bf[2] = bf[3] = 1;
+      ctx->OMSetBlendState(blend_state(g_reg[0x324 / 4] != 0, surf_bpp(*rt) == 2), bf, 0xFFFFFFFF); }
     ctx->OMSetDepthStencilState(ds_state(zt && ds, zw, st && ds), g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF);
     ctx->RSSetState(rs_state());
     D3D11_VIEWPORT vp = {0, 0, (float)rt->w, (float)rt->h, 0, 1}; ctx->RSSetViewports(1, &vp);
