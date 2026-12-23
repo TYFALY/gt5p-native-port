@@ -1,0 +1,20 @@
+// Block shared between the game (runtime/*.cpp) and the renderer DLL (gpu/debug.inc) for the debug menu / pipe. Enabled by --debug (ini debug=1).
+#pragma once
+#include <stdint.h>
+struct GtDbg {
+    uint32_t size; volatile uint32_t on;
+    volatile uint32_t paused, step, frozen;      // paused: stop at the next flip; step: flips to let through; frozen: the game stands still right now
+    volatile uint32_t speed;                     // game clock in percent (100 = normal)
+    volatile uint32_t menu;                      // menu open: the game ignores the keyboard
+    volatile uint32_t pad_until, pad_d1, pad_d2; // injected buttons (cellPad digital words) until this flip
+    volatile uint8_t pad_stick[4], pad_gas, pad_brake; volatile uint8_t pad_sticks_on, pad_;   // rx ry lx ly
+    volatile uint32_t capture;                   // 1: write the next frame as frameNNNN.cap
+    volatile uint32_t flips;
+    struct Tr { uint32_t who, kind, id, pad; uint64_t t0, t1; } *trace; volatile uint32_t trace_on, trace_n;   // timeline (command `trace`): who did what from t0 to t1 (rdtsc)
+    uint8_t* mem; uint32_t* volatile* hits; void (*hits_start)(); int (*threads)(char* out, int cap); int (*script)(const char* cmd, char* out, int cap);
+};
+enum { TR_N = 1 << 18 };
+// kinds: 1 guest syscall that took long (id = number << 24 | object), 2 signal / post (same id), 3 RSX idle, 4 RSX semaphore wait, 5 flip, 6 vblank, 7 SPU workload busy (id = workload << 8 | spu), 8 SPURS job (id = binary),
+// 9 renderer thread idle, 10 renderer thread flip, 11 RSX waits for the renderer thread
+static inline void dbg_tr(GtDbg& g, uint32_t who, uint32_t kind, uint32_t id, uint64_t t0, uint64_t t1) {
+    if (!g.trace_on || !g.trace) return; uint32_t n = __atomic_fetch_add(&g.trace_n, 1, __ATOMIC_RELAXED); if (n >= TR_N) return; GtDbg::Tr& r = g.trace[n]; r.who = who; r.kind = kind; r.id = id; r.t0 = t0; r.t1 = t1; }

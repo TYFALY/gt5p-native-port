@@ -18,7 +18,7 @@ static char g_script[64]; static int g_script_n = -1;
 static char script_tok() {
     if (g_script_n < 0) { g_script_n = 0; void* h = CreateFileA("autopress.txt", 0x80000000, 1, nullptr, 3, 0x80, nullptr); if ((long long)h != -1) { unsigned long got = 0; ReadFile(h, g_script, 63, &got, nullptr); CloseHandle(h); for (unsigned long i = 0; i < got; i++) if (g_script[i] > ' ') g_script[g_script_n++] = g_script[i]; } if (!g_script_n) { g_script[0] = 'R'; g_script[1] = 'C'; g_script_n = 2; } }
     static uint32_t t0 = 0; if (!t0 && gcm_last_begin() >= 200) t0 = gcm_flips() + 1; if (!t0) return 'N';
-    return g_script[((gcm_flips() - t0) / 30) % (uint32_t)g_script_n];
+    return g_script[((gcm_flips() - t0) / 15) % (uint32_t)g_script_n];
 }
 static int autoslot() { return 0; }
 // remote control: write "<seq> <keys> [flips]" to remote.txt in the cwd; each new seq holds those keys for that many flips
@@ -37,7 +37,9 @@ static const char* remote_tok() {
                 until = gcm_flips() + (f ? f : 5); } } }
     return gcm_flips() <= until ? g_remote : "";
 }
-static bool key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+#include "debug.h"
+extern GtDbg g_dbg;
+static bool key(int vk) { return !g_dbg.menu && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 // XInput controller (first connected one). Mapping: A cross, B circle, X square, Y triangle, LB/RB L1/R1, sticks, LS/RS L3/R3,
 // Start/Back. Triggers: default = GT5P's own scheme, RT -> Cross pressure (gas), LT -> Square pressure (brake);
@@ -113,7 +115,9 @@ static void h_PadGetInfo2(PPUContext& c, uint8_t* m) {         // CellPadInfo2
     st32(m, p + 12 + 84, 0);               // device type: standard
     c.r[3] = 0;
 }
+void rt_script_poll(PPUContext& c, uint8_t* m);
 static void h_PadGetData(PPUContext& c, uint8_t* m) {
+    rt_script_poll(c, m);   // debug: page jumps etc., once per frame on the game's main thread
     uint32_t port = (uint32_t)c.r[3], p = (uint32_t)c.r[4];
     __builtin_memset(m + p, 0, 4 + 48);
     if (port != 0) { st32(m, p, 0); c.r[3] = 0; return; }
@@ -130,6 +134,7 @@ static void h_PadGetData(PPUContext& c, uint8_t* m) {
             case 'C': d2 |= 0x40; break; case 'O': d2 |= 0x20; break; case 'T': d2 |= 0x10; break; case 'Q': d2 |= 0x80; break;
             case 'R': d1 |= 0x20; break; case 'L': d1 |= 0x80; break; case 'U': d1 |= 0x10; break; case 'D': d1 |= 0x40; break;
             case 'S': d1 |= 0x08; break; case 'E': d1 |= 0x01; break; case '<': lx = 0x00; break; case '>': lx = 0xFF; break; } }
+    if (g_dbg.on && gcm_flips() <= g_dbg.pad_until) { d1 |= (uint16_t)g_dbg.pad_d1; d2 |= (uint16_t)g_dbg.pad_d2; if (g_dbg.pad_sticks_on) { lx = g_dbg.pad_stick[2]; ly = g_dbg.pad_stick[3]; } }   // debug pipe input
     d2 |= 0x0100;
     if (key('J')) lx = 0x00; if (key('L')) lx = 0xFF; if (key('I')) ly = 0x00; if (key('K')) ly = 0xFF;
     uint16_t rx = 0x80, ry = 0x80; uint8_t pr[12] = {0};      // pressure override (0 = derive from the digital bit)

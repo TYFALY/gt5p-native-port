@@ -32,18 +32,29 @@ static const char* PRES_SRC =
 "  float2 d = float2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE)); float dr = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128); d = clamp(d / (min(abs(d.x), abs(d.y)) + dr), -8, 8) * px;\n"
 "  float3 a = 0.5 * (S(uv + d * (1.0 / 3 - 0.5)) + S(uv + d * (2.0 / 3 - 0.5))); float3 b2 = a * 0.5 + 0.25 * (S(uv + d * -0.5) + S(uv + d * 0.5)); float lB = lum(b2);\n"
 "  return (lB < mn || lB > mx) ? a : b2; }\n"
+// source denser than the window (--res=2): average the source texels under the output pixel instead of skipping some
+"float3 area(float2 uv, float2 px) { float2 o = px * 0.25; return 0.25 * (S(uv + float2(-o.x, -o.y)) + S(uv + float2(o.x, -o.y)) + S(uv + float2(-o.x, o.y)) + S(uv + float2(o.x, o.y))); }\n"
+"float3 sharp(float3 c, float3 n, float3 s2, float3 e, float3 w, float k) { float3 mn = min(c, min(min(n, s2), min(e, w))), mx = max(c, max(max(n, s2), max(e, w)));\n"
+"  float3 wgt = -sqrt(saturate(min(mn, 1.0 - mx) / max(mx, 1e-4))) * lerp(0.125, 0.2, k); return saturate((c + wgt * (n + s2 + e + w)) / (1.0 + 4.0 * wgt)); }\n"
 // b = (srcW, srcH, mode bits: 1 upscale (bicubic + sharpen), 2 fxaa, sharpness)
 "float4 ps_blit(VO i) : SV_Target { uint md = (uint)b.z; float2 sz = b.xy;\n"
-"  if (md == 0) return float4(S(i.uv), 1);\n"
 "  float2 pxo = float2(length(float2(ddx(i.uv.x), ddy(i.uv.x))), length(float2(ddx(i.uv.y), ddy(i.uv.y))));\n"
-"  float3 c = (md & 2) ? fxaa(i.uv, 1.0 / sz) : S(i.uv);\n"
+"  bool dn = pxo.x * sz.x > 1.05 || pxo.y * sz.y > 1.05;\n"
+"  float3 c; float2 o4 = pxo * 0.25; if ((md & 2) && dn) c = 0.25 * (fxaa(i.uv - o4, 1.0 / sz) + fxaa(i.uv + float2(o4.x, -o4.y), 1.0 / sz) + fxaa(i.uv + float2(-o4.x, o4.y), 1.0 / sz) + fxaa(i.uv + o4, 1.0 / sz));\n"
+"  else c = (md & 2) ? fxaa(i.uv, 1.0 / sz) : dn ? area(i.uv, pxo) : S(i.uv);\n"
 "  if (!(md & 1)) return float4(c, 1);\n"
+"  if (dn) return float4(sharp(c, area(i.uv + float2(0, -pxo.y), pxo), area(i.uv + float2(0, pxo.y), pxo), area(i.uv + float2(pxo.x, 0), pxo), area(i.uv + float2(-pxo.x, 0), pxo), b.w * 0.5), 1);\n"
 "  if (pxo.x * sz.x < 0.999 || pxo.y * sz.y < 0.999) c = (md & 2) ? c : cr(i.uv, sz);   // upscaling (output denser than source): bicubic\n"
 "  else if (!(md & 2)) c = cr(i.uv, sz);\n"
 "  float3 n = cr(i.uv + float2(0, -pxo.y), sz), s2 = cr(i.uv + float2(0, pxo.y), sz), e = cr(i.uv + float2(pxo.x, 0), sz), w = cr(i.uv + float2(-pxo.x, 0), sz);\n"
 "  float3 mn = min(c, min(min(n, s2), min(e, w))), mx = max(c, max(max(n, s2), max(e, w)));\n"
 "  float3 amp = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, 1e-4))); float3 wgt = -amp * lerp(0.125, 0.2, b.w);\n"
 "  return float4(saturate((c + wgt * (n + s2 + e + w)) / (1.0 + 4.0 * wgt)), 1); }\n"
+"cbuffer F : register(b1) { uint4 dg; float4 fo; };\n"   // dg = digits (15 = blank), fo = (left, top, pixel scale)
+"float4 ps_fps(VO i) : SV_Target { static const uint F[10] = {0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF};\n"
+"  float2 p = (i.p.xy - fo.xy) / fo.z; if (p.x < -1 || p.y < -1 || p.x >= 12 || p.y >= 6) discard; int2 q = int2(floor(p)); int c = q.x >= 0 ? q.x / 4 : -1, x = q.x - c * 4;\n"
+"  bool on = false; if (c >= 0 && c < 3 && x < 3 && q.y >= 0 && q.y < 5) { uint d = dg[c]; on = d < 10 && ((F[min(d, 9u)] >> (14 - (q.y * 3 + x))) & 1); }\n"
+"  return on ? float4(1, 1, 0.3, 1) : float4(0, 0, 0, 1); }\n"
 "float4 ps_me(VO i) : SV_Target {\n"
 "  int2 blk = int2(i.p.xy) * 8; int2 hi = int2(a.xy) - 1; float best = 1e9, zero = 0; int2 bd = 0;\n"
 "  float cur[64];\n"
@@ -73,7 +84,7 @@ struct PSlot { ID3D11Texture2D *tI, *tC; bool hasI, busy; float interval; };
 static struct {
     bool tried, on, fg; int up, aa; HWND hwnd; IDXGISwapChain1* sc; uint32_t scw, sch; UINT scflags;
     ID3D11DeviceContext* dc;
-    ID3D11VertexShader* vs; ID3D11PixelShader *luma, *blit, *me, *interp; ID3D11SamplerState* smp; ID3D11Buffer* cb;
+    ID3D11VertexShader* vs; ID3D11PixelShader *luma, *blit, *me, *interp, *fps; ID3D11Buffer* fcb; ID3D11SamplerState* smp; ID3D11Buffer* cb;
     ID3D11Texture2D *color[2]; ID3D11ShaderResourceView* colorSrv[2];
     ID3D11Texture2D *lum[2]; ID3D11ShaderResourceView* lumSrv[2]; ID3D11RenderTargetView* lumRtv[2];
     ID3D11Texture2D* mv; ID3D11ShaderResourceView* mvSrv; ID3D11RenderTargetView* mvRtv;
@@ -81,8 +92,9 @@ static struct {
     PSlot slot[NSLOT]; ID3D11RenderTargetView *rtI[NSLOT], *rtC[NSLOT];
     int parity; bool prevValid; uint64_t lastFlip; double ema;
     CRITICAL_SECTION cs; HANDLE ev, thr; int q[NSLOT], qn; volatile LONG quit;
-    uint32_t frames, generated, dropped; int dumpAt;
+    uint32_t frames, generated, dropped; int dumpAt, lastslot;
 } P;
+static int g_nofps = -1;
 
 static void pres_free_slots() {
     for (int i = 0; i < NSLOT; i++) {
@@ -108,8 +120,8 @@ static void pres_free_src() {
     }
     if (P.mvSrv) P.mvSrv->Release(); if (P.mvRtv) P.mvRtv->Release(); if (P.mv) P.mv->Release(); P.mvSrv = NULL; P.mvRtv = NULL; P.mv = NULL;
 }
-static bool pres_make_src(uint32_t w, uint32_t h) {
-    pres_free_src(); P.sw = w; P.sh = h; P.lw = (w + 1) / 2; P.lh = (h + 1) / 2; P.bw = (P.lw + 7) / 8; P.bh = (P.lh + 7) / 8; P.prevValid = false;
+static bool pres_make_src(uint32_t w, uint32_t h, uint32_t hs, uint32_t vs) {
+    pres_free_src(); P.sw = w; P.sh = h; P.lw = (w / hs + 1) / 2; P.lh = (h / vs + 1) / 2; P.bw = (P.lw + 7) / 8; P.bh = (P.lh + 7) / 8; P.prevValid = false;
     D3D11_TEXTURE2D_DESC d; memset(&d, 0, sizeof d);
     d.MipLevels = 1; d.ArraySize = 1; d.SampleDesc.Count = 1;
     for (int i = 0; i < 2; i++) {
@@ -128,7 +140,8 @@ static void pres_present_tex(ID3D11Texture2D* t) {
     ID3D11Texture2D* bb = NULL;
     if (P.sc && SUCCEEDED(P.sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) {
         ctx->CopyResource(bb, t); bb->Release();
-        P.sc->Present(0, P.scflags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        // vsync (ini / F9, window.cpp): without the tearing flag the desktop shows whole frames only, the newest one, and Present does not block
+        P.sc->Present(0, (P.scflags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && GetPropA(P.hwnd, "gt5p_novsync") ? DXGI_PRESENT_ALLOW_TEARING : 0);
     }
     LeaveCriticalSection(&P.cs);
 }
@@ -153,14 +166,17 @@ static DWORD WINAPI pres_thread(void*) {
     }
     return 0;
 }
+static HWND own_window() {   // by class and process: FindWindow alone picks up a second running copy of the game
+    for (HWND h = NULL; (h = FindWindowExA(NULL, h, "gt5p", NULL));) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); if (pid == GetCurrentProcessId()) return h; }
+    return NULL;
+}
 static bool pres_init() {
     P.tried = true;
-    const char* cl = GetCommandLineA();
-    P.fg = strstr(cl, "--framegen") != NULL;
+    const char* cl = opts();
+    P.fg = strstr(cl, "--framegen") && !strstr(cl, "--framegen=0");
     P.up = strstr(cl, "--upscale") && !strstr(cl, "--upscale=0"); P.aa = strstr(cl, "--fxaa") && !strstr(cl, "--fxaa=0");
-    if (!P.fg && !P.up && !P.aa && !strstr(cl, "--dxpresent")) return false;
-    if (strstr(cl, "--framegen=0")) return false;
-    P.hwnd = FindWindowA("gt5p", NULL); if (!P.hwnd) { P.tried = false; return false; }   // window thread not up yet: retry at the next flip
+    if (!P.fg && !P.up && !P.aa && !strstr(cl, "--dxpresent") && g_res < 2 && !g_dbg) return false;
+    P.hwnd = own_window(); if (!P.hwnd) { P.tried = false; return false; }   // window thread not up yet: retry at the next flip
     { const char* d = strstr(cl, "--fgdump="); P.dumpAt = d ? atoi(d + 9) : 0; }
     ID3D11Multithread* mt = NULL; if (SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11Multithread), (void**)&mt))) { mt->SetMultithreadProtected(TRUE); mt->Release(); }
     IDXGIDevice* dd = NULL; IDXGIAdapter* ad = NULL; IDXGIFactory2* fac = NULL;
@@ -182,10 +198,10 @@ static bool pres_init() {
         if (FAILED(D3DCompile(PRES_SRC, strlen(PRES_SRC), NULL, NULL, NULL, entry, tgt, 0, 0, &code, &err))) { logf_("[FG] %s: %s\n", entry, err ? (char*)err->GetBufferPointer() : "?"); return false; }
         HRESULT h = tgt[0] == 'v' ? dev->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, (ID3D11VertexShader**)out) : dev->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, (ID3D11PixelShader**)out);
         code->Release(); return SUCCEEDED(h); };
-    if (!mk("vs", "vs_5_0", (void**)&P.vs) || !mk("ps_luma", "ps_5_0", (void**)&P.luma) || !mk("ps_blit", "ps_5_0", (void**)&P.blit) || !mk("ps_me", "ps_5_0", (void**)&P.me) || !mk("ps_interp", "ps_5_0", (void**)&P.interp)) return false;
+    if (!mk("vs", "vs_5_0", (void**)&P.vs) || !mk("ps_luma", "ps_5_0", (void**)&P.luma) || !mk("ps_blit", "ps_5_0", (void**)&P.blit) || !mk("ps_me", "ps_5_0", (void**)&P.me) || !mk("ps_interp", "ps_5_0", (void**)&P.interp) || !mk("ps_fps", "ps_5_0", (void**)&P.fps)) return false;
     D3D11_SAMPLER_DESC sm; memset(&sm, 0, sizeof sm); sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sm.MaxLOD = 1000;
     dev->CreateSamplerState(&sm, &P.smp);
-    D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof bd); bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; dev->CreateBuffer(&bd, NULL, &P.cb);
+    D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof bd); bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; dev->CreateBuffer(&bd, NULL, &P.cb); dev->CreateBuffer(&bd, NULL, &P.fcb);
     if (!pres_make_slots(P.scw, P.sch)) return false;
     InitializeCriticalSection(&P.cs); P.ev = CreateEventA(NULL, FALSE, FALSE, NULL); P.thr = CreateThread(NULL, 0, pres_thread, NULL, 0, NULL);
     SetPropA(P.hwnd, "gt5p_dx", (HANDLE)1);   // tells the window thread to stop its GDI blit
@@ -206,10 +222,10 @@ static void pres_dump(ID3D11Texture2D* t, const char* name) {
     st->Release();
 }
 // called from gpu_flip with the display surface texture; dw x dh is the display size in guest rows, vs the surface's vertical supersampling
-static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, uint32_t vs) {
+static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, uint32_t vs, uint32_t hs) {
     if (!P.tried && !pres_init()) { if (P.tried) P.tried = true; return; }
     if (!P.sc || !dw || !dh || !s.t) return;
-    uint32_t sw = dw < s.w ? dw : s.w, sh = dh * vs < s.h ? dh * vs : s.h;
+    uint32_t sw = dw * hs < s.w ? dw * hs : s.w, sh = dh * vs < s.h ? dh * vs : s.h;
     RECT rc; GetClientRect(P.hwnd, &rc); uint32_t cw = rc.right, ch = rc.bottom; if (!cw || !ch) return;
     if (cw != P.scw || ch != P.sch) {      // window resized: wait for the presenter to drain, then rebuild the swapchain buffers and slots
         for (int i = 0; i < 200; i++) { EnterCriticalSection(&P.cs); bool idle = !P.qn; for (int k = 0; k < NSLOT; k++) if (P.slot[k].busy) idle = false; if (idle) break; LeaveCriticalSection(&P.cs); Sleep(1); }
@@ -218,7 +234,7 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, uint32_t vs) {
         LeaveCriticalSection(&P.cs);
         if (!P.slot[0].tC) return;
     }
-    if (sw != P.sw || sh != P.sh || !P.color[0]) { if (!pres_make_src(sw, sh)) return; }
+    if (sw != P.sw || sh != P.sh || !P.color[0]) { if (!pres_make_src(sw, sh, hs, vs)) return; }
     uint64_t now = qpc(); LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
     double dt = P.lastFlip ? (double)(now - P.lastFlip) / fq.QuadPart : 0; P.lastFlip = now;
     if (dt > 0.0 && dt < 0.2) P.ema = P.ema ? P.ema * 0.8 + dt * 0.2 : dt;
@@ -257,6 +273,15 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, uint32_t vs) {
     }
     pass(P.rtC[slot], P.blit, P.scw, P.sch, vx, vy, vw, vh, true);
     { ID3D11ShaderResourceView* t0 = P.colorSrv[cur]; c->PSSetShaderResources(0, 1, &t0); c->Draw(3, 0); }
+    if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL;
+    if (!g_nofps) {   // game frames per second (generated frames not counted), top right
+        static uint64_t f0; static uint32_t fn, fv; fn++; if (!f0) f0 = now; if (now - f0 >= (uint64_t)fq.QuadPart) { fv = (uint32_t)(fn * (double)fq.QuadPart / (now - f0) + 0.5); if (fv > 999) fv = 999; f0 = now; fn = 0; }
+        float px = (float)(int)(vh / 240 + 0.5f); if (px < 2) px = 2;
+        struct { uint32_t d[4]; float o[4]; } fc = {{fv >= 100 ? fv / 100 : 15, fv >= 10 ? fv / 10 % 10 : 15, fv % 10, 0}, {vx + vw - 14 * px, vy + 3 * px, px, 0}};
+        c->UpdateSubresource(P.fcb, 0, NULL, &fc, 0, 0); c->PSSetConstantBuffers(1, 1, &P.fcb); c->PSSetShader(P.fps, NULL, 0); c->Draw(3, 0);
+        if (sl.hasI) { c->OMSetRenderTargets(1, &P.rtI[slot], NULL); c->Draw(3, 0); }
+    }
+    dbg_draw_menu(c, P.rtC[slot], sl.hasI ? P.rtI[slot] : NULL, vx, vy, vh); P.lastslot = slot;
     { ID3D11ShaderResourceView* none[5] = {}; c->PSSetShaderResources(0, 5, none); ID3D11RenderTargetView* nr = NULL; c->OMSetRenderTargets(1, &nr, NULL); }
     ID3D11CommandList* cl = NULL; c->FinishCommandList(FALSE, &cl);
     if (cl) { ctx->ExecuteCommandList(cl, TRUE); cl->Release(); }

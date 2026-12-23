@@ -65,7 +65,7 @@ static DWORD WINAPI wkl_thread(void* arg) {
         t.gpr[4].d[1] = w.data;
         t.gpr[5].w[3] = 0;
         t.pc = LS_PM;
-        uint32_t code = spu_run(t);
+        uint64_t tr0 = __builtin_ia32_rdtsc(); uint32_t code = spu_run(t); dbg_tr(g_dbg, 0xA0000000u | t.id, 7, w.pm, tr0, __builtin_ia32_rdtsc());
         bool trace = false;
         { SLock l; w.contention--; atom_lock(); m[w.spurs + 0x20 + w.wid] = (uint8_t)w.contention; ++*line_ver(w.spurs); atom_unlock(); w.runs++; if (g_trace_wkl > 0) { g_trace_wkl--; trace = true; } if (w.shutdown) WakeAllConditionVariable(&g_scv); }
         if (trace || code != 0x3FF0) {

@@ -1,6 +1,6 @@
 # usage: python tools/prof.py texdump/prof.txt  -- per-thread CPU % and top symbols (needs recomp/build/gt5p.map)
 import sys, re, bisect, os, collections as C
-m = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'recomp', 'build', 'gt5p.map')
+m = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'recomp', os.environ.get('MAPDIR', 'build'), 'gt5p.map')
 syms = []
 for l in open(m):
     g = re.match(r'^\s*0001:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})', l)

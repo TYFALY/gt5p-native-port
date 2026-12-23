@@ -5,6 +5,9 @@ void soft_report();
 // the Vulkan/D3D12 backend will plug into rsx_method().
 #include "ppu.h"
 #include "runtime.h"
+#include "debug.h"
+extern GtDbg g_dbg; void dbg_init(); void dbg_clock(uint32_t rate); static void (*g_gpu_idle)();
+#include <immintrin.h>
 #include "win_min.h"
 #include "hle.h"
 
@@ -63,6 +66,21 @@ static SRWLOCK g_user_lock;
 static uint32_t cmdline_num(const char* key);
 extern "C" void rt_usleep(uint64_t us);
 extern "C" void rt_yield();
+// Flip and user (cellGcmSetUserCommand) interrupts reach the game at once, as on the console. They used to wait for the next vblank: a picture whose
+// RSX work took 17 ms then cost two whole refreshes, one of 34 ms three. --irqvbl=1 = old behaviour (for A/B).
+static HANDLE g_irq = nullptr; static bool g_irq_late = false;
+static void irq_kick() { if (g_irq && !g_irq_late) SetEvent(g_irq); }
+static void irq_deliver(PPUContext* c) {
+    while (g_flip_pending) { __atomic_fetch_sub(&g_flip_pending, 1, __ATOMIC_SEQ_CST); if (g_h_flip) kernel_call_guest(*c, g_h_flip, 1, 0); }
+    for (;;) {
+        uint32_t arg = 0; bool have = false;
+        AcquireSRWLockExclusive(&g_user_lock);
+        if (g_user_head != g_user_tail) { arg = g_user_args[g_user_tail++ & 63]; have = true; }
+        ReleaseSRWLockExclusive(&g_user_lock);
+        if (!have) break;
+        if (g_h_user) kernel_call_guest(*c, g_h_user, arg, 0);
+    }
+}
 static DWORD WINAPI vblank_thread(void* p) {
     uint32_t period = cmdline_num("--vbus="); if (!period) period = 16683;
     PPUContext* c = (PPUContext*)p;
@@ -71,20 +89,15 @@ static DWORD WINAPI vblank_thread(void* p) {
     uint64_t next = us();   // GetTickCount64 has 15.6 ms steps: far too coarse to pace a 16.7 ms frame
     for (;;) {
         // 59.94 Hz
-        next += period;
+        if (g_dbg.frozen) { Sleep(1); next = us(); continue; }   // debug pause: no vblanks either
+        next += period * 100ull / (g_dbg.on ? g_dbg.speed : 100);
         uint64_t now = us();
         if (now > next + 100000) next = now;
-        while (now < next) { Sleep(next - now > 1500 ? 1 : 0); now = us(); }
-        g_vblank_count++;
-        while (g_flip_pending) { __atomic_fetch_sub(&g_flip_pending, 1, __ATOMIC_SEQ_CST); if (g_h_flip) kernel_call_guest(*c, g_h_flip, 1, 0); }
-        for (;;) {
-            uint32_t arg; bool have = false;
-            AcquireSRWLockExclusive(&g_user_lock);
-            if (g_user_head != g_user_tail) { arg = g_user_args[g_user_tail++ & 63]; have = true; }
-            ReleaseSRWLockExclusive(&g_user_lock);
-            if (!have) break;
-            if (g_h_user) kernel_call_guest(*c, g_h_user, arg, 0);
-        }
+        while (now < next && !g_dbg.frozen) {
+            if (WaitForSingleObject(g_irq, next - now > 1500 ? 1 : 0) == 0) irq_deliver(c); else if (next - now <= 1500) Sleep(0);
+            now = us(); }
+        g_vblank_count++; { uint64_t t = __builtin_ia32_rdtsc(); dbg_tr(g_dbg, 0xB0000003u, 6, 0, t, t); }
+        irq_deliver(c);
         if (g_h_vblank) kernel_call_guest(*c, g_h_vblank, 1, 0);
         if (g_h_second) kernel_call_guest(*c, g_h_second, 1, 0);
     }
@@ -92,6 +105,7 @@ static DWORD WINAPI vblank_thread(void* p) {
 static void vblank_start() {
     static volatile uint32_t started = 0;
     if (__atomic_exchange_n(&started, 1, __ATOMIC_SEQ_CST)) return;
+    g_irq_late = cmdline_num("--irqvbl=") != 0; g_irq = CreateEventA(nullptr, 0, 0, nullptr);
     PPUContext* c = kernel_new_context(0x10000);
     rt_thread_register(c, CreateThread(nullptr, 64u << 20, vblank_thread, c, 0x10000, nullptr));
 }
@@ -103,6 +117,7 @@ static void user_command(uint32_t arg) {
     AcquireSRWLockExclusive(&g_user_lock);
     g_user_args[g_user_head++ & 63] = arg;
     ReleaseSRWLockExclusive(&g_user_lock);
+    irq_kick();
 }
 
 // ---- null RSX -------------------------------------------------------------
@@ -116,6 +131,7 @@ static uint32_t cmdline_num(const char* key) {   // --key=<decimal>; 0 when abse
     return 0;
 }
 static uint32_t g_ff = 0xFFFFFFFFu;   // --ff=N: skip all rasterisation until flip N (fast-forward)
+uint32_t cmdline_value(const char* key) { return cmdline_num(key); }
 static inline bool ff_skip() { if (g_ff == 0xFFFFFFFFu) g_ff = cmdline_num("--ff="); return g_flips < g_ff; }
 static uint32_t g_reg[0x2000];   // raw method shadow (index = method/4)
 static uint32_t g_tex[16][8];   // offset, format, address, control0, control1, filter, rect, border
@@ -160,6 +176,7 @@ extern "C" __declspec(dllimport) int WINAPI DeleteFileA(const char*);
 static bool dumps_on_fwd();
 static void cap_frame_start() {
     if (g_cap_flip == 0xFFFFFFFFu) g_cap_flip = cmdline_num("--capture=");
+    if (g_dbg.capture && !g_cap) { g_dbg.capture = 0; g_cap_flip = g_flips + 1; }
     if (!g_cap_flip && dumps_on_fwd() && g_flips % 30 == 0 && DeleteFileA("capture.txt")) g_cap_flip = g_flips + 1;   // touch capture.txt to grab the next frame
     if (!g_cap_flip || g_flips + 1 != g_cap_flip || g_cap) return;
     g_cap = (CapState*)VirtualAlloc(nullptr, sizeof(CapState), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -204,7 +221,9 @@ extern "C" void gcm_replay(const char* path) {
     __builtin_memcpy(g_vconst, st->vconst, sizeof g_vconst); g_vc_cur = st->vc_cur; __builtin_memcpy(g_vpmem, st->vpmem, sizeof g_vpmem); g_vp_cur = st->vp_cur; g_prim = st->prim;
     uint64_t t0 = GetTickCount64();
     uint32_t upto = cmdline_num("--upto="), nend = 0; g_dstat = cmdline_num("--dstat=") != 0; g_dbgtex = cmdline_num("--dbgtex=") != 0; g_dlog = cmdline_num("--dlog=") != 0;   // --upto=K: stop after the K-th BEGIN_END(0) and dump that draw's colour target
-    for (uint32_t i = 0; i < st->nmeth; i++) { uint32_t m = stream[2 * i], a = stream[2 * i + 1]; if (m == 0xFEAC) continue; rsx_method(m, a);
+    for (uint32_t i = 0; i < st->nmeth; i++) { uint32_t m = stream[2 * i], a = stream[2 * i + 1]; if (m == 0xFEAC) continue;
+        if (m == 0xFEAD) { uint32_t nw = stream[2 * i + 3]; __builtin_memcpy(g_mem + a, stream + 2 * i + 4, (uint64_t)nw * 8); i += 1 + nw; continue; }   // memory a draw read (cap_mem)
+        rsx_method(m, a);
         { static uint32_t dm = 0xFFFFFFFF; if (dm == 0xFFFFFFFF) dm = cmdline_num("--dlogm="); if (dm && nend + 1 == dm) { rt_print("[DM] "); rt_print_hex(m, 4); rt_print(" "); rt_print_hex(a, 8); rt_print("\n"); } }
         if (g_dlog && ((m >= 0x1C30 && m < 0x1C40) || m == 0x174C || m == 0x168C || m == 0x1FF0 || m == 0x1FF4 || m == 0x1E9C || m == 0x1EF8)) { static int nw = 0; if (nw++ < 3000) { rt_print("[DW] d"); rt_print_dec(nend); rt_print(" m "); rt_print_hex(m, 4); rt_print(" = "); rt_print_hex(a, 8); rt_print("\n"); } }
         if (m == 0x1808 && !a && g_dlog) {   // --dlog=1: one line per draw (index, target, fp, blend, stencil, colour mask, imm attr3)
@@ -241,7 +260,12 @@ static bool dumps_on() {   // debug frame dumps are off in --play runs
     return on == 1;
 }
 static bool dumps_on_fwd() { return dumps_on(); }
-static void flip_done(uint32_t buf) {
+// cellGcmSetPrepareFlip only queues a buffer; the flip itself is the cellGcmSetFlipImmediate(id) that follows. The picture is shown when the RSX reaches
+// the queued command (its content is complete there); the later call then only reports the flip. Treating both as flips doubled every fps figure and
+// ran the post-processing twice per picture, the second time from the game's thread.
+static volatile uint32_t g_prepared[8];
+static void flip_report() { g_flip_status = 0; __atomic_fetch_add(&g_flip_pending, 1, __ATOMIC_SEQ_CST); irq_kick(); }
+static void flip_done(uint32_t buf, bool report = true) {
     if (buf < 8 && g_replay_flip) { if (g_gpu_setdisp) g_gpu_setdisp(g_display[buf][2], g_display[buf][3]); g_replay_flip(g_display[buf][0]); }
     cap_frame_end(buf);
     if (false && g_flips >= 960) { static uint64_t t0 = 0; uint64_t t = GetTickCount64(); rt_print("[FRAME] "); rt_print_dec(g_flips); rt_print(" ms "); rt_print_dec((uint32_t)(t - t0)); rt_print(" draws "); rt_print_dec(g_fdraws); rt_print(" px "); rt_print_dec(g_fpxs); rt_print(" fps:"); for (uint32_t k = 0; k < g_nfprog; k++) { rt_print(" "); rt_print_hex(g_fprog[k], 8); } rt_print("\n"); t0 = t; }
@@ -257,13 +281,20 @@ static void flip_done(uint32_t buf) {
     cap_frame_start();
     g_st_draw = g_st_idx = g_st_clear = g_st_begin = g_st_fp = g_st_vp = g_st_tex = 0;
     if (dumps_on() && g_flips >= 600 && g_flips % 300 == 0 && g_flips <= 4200 && buf < 8) { char nm[24] = "shot_0000.bin"; uint32_t f = g_flips; nm[5] = '0' + f / 1000 % 10; nm[6] = '0' + f / 100 % 10; nm[7] = '0' + f / 10 % 10; nm[8] = '0'; rt_dump(nm, RSX_LOCAL + g_display[buf][0], g_display[buf][1] * g_display[buf][3]); if (g_flips == 900) rt_dump("zeta.bin", RSX_LOCAL + 0x1100000, 0x2000 * 1080); }
-    if (dumps_on() && g_flips % 20 == 0 && buf < 8) rt_dump("last.bin", RSX_LOCAL + g_display[buf][0], g_display[buf][1] * g_display[buf][3]);
+    if (dumps_on() && g_flips % 10 == 0 && buf < 8) rt_dump("last.bin", RSX_LOCAL + g_display[buf][0], g_display[buf][1] * g_display[buf][3]);
     if (dumps_on() && g_flips == 700) tex_dump_frame();
     if (dumps_on() && g_flips == 900) { soft_report(); if (buf < 8) { rt_dump("disp.bin", RSX_LOCAL + g_display[buf][0], g_display[buf][1] * g_display[buf][3]);
         rt_print("[DISP] buf "); rt_print_dec(buf); rt_print(" off "); rt_print_hex(g_display[buf][0], 8); rt_print(" pitch "); rt_print_hex(g_display[buf][1], 6); rt_print(" "); rt_print_dec(g_display[buf][2]); rt_print("x"); rt_print_dec(g_display[buf][3]); rt_print("\n"); }
         rt_dump("surf0.bin", RSX_LOCAL, 0x2000 * 1080); rt_dump("tgt.bin", RSX_LOCAL + 0x1100000, 1920 * 4 * 1080); rt_dump("offs.bin", RSX_LOCAL + 0x3B80000, 0x7FC00 * 6); }
     window_start(); if (buf < 8 && g_display[buf][4]) window_present(RSX_LOCAL + g_display[buf][0], g_display[buf][1], g_display[buf][2], g_display[buf][3]);
-    g_flips++; g_flip_status = 0; __atomic_fetch_add(&g_flip_pending, 1, __ATOMIC_SEQ_CST);
+    { uint64_t t = __builtin_ia32_rdtsc(); dbg_tr(g_dbg, 0xB0000001u, 5, g_flips, t, t); }
+    g_flips++; if (report) flip_report();
+    if (g_dbg.on) {   // debug menu: pause, single step, game speed
+        g_dbg.flips = g_flips; static uint32_t rate = 100;
+        if (g_dbg.paused) { if (g_dbg.step) __atomic_fetch_sub(&g_dbg.step, 1, __ATOMIC_SEQ_CST);
+            if (!g_dbg.step) { g_dbg.frozen = 1; dbg_clock(0); while (g_dbg.paused && !g_dbg.step) { if (g_gpu_idle) g_gpu_idle(); Sleep(15); } rate = 0; g_dbg.frozen = 0; } }
+        if (rate != g_dbg.speed) { rate = g_dbg.speed; dbg_clock(rate); }
+    }
     if (g_flips <= 3 || g_flips % 300 == 0) { rt_print("[RSX] flip #"); rt_print_dec(g_flips); rt_print(" buffer "); rt_print_dec(buf); rt_print("\n"); }
 }
 static void tex_dump_frame() {
@@ -304,20 +335,24 @@ extern "C" __declspec(dllimport) void* WINAPI GetProcAddress(void*, const char*)
 static void (*p_gpu_draw)(const void*, uint32_t, const uint32_t*, uint32_t, const void*, int);
 static void (*p_gpu_clear)(uint32_t);
 static void (*p_gpu_flip)(uint32_t);
-static uint32_t (*p_gpu_vp)();
+static uint32_t (*p_gpu_vp)(); static void* (*p_gpu_verts)(uint32_t);
 void (*g_replay_flip)(uint32_t);
 void (*g_gpu_written)(uint32_t);
 void (*g_gpu_sync)(uint32_t, uint32_t);   // read back GPU surfaces overlapping [ea, ea+bytes) before the CPU side reads them
 static int g_gpu = -1;
+static bool rt_option_has(const char* k) { for (const char* p = rt_cmdline(); *p; p++) { int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) return true; } return false; }
 static bool gpu_on() {
     if (g_gpu < 0) {
         g_gpu = 0;
         bool soft = false; for (const char* p = rt_cmdline(); *p; p++) { const char* k = "--soft"; int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) soft = true; }
         void* h = soft ? nullptr : LoadLibraryA("gt5p_gpu.dll");
         if (h) {
+            if (auto so = (void (*)(const char*))GetProcAddress(h, "gpu_options")) so(rt_cmdline());   // command line + gt5p.ini
+            dbg_init(); if (auto db = (void (*)(GtDbg*))GetProcAddress(h, "gpu_debug")) db(&g_dbg); g_gpu_idle = (void (*)())GetProcAddress(h, "gpu_idle");
             auto init = (int (*)(uint8_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_init");
             p_gpu_draw = (decltype(p_gpu_draw))GetProcAddress(h, "gpu_draw"); p_gpu_clear = (decltype(p_gpu_clear))GetProcAddress(h, "gpu_clear"); p_gpu_flip = (decltype(p_gpu_flip))GetProcAddress(h, "gpu_flip"); p_gpu_vp = (decltype(p_gpu_vp))GetProcAddress(h, "gpu_vp");
-            if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; g_replay_flip = p_gpu_flip; g_gpu_setdisp = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_set_display"); g_gpu_written = (void (*)(uint32_t))GetProcAddress(h, "gpu_written"); g_gpu_sync = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_sync"); auto as = (void (*)(int))GetProcAddress(h, "gpu_async"); bool off = false; for (const char* p = rt_cmdline(); *p; p++) if (p[0] == '-' && p[1] == '-' && ((p[2] == 'r' && p[3] == 'e' && p[4] == 'p' && p[5] == 'l') || (p[2] == 'c' && p[3] == 'a' && p[4] == 'p' && p[5] == 't'))) off = true; if (off && cmdline_num("--capasync=")) off = false; if (as && !off) as(1); }
+            if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; if (!rt_option_has("--replay=")) if (auto th = (int (*)(uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_thread")) if (th(g_reg, &g_tex[0][0], g_vconst)) p_gpu_verts = (void* (*)(uint32_t))GetProcAddress(h, "gpu_verts");
+                g_replay_flip = p_gpu_flip; g_gpu_setdisp = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_set_display"); g_gpu_written = (void (*)(uint32_t))GetProcAddress(h, "gpu_written"); g_gpu_sync = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_sync"); auto as = (void (*)(int))GetProcAddress(h, "gpu_async"); bool off = false; for (const char* p = rt_cmdline(); *p; p++) if (p[0] == '-' && p[1] == '-' && ((p[2] == 'r' && p[3] == 'e' && p[4] == 'p' && p[5] == 'l') || (p[2] == 'c' && p[3] == 'a' && p[4] == 'p' && p[5] == 't'))) off = true; if (off && cmdline_num("--capasync=")) off = false; if (as && !off) as(1); }
         }
         rt_print(g_gpu ? "[GPU] using D3D11 renderer\n" : "[GPU] using CPU renderer\n");
     }
@@ -331,22 +366,34 @@ static void dbg_attrs() {
 
 
 static const uint32_t EL_MAX = 1u << 18; static uint32_t g_el[EL_MAX], g_nel = 0;
-static uint64_t g_prof_sem;
+static uint64_t g_prof_sem; static void fifo_report(const char* why);
 static void rsx_method(uint32_t method, uint32_t arg) {
     if (g_cap_on && g_cap_n < CAP_MAX) { g_cap_stream[2 * g_cap_n] = method; g_cap_stream[2 * g_cap_n + 1] = arg; g_cap_n++; }
     { static int st = 0, nl = 0; if (g_flips == 990 && method == 0x210 && st == 0 && (arg & 0x0FFFFFFF) == 0x1980000) st = 1;
       if (st == 1 && nl < 400000) { nl++; rt_print("[MS] "); rt_print_hex(method, 4); rt_print(" "); rt_print_hex(arg, 8); rt_print("\n"); if (method == 0x210 && (arg & 0x0FFFFFFF) != 0x1980000) st = 2; } }
     if (method < 0x2000) { g_reg[method / 4] = arg; if (g_flips == 900) g_mcnt[method / 4]++; }
+    {   // --capsum=1: a checksum of the drawing state per draw while recording and while replaying; the first line that differs shows what a capture lost
+        static int on = -1; static uint32_t dn; if (on < 0) on = cmdline_num("--capsum=") != 0;
+        if (on && method == 0x1808 && !arg && (g_cap_on || rt_option_has("--replay="))) {
+            if (g_cap_on && g_cap_n < 400) dn = 0;
+            auto hs = [](const void* p, uint32_t n) { uint32_t h = 2166136261u; const uint32_t* w = (const uint32_t*)p; for (uint32_t i = 0; i < n; i++) h = (h ^ w[i]) * 16777619u; return h; };
+            uint32_t loc = g_reg[0x1680 / 4], ea = (loc >> 31) ? io_to_ea(loc & 0x0FFFFFFF) : RSX_LOCAL + (loc & 0x0FFFFFFF);
+            rt_print("[CS] "); rt_print_dec(dn++); rt_print(" k "); rt_print_hex(hs(g_vconst, 2048), 8); rt_print(" p "); rt_print_hex(hs(g_vpmem, 2048), 8); rt_print(" r "); rt_print_hex(hs(g_reg + 0x1680 / 4, 48), 8);
+            rt_print(" v "); rt_print_hex(ea ? hs(g_mem + ea, 64) : 0, 8); rt_print(" va "); rt_print_hex(loc, 8); rt_print(" tgt "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" b "); rt_print_hex(g_reg[0x1EA0 / 4], 4); rt_print(" "); rt_print_hex(g_reg[0x1FF8 / 4], 8); rt_print("\n");
+        }
+    }
     {   // immediate (constant) vertex attributes -> canonical 4F registers at 0x1C00
         auto setc = [&](uint32_t i, int k, float v) { float f = v; uint32_t u; __builtin_memcpy(&u, &f, 4); g_reg[0x1C00 / 4 + i * 4 + k] = u; };
         auto fl = [&](uint32_t u) { float f; __builtin_memcpy(&f, &u, 4); return f; };
-        if (method >= 0x1500 && method < 0x15C0) { uint32_t i = (method - 0x1500) / 12, k = ((method - 0x1500) % 12) / 4; setc(i, k, fl(arg)); if (k == 2) setc(i, 3, 1.f); }
+        // VERTEX_DATA3F_M: 16-byte slot per attribute (three floats + a hole). With a 12-byte stride the exposure pass's white
+        // attribute 3 (0x1530) landed in attribute 4 and the pass kept the previous draw's colour as its weight.
+        if (method >= 0x1500 && method < 0x1600) { uint32_t i = (method - 0x1500) / 16, k = ((method - 0x1500) % 16) / 4; if (k < 3) setc(i, k, fl(arg)); if (k == 2) setc(i, 3, 1.f); }
         else if (method >= 0x1880 && method < 0x1900) { uint32_t i = (method - 0x1880) / 8, k = ((method - 0x1880) % 8) / 4; setc(i, k, fl(arg)); if (k == 1) { setc(i, 2, 0.f); setc(i, 3, 1.f); } }
         else if (method >= 0x1940 && method < 0x1980) { uint32_t i = (method - 0x1940) / 4; for (int k = 0; k < 4; k++) setc(i, k, ((arg >> (8 * k)) & 0xFF) / 255.f); }
         else if (method >= 0x1900 && method < 0x1940) { uint32_t i = (method - 0x1900) / 4; setc(i, 0, (float)(int16_t)(arg & 0xFFFF)); setc(i, 1, (float)(int16_t)(arg >> 16)); setc(i, 2, 0.f); setc(i, 3, 1.f); }
         else if (method >= 0x1980 && method < 0x1A00) { uint32_t i = (method - 0x1980) / 8, k = ((method - 0x1980) % 8) / 4; setc(i, k * 2, (float)(int16_t)(arg & 0xFFFF)); setc(i, k * 2 + 1, (float)(int16_t)(arg >> 16)); }
         else if (method >= 0x1E40 && method < 0x1E80) { uint32_t i = (method - 0x1E40) / 4; setc(i, 0, fl(arg)); setc(i, 1, 0.f); setc(i, 2, 0.f); setc(i, 3, 1.f); }
-        if (g_dlog && ((method >= 0x1500 && method < 0x15C0 && (method - 0x1500) / 12 == 3) || (method == 0x194C) || (method >= 0x1C30 && method < 0x1C40) || (method >= 0x1900 && method < 0x1940 && (method - 0x1900) / 4 == 3) || (method >= 0x1980 && method < 0x1A00 && (method - 0x1980) / 8 == 3) || method == 0x1E4C)) { static int nl = 0; if (nl++ < 400000) { rt_print("[A3W] "); rt_print_hex(method, 4); rt_print(" "); rt_print_hex(arg, 8); rt_print(g_in_begin ? " inbegin\n" : "\n"); } }
+        if (g_dlog && ((method >= 0x1530 && method < 0x1540) || (method == 0x194C) || (method >= 0x1C30 && method < 0x1C40) || (method >= 0x1900 && method < 0x1940 && (method - 0x1900) / 4 == 3) || (method >= 0x1980 && method < 0x1A00 && (method - 0x1980) / 8 == 3) || method == 0x1E4C)) { static int nl = 0; if (nl++ < 400000) { rt_print("[A3W] "); rt_print_hex(method, 4); rt_print(" "); rt_print_hex(arg, 8); rt_print(g_in_begin ? " inbegin\n" : "\n"); } }
         // the write that completes attribute 0 emits an immediate-mode vertex
         bool emit = g_in_begin && (method == 0x1508 || method == 0x1884 || method == 0x1940 || method == 0x1900 || method == 0x1984 || method == 0x1E40 || method == 0x1C0C);
         if (emit && g_nimm < 1024) __builtin_memcpy(g_imm[g_nimm++], &g_reg[0x1C00 / 4], 64 * 4);
@@ -469,6 +516,7 @@ static void rsx_method(uint32_t method, uint32_t arg) {
         int64_t fq = 0; uint64_t t0 = 0; struct SemT { uint64_t& t0; ~SemT() { if (t0) g_prof_sem += prof_now() - t0; } } semt{t0};
         while (ald32(GCM_LABEL + g_sem_offset_406e) != arg) {
             if (!t0) { QueryPerformanceFrequency(&fq); t0 = prof_now(); }
+            if (prof_now() - t0 > (uint64_t)fq * 2) { static uint64_t said; static int nl; if (said != t0 && nl < 50) { said = t0; nl++; rt_print("[RSX] waiting over 2 s for semaphore +"); rt_print_hex(g_sem_offset_406e, 4); rt_print(" want "); rt_print_hex(arg, 8); rt_print(" have "); rt_print_hex(ald32(GCM_LABEL + g_sem_offset_406e), 8); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n"); fifo_report("semaphore"); } }
             if (prof_now() - t0 > (uint64_t)fq * 30) { rt_print("[RSX] semaphore acquire timeout\n"); break; }
             rt_usleep(100);
         }
@@ -479,7 +527,7 @@ static void rsx_method(uint32_t method, uint32_t arg) {
     case 0x1D70:                                                                    // NV4097_BACK_END_WRITE_SEMAPHORE_RELEASE
         ast32(GCM_LABEL + g_sem_offset_4097, (arg & 0xFF00FF00u) | ((arg & 0xFF) << 16) | ((arg >> 16) & 0xFF)); break;
     case 0x1D74: ast32(GCM_LABEL + g_sem_offset_4097, arg); break;                  // NV4097_TEXTURE_READ_SEMAPHORE_RELEASE
-    case 0xFEAC: flip_done(arg); break;                                             // GCM_FLIP_COMMAND
+    case 0xFEAC: if (arg & 0x100) { flip_done(arg & 0xFF, false); __atomic_store_n(&g_prepared[arg & 7], 1, __ATOMIC_RELEASE); } else flip_done(arg); break;                                             // GCM_FLIP_COMMAND
     case 0xEB00: user_command(arg); break;                                          // GCM user command -> user handler
     case 0x1808: if (arg) { g_st_begin++; g_nel = 0; g_nbat = 0; g_nimm = 0; g_in_begin = true; }
         else { g_in_begin = false;
@@ -489,12 +537,6 @@ static void rsx_method(uint32_t method, uint32_t arg) {
                  if (lat && g_nbat) { uint32_t last = g_bat[g_nbat - 1]; for (int i = 0; i < 16; i++) if ((g_reg[0x1740 / 4 + i] >> 4) & 0xF) {
                      V4 q = fetch_attr(i, last); __builtin_memcpy(&g_reg[0x1C00 / 4 + i * 4], &q, 16); } } }
                soft_flush(); if (g_nel) { soft_draw(g_prim, g_el, g_nel); g_nel = 0; }
-               // Auto-exposure luminance draw (HDR scene -> 128x64 at local 0x04300000, fp 0F8FFD41): its vertex colour (the exposure weight) is never set
-               // by the draw, so it is whatever attribute 3 held. Every exterior/bumper frame ends up with ~(0.80,0.83,0.94); the C4 cockpit inherits
-               // 26/255 from the previous fill draw and the exposure loop then runs away (blown-out white). Pin the weight (experimental, off by default: --expfix=1 turns it on; did not clearly fix the cockpit).
-               if (g_nimm && (g_reg[0x8E4 / 4] & ~3u) == 0x0F8FFD40u && (g_reg[0x210 / 4] & 0x0FFFFFFF) == 0x04300000u) {
-                   static int off = -1; if (off < 0) off = cmdline_num("--expfix=") ? 0 : 1;
-                   if (!off) for (uint32_t i = 0; i < g_nimm; i++) { float w[4] = {0.80f, 0.83f, 0.94f, 1.0f}; __builtin_memcpy(&g_imm[i][12], w, 16); } }
                if (g_nimm) { static uint32_t ix[1024]; for (uint32_t i = 0; i < g_nimm; i++) ix[i] = i; g_imm_on = true; soft_draw(g_prim, ix, g_nimm); g_imm_on = false;
                              { static int nl = 0; static uint32_t lf; if ((g_reg[0x8E4 / 4] & ~3u) == 0x0F8FFD40u && (nl < 6 || g_flips >= lf + 60) && nl < 400) { nl++; lf = g_flips; rt_print("[LUMV] flip "); rt_print_dec(g_flips); for (int a = 0; a < 16; a++) { float* v = (float*)&g_imm[0][a * 4]; if (v[0] != 0 || v[1] != 0 || v[2] != 0 || v[3] != 0) { rt_print(" a"); rt_print_dec(a); rt_print("="); for (int k = 0; k < 4; k++) { rt_print(" "); rt_print_dec((int)(v[k] * 1000)); } } } rt_print("\n"); } }
                              static int ni = 0; if (ni++ < 10) { rt_print("[IMM] draw prim "); rt_print_dec(g_prim); rt_print(" verts "); rt_print_dec(g_nimm); rt_print(" colA "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" tex0 "); rt_print_hex(g_tex[0][0], 8); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n"); } g_nimm = 0; } } break;   // SET_BEGIN_END (end flushes immediate-mode elements)
@@ -513,7 +555,7 @@ static void rsx_method(uint32_t method, uint32_t arg) {
 }
 static void rsx_prof(uint64_t idle) {
     static uint64_t last, idle_acc, vp0, sem0, dr0; static int n;
-    idle_acc += idle; int64_t f; QueryPerformanceFrequency(&f); uint64_t now = prof_now();
+    idle_acc += idle; if (idle && g_dbg.trace_on) { int64_t q; QueryPerformanceFrequency(&q); uint64_t t = __builtin_ia32_rdtsc(); dbg_tr(g_dbg, 0xB0000001u, 3, 0, t - idle * (3700000000ull / (uint64_t)q), t); } int64_t f; QueryPerformanceFrequency(&f); uint64_t now = prof_now();
     if (now - last < (uint64_t)f * 2) return;
     if (last && n++ < 600) { rt_print("[RPROF] rsx idle "); rt_print_dec((uint32_t)(idle_acc * 100 / (now - last))); rt_print("% vertex "); rt_print_dec((uint32_t)((g_prof_vp - vp0) * 100 / (now - last))); rt_print("% semaphore-wait "); rt_print_dec((uint32_t)((g_prof_sem - sem0) * 100 / (now - last))); rt_print("% draw "); rt_print_dec((uint32_t)((g_prof_rs[0] + g_prof_rs[1] + g_prof_rs[2] - dr0) * 100 / (now - last))); rt_print("%\n"); }
     last = now; idle_acc = 0; vp0 = g_prof_vp; sem0 = g_prof_sem; dr0 = g_prof_rs[0] + g_prof_rs[1] + g_prof_rs[2];
@@ -532,6 +574,7 @@ static void jobq_report() {
         rt_print("\n");
     }
 }
+#include "fifo.h"
 static void rsx_watchdog(uint32_t get, uint32_t put) {   // one report per stall of 5 s without a flip
     static uint32_t flips, n; static uint64_t t0; static bool said;
     if (++n & 63) return;
@@ -543,7 +586,18 @@ static void rsx_watchdog(uint32_t get, uint32_t put) {   // one report per stall
     uint32_t ea = io_to_ea(get);
     if (ea) for (int i = -8; i < 12; i++) { rt_print(i ? " " : " >"); rt_print_hex(ald32(ea + 4 * i), 8); }
     rt_print("  sem_off "); rt_print_hex(g_sem_offset_406e, 4); rt_print(" label "); rt_print_hex(ald32(GCM_LABEL + g_sem_offset_406e), 8); rt_print("\n");
+    { uint64_t t = __builtin_ia32_rdtsc(); for (uint32_t l = (get >> 7) - 1; l != (get >> 7) + 3; l++) for (uint32_t k = 0; k < 8; k++) { FifoHist& h = g_fhist[l & 4095][k]; if (!h.size) continue;   // who wrote there last?
+        rt_print("[STALL] line "); rt_print_hex(l << 7, 8); rt_print(" put "); rt_print_hex(h.off, 8); rt_print("+"); rt_print_hex(h.size, 4); rt_print(" first "); rt_print_hex(__builtin_bswap32(h.first), 8); rt_print(" spu "); rt_print_hex(h.spu, 3); rt_print(" "); rt_print_dec((uint32_t)((t - h.tsc) / 3700000)); rt_print(" ms ago\n"); } }
     jobq_report();
+}
+// The RSX thread read something that is not a command: print how it got there and what the SPUs wrote around that place (once or twice per run).
+struct FifoCmd { uint32_t get, cmd, arg; uint64_t tsc; }; static FifoCmd g_fcmd[256]; static uint32_t g_nfcmd;
+static void fifo_report(const char* why) {
+    static int n; if (n++ >= 2) return; uint64_t now = __builtin_ia32_rdtsc(); auto us = [&](uint64_t t) { rt_print(" -"); rt_print_dec((uint32_t)((now - t) / 3700)); rt_print("us"); };
+    rt_print("[FIFO?] "); rt_print(why); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n");
+    for (uint32_t k = 0; k < 120; k++) { FifoCmd& c = g_fcmd[(g_nfcmd - 120 + k) & 255]; rt_print("[FIFO?] get "); rt_print_hex(c.get, 8); rt_print(" cmd "); rt_print_hex(c.cmd, 8); rt_print(" arg "); rt_print_hex(c.arg, 8);
+        uint32_t e = io_to_ea(c.get); if (e) { rt_print(" now "); rt_print_hex(ald32(e), 8); if (ald32(e) != c.cmd) rt_print(" CHANGED"); } us(c.tsc); rt_print("\n"); }
+    uint32_t p = g_nfput; for (uint32_t k = 0; k < 256; k++) { FifoPut& q = g_fput[(p - 256 + k) & 255]; if (!q.size) continue; rt_print("[FIFO?] put "); rt_print_hex(q.off, 8); rt_print("+"); rt_print_hex(q.size, 4); rt_print(" jump "); rt_print_hex(q.jump, 4); rt_print(" spu "); rt_print_hex(q.spu, 3); us(q.tsc); rt_print("\n"); }
 }
 static DWORD WINAPI rsx_thread(void*) {
     uint32_t call_stack[8]; int csp = 0; uint32_t hist_get[16] = {}, hist_cmd[16] = {}; uint32_t hn = 0;
@@ -570,6 +624,8 @@ static DWORD WINAPI rsx_thread(void*) {
             if (park) { rsx_prof(prof_now() - park); park = 0; }
         }
         hist_get[hn & 15] = get; hist_cmd[hn & 15] = cmd; hn++;
+        { FifoCmd& q = g_fcmd[g_nfcmd++ & 255]; q.get = get; q.cmd = cmd; q.arg = ald32(ea + 4); q.tsc = __builtin_ia32_rdtsc(); }
+        if ((cmd & 0xA0030003u) && (cmd & 0xE0000003u) != 0x20000000u && (cmd & 3) == 0 && cmd != 0x00020000u && ((cmd >> 18) & 0x7FF)) fifo_report("invalid header");   // a word with count 0 does nothing (London has 00010004 padding)
         if ((cmd & 0xE0000003u) == 0x20000000u) { ast32(GCM_CTRL + 4, cmd & 0x1FFFFFFCu); continue; }   // old jump
         if ((cmd & 3) == 1) { ast32(GCM_CTRL + 4, cmd & ~3u); continue; }                                // new jump
         if ((cmd & 3) == 2) { if (csp < 8) call_stack[csp++] = get + 4; ast32(GCM_CTRL + 4, cmd & ~3u); continue; }
@@ -578,6 +634,21 @@ static DWORD WINAPI rsx_thread(void*) {
         bool noinc = (cmd & 0x40000000u) != 0;
         // A vertex program upload may be longer than its 32-register window: the hardware keeps streaming into program memory.
         uint32_t wrap = !noinc && method >= 0x0B80 && method < 0x0C00 ? 31 : 0;
+        // Most of the stream is plain state, vertex constants and program words: store those directly instead of going through every special case of rsx_method.
+        static uint8_t plain[0x2000 / 4]; static bool pinit;
+        if (!pinit) { pinit = true; for (uint32_t k = 0; k < 0x2000 / 4; k++) { uint32_t q = k * 4;
+            bool sp = q < 0x100 || (q >= 0x0B80 && q < 0x0C00) || (q >= 0x1500 && q < 0x1600) || (q >= 0x1800 && q < 0x1D00) || (q >= 0x1E40 && q < 0x1E80) || (q >= 0x1F00 && q < 0x1F80) || q == 0x1E9C || q == 0x1EFC
+                || q == 0x1D6C || q == 0x1D70 || q == 0x1D74 || q == 0x1D90 || q == 0x1D94 || q == 0x08E4 || q == 0x0CA4 || q == 0x0A74 || q == 0x0A70 || q == 0x0A6C || q == 0x0CAC || q == 0x0CC0 || q == 0x0CC4 || q == 0x0324 || q == 0x0CA8 || q == 0x1FEC || q == 0x0210;
+            plain[k] = !sp; } }
+        if (!g_cap_on && !g_dlog && count && g_flips > 1000) {
+            const uint32_t* src = (const uint32_t*)(g_mem + ea + 4); bool done = true;
+            if (!noinc && method >= 0x1F00 && method + 4 * count <= 0x1F80) { for (uint32_t i = 0; i < count; i++) { uint32_t v = __builtin_bswap32(src[i]); g_reg[method / 4 + i] = v; g_vconst[g_vc_cur++ & 2047] = v; } }
+            else if (wrap) { for (uint32_t i = 0; i < count; i++) { uint32_t v = __builtin_bswap32(src[i]); g_reg[0x0B80 / 4 + (i & 31)] = v; g_vpmem[g_vp_cur++ & 2047] = v; } }
+            else if (count == 1 && method < 0x2000 && plain[method / 4]) g_reg[method / 4] = __builtin_bswap32(src[0]);
+            else if (!noinc && method + 4 * count <= 0x2000 && plain[method / 4] && plain[method / 4 + count - 1]) for (uint32_t i = 0; i < count; i++) { if (plain[method / 4 + i]) g_reg[method / 4 + i] = __builtin_bswap32(src[i]); else rsx_method(method + 4 * i, __builtin_bswap32(src[i])); }
+            else done = false;
+            if (done) { ast32(GCM_CTRL + 4, get + 4 + 4 * count); continue; }
+        }
         for (uint32_t i = 0; i < count; i++) rsx_method(noinc ? method : wrap ? 0x0B80 + 4 * (i & wrap) : method + 4 * i, ald32(ea + 4 + 4 * i));
         ast32(GCM_CTRL + 4, get + 4 + 4 * count);
     }
@@ -643,16 +714,20 @@ static void h_SetFlipImmediate(PPUContext& c, uint8_t*) {
     // The PPU-side flip must not complete before the RSX has consumed everything queued so far: the game
     // recycles its per-frame command/vertex ring once the flip is reported.
     for (uint64_t t0 = GetTickCount64(); ald32(GCM_CTRL + 4) != ald32(GCM_CTRL) && GetTickCount64() - t0 < 60000;) rt_usleep(200);   // shader compiles can stall the RSX for seconds: never report the flip early
-    flip_done((uint32_t)c.r[3]); c.r[3] = 0;
+    uint32_t id = (uint32_t)c.r[3];
+    if (id < 8 && __atomic_exchange_n(&g_prepared[id], 0, __ATOMIC_ACQ_REL)) flip_report(); else flip_done(id);
+    c.r[3] = 0;
 }
-static void h_SetPrepareFlip(PPUContext& c, uint8_t* m) {
+static void flip_command(PPUContext& c, uint8_t* m, uint32_t flag) {
     // Writes GCM_FLIP_COMMAND into the caller's context buffer; wraps through the callback if needed.
     uint32_t ctx = (uint32_t)c.r[3], id = (uint32_t)c.r[4];
     if (ld32(m, ctx + 8) + 8 > ld32(m, ctx + 4)) { PPUContext t = c; t.r[3] = ctx; t.r[4] = 2; gcm_callback(t, m); }
     uint32_t cur = ld32(m, ctx + 8);
-    st32(m, cur, 0x0004FEACu); st32(m, cur + 4, id); st32(m, ctx + 8, cur + 8);
+    st32(m, cur, 0x0004FEACu); st32(m, cur + 4, id | flag); st32(m, ctx + 8, cur + 8);
     c.r[3] = id;
 }
+static void h_SetPrepareFlip(PPUContext& c, uint8_t* m) { flip_command(c, m, 0x100); }
+static void h_SetFlipCommand(PPUContext& c, uint8_t* m) { flip_command(c, m, 0); c.r[3] = 0; }
 static void h_ok(PPUContext& c, uint8_t*) { c.r[3] = 0; }
 
 // ---- cellVideoOut / cellSysutil ---------------------------------------------
@@ -754,7 +829,7 @@ extern const HleReg g_gcm_handlers[] = {
     {"cellGcmMapMainMemory", h_MapMainMemory}, {"cellGcmSetDisplayBuffer", h_SetDisplayBuffer},
     {"cellGcmGetFlipStatus", h_GetFlipStatus}, {"cellGcmResetFlipStatus", h_ResetFlipStatus},
     {"cellGcmSetFlipImmediate", h_SetFlipImmediate}, {"cellGcmSetPrepareFlip", h_SetPrepareFlip},
-    {"_cellGcmSetFlipCommand", h_SetPrepareFlip},
+    {"_cellGcmSetFlipCommand", h_SetFlipCommand},
     {"cellGcmSetFlipMode", h_ok}, {"cellGcmSetTile", h_ok}, {"cellGcmSetZcull", h_ok}, {"cellGcmSetInvalidateTile", h_ok},
     {"cellGcmSetDebugOutputLevel", h_ok}, {"cellGcmSetFlipHandler", h_SetFlipHandler}, {"cellGcmSetVBlankHandler", h_SetVBlankHandler},
     {"cellGcmSetSecondVHandler", h_SetSecondVHandler}, {"cellGcmSetGraphicsHandler", h_ok}, {"cellGcmSetUserHandler", h_SetUserHandler},

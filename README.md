@@ -7,7 +7,8 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 ![Renderer](https://img.shields.io/badge/renderer-Direct3D%2011-informational)
 ![Status](https://img.shields.io/badge/status-playable-brightgreen)
-![Performance](https://img.shields.io/badge/races-58--60%20fps-brightgreen)
+![Cars](https://img.shields.io/badge/cars-72%20by%20command-red)
+![MCP](https://img.shields.io/badge/debug-CLI%20%2B%20MCP%20server-8A2BE2)
 ![PRs](https://img.shields.io/badge/PRs-welcome-orange)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
@@ -28,12 +29,32 @@ operating system and system libraries. The RSX GPU command stream is drawn with 
 
 There is no PPU interpreter or JIT, and no emulator at run time.
 
-**It plays.** Boot, menus, Arcade, Time Trial, Drift Trial, Event races, replays, garage, dealerships and saves all work, at a
-steady 58-60 fps in races on a mid-range 6-core CPU. A few bugs remain, and **that is where we want your help** (see
+**It plays.** Boot, menus, Arcade, Time Trial, Drift Trial, Event races, replays, garage, dealerships and saves all work, with
+a target of 60 fps (median 60 in a 15-minute Suzuka run on a Ryzen 5 7500F and RTX 5060 Ti; race starts dip lower). A few bugs remain, and **that is where we want your help** (see
 [Help wanted](#help-wanted)).
 
 > **No game content is in this repository.** You need your own legally obtained disc image and your own decrypted
 > `EMAIN.elf`. The generated C++ is not published either: you regenerate it locally from your own ELF.
+
+## Any car, any track, one command
+
+The running game can be driven from the command line, or by an AI assistant through the bundled MCP server. No menus, no macros:
+
+```
+python tools/gt5.py start race --track london --car F2007    # cold start to driving
+python tools/gt5.py car "Viper GTS"                          # any of the 72 cars in the 3D showroom
+python tools/gt5.py scene setModelRotation 0 180 0           # the game's own built-in scene console
+python tools/gt5.py call getCarName 1026                     # call any of 1869 named engine functions
+```
+
+<div align="center">
+<img src="docs/img/showroom.jpg" width="860" alt="Six showroom views: Ferrari F2007, Ferrari F40, Dodge Viper GTS, Ferrari 599, Ford Focus ST">
+
+*Placed and turned by script in the port's showroom.*
+</div>
+
+The same channel pauses and single-steps the game, reads and locks memory, skips draw calls, finds the code behind a button press and shows what every thread is
+waiting for, even when the game hangs. Press **F1** in the game for the live picture menu.
 
 ## Status
 
@@ -43,7 +64,7 @@ steady 58-60 fps in races on a mid-range 6-core CPU. A few bugs remain, and **th
 | Runtime and syscalls | **Done.** Threads, mutex/cond/semaphore/event queue/timer, 4 GB guest address space |
 | Library HLE | **Done** for the offline game: 433 imports, filesystem from the ISO, saves, sysutil, pad, audio |
 | SPU | **Done.** All 21 SPU images lifted statically, 0 interpreted blocks in a race |
-| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 2x vertical supersampling |
+| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 4K picture, enlarged textures, screen-space ray-traced ambient light |
 | Audio | **Done.** WASAPI, under 1% silent blocks in a race |
 | Input | **Done.** XInput with rumble, plus keyboard |
 | Online / PSN | Stubbed. The game reports "not signed in" and returns to the menu |
@@ -77,10 +98,13 @@ Reverse-engineering a whole game is slow unless the loop is short. This repo has
 
 - **Frame capture and offline replay.** `--capture=N` saves one frame's full RSX state, and `--replay` re-renders it
   without booting the game, in about 0.1-0.3 s. Graphics bugs can be bisected draw by draw.
-- **Renderer regression check.** `python tools/check.py` replays all saved captures against the current build in about 3 s
+- **Renderer regression check.** `python tools/check.py` replays all saved captures against the current build in about a minute
   and reports same/CHANGED per frame.
 - **Hands-off race driver.** `python tools/race.py` goes from cold boot to driving in an Arcade race in about a minute,
   with no manual menu navigation.
+- **Debug channel.** With `debug=1` the running game has an in-game menu (F1) and a local pipe. `python tools/gt5.py` pauses, steps, slows down, presses
+  buttons, reads, scans and locks memory, lists and skips draw calls, shows what each thread waits for, finds the functions behind a button press and
+  prints their decompiled code. `tools/gt5_mcp.py` offers the same to AI assistants as an MCP server (registered in `.mcp.json`).
 - **Soft renderer.** `--soft` runs a CPU rasterizer to tell game-data oddities from GPU-backend bugs.
 - **Profiler, per-thread tracing and memory write watchpoints** built into the runtime.
 
@@ -101,7 +125,7 @@ sh build.sh                    # full build, ~35 s on 12 cores
 sh build.sh --skip-gen         # runtime-only rebuild
 ```
 
-**Toolchain:** LLVM `clang` and `lld-link` only. No MSVC and no Windows SDK are needed. Controls, `gt5p.ini` settings and run
+**Toolchain:** LLVM `clang` and `lld-link`, plus MinGW-w64 `g++` (MSYS2) for the renderer DLL. No MSVC and no Windows SDK are needed. Controls, `gt5p.ini` settings and run
 instructions are in [release/README.md](release/README.md).
 
 > Plan for roughly 700 MB of generated source and objects, and a 40 MB executable.
@@ -110,35 +134,24 @@ instructions are in [release/README.md](release/README.md).
 
 This is a big reverse-engineering project and the remaining problems are interesting. Good places to jump in:
 
-### 1. Cockpit view is overexposed (hard, high value)
-
-<img src="docs/img/overexposed.jpg" width="640" alt="Overexposed camera view">
-
-In some cars (seen with the Citroen C4 at High Speed Ring) the camera is blown out. The auto-exposure luminance pass reads a
-weight (0.101) from vertex attribute register 3. It is set by an earlier fill draw and inherited. In theory real hardware
-sees the same value, so something about attribute latching or the exposure chain differs. We tried a default value, an
-array latch and an emitter trace, and all were wrong. We also fixed a stale-surface bug in the exposure sample, which was
-not the cause. Details are in `NOTES.md` section (aa) and `TODO.md` item 2. **Someone who knows NV40/RSX vertex-attribute
-state will likely crack this quickly.**
-
-### 2. Daytona hangs on load with 4 CPU cores (hard)
-
-With `--cores=4`, loading a Daytona race sometimes never finishes: black frames, SPUs idle, one job-chain thread polling in
-SPU job b96. More cores are fine. This looks like a scheduling or lost-wakeup race. A related FIFO desync is already
-fixed. See `NOTES.md` section (ad).
-
-### 3. High Speed Ring asphalt tiles (medium)
+### 1. High Speed Ring asphalt tiles (medium)
 
 Faint light and dark tiles on the track surface. They also show up in the soft renderer, which suggests the game's own data,
 but nobody has proven it against real hardware. A comparison against PS3 footage or hardware captures would settle it.
 
-### 4. Ports and backends (big, open-ended)
+### 2. Ports and backends (big, open-ended)
 
 - A Vulkan backend, which opens the door to Linux and Steam Deck.
 - A Linux or macOS runtime. The recompiled code is mostly portable and the OS layer is the Windows-specific part.
-- Widescreen, higher internal resolution, a proper frame limiter, and motion vectors plus jitter for temporal upscalers.
+- Real path tracing: a D3D12/DXR backend that rebuilds the track and car geometry as a scene. Today's `rtgi` only traces what is on screen.
+- Motion vectors plus jitter for temporal upscalers.
 
-### 5. Easier wins
+### 3. A rare freeze (hard)
+
+Very rarely, seen on a fully loaded PC, the graphics thread waits for good on a parked jump that no SPU job released. The game log now prints which SPU wrote there last
+(`[STALL]` lines), and `python tools/spulive.py` reads every SPU of the frozen game. Please attach both if it happens to you.
+
+### 4. Easier wins
 
 - Test on your hardware and send a report (see below). We especially need AMD and Intel GPUs and low core-count CPUs.
 - Try every track and car and note crashes or visual glitches.
@@ -150,8 +163,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and ground rules.
 
 ## Image quality options
 
-All are off by default and set in `gt5p.ini` (or as `--option` on the command line). The first four switch presentation to a
-Direct3D 11 swapchain, which has no FPS overlay (the `[FPS]` log line still prints).
+Set in `gt5p.ini`, on the command line as `--option`, or live in the F1 menu. The release settings draw at 4K with enlarged textures (`texup`), screen-space ray-traced
+ambient light (`rtgi`) and `fxaa`; [release/README.md](release/README.md) lists them all.
 
 | Option | What it does |
 |---|---|
@@ -160,7 +173,7 @@ Direct3D 11 swapchain, which has no FPS overlay (the `[FPS]` log line still prin
 | `framegen=1` | Frame generation: block-matching motion estimation and an interpolated frame between real frames (about 2x output rate, about half a frame of added latency) |
 | `dxpresent=1` | Swapchain presentation only |
 | `ssao=1` | Experimental screen-space ambient occlusion (mild; tune with `--ssao_rad`, `--ssao_fov`) |
-| `shadowcmp=1` | Experimental depth-compare for the car shadow map. Lights the road but still blackens some far geometry |
+| `shadowcmp=0` | Turns off the depth compare for the game's shadow map (on by default: sunlit road and real cast shadows) |
 
 DLSS is not integrated: it needs the NVIDIA Streamline SDK, per-pixel motion vectors and camera jitter, which this renderer
 does not produce yet. Frame generation here is the port's own and works on any GPU.
@@ -168,7 +181,7 @@ does not produce yet. Frame generation here is the port's own and works on any G
 ## Hardware and compatibility reports
 
 Please open an issue using the **Compatibility report** template with your CPU, GPU, Windows version, the car and track,
-and the FPS counter (`fps=1` in `gt5p.ini`). Reference system: Ryzen 5 7500F, 58-60 fps in races.
+and the FPS counter (`fps=1` in `gt5p.ini`). Reference system: Ryzen 5 7500F, RTX 5060 Ti.
 
 ## FAQ
 
@@ -190,6 +203,8 @@ and ordering bugs show up. That is how the Daytona hang was found.
   lv2 syscalls. No emulator code is used to run the game.
 - [gt5-recomp](https://github.com/MormonFTP-hub/gt5-recomp) and [ps3recomp](https://github.com/sp00nznet/ps3recomp) (MIT) for
   ideas and reference fixes.
+- [Tourline Prologue](https://github.com/mathewdouglas/Tourline-Prologue) (MIT), the US-disc port: its debugging log pointed to the
+  causes of the exposure, shadow and reflection bugs fixed here.
 - [N64Recomp](https://github.com/N64Recomp/N64Recomp) and XenonRecomp for proving the approach.
 - [Ghidra](https://ghidra-sre.org/) for the function map and decompiler exports.
 

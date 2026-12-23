@@ -2,6 +2,8 @@
 #include "ppu.h"
 #include "win_min.h"
 #include "runtime.h"
+#include "debug.h"
+extern GtDbg g_dbg; extern uint32_t* volatile g_hits;
 #include "hle.h"
 
 uint8_t* g_mem = nullptr;
@@ -244,7 +246,10 @@ void rt_dump(const char* path, uint32_t ea, uint32_t size) {
     for (uint32_t o = 0; o < size; o += 0x1000) (void)*(volatile uint8_t*)(g_mem + ea + o);   // commit lazily mapped pages
     DWORD n; WriteFile(h, g_mem + ea, size, &n, nullptr); CloseHandle(h);
 }
+#include "script.inc"
 void ppu_call_indirect(PPUContext& c, uint8_t* m, uint32_t addr) {
+    if (__builtin_expect(g_script_on, 0) && c.thread_id == g_sctid) sc_frame(c, m, addr);
+    if (__builtin_expect(g_script_on, 0) && ((uint32_t)c.lr == 0x007E7370u || (uint32_t)c.lr == 0x007E6B68u)) sc_event(c, m, addr);
     if (hle_dispatch(c, m, addr)) return;
     PPUFunc f = rt_lookup(addr);
     if (!f) { if (g_abort_hook) g_abort_hook(RT_ABORT_INDIRECT, addr); rt_print("unresolved indirect call to "); rt_print_hex(addr, 8); rt_print(" from lr "); rt_print_hex(c.lr, 8); rt_print(" r11 "); rt_print_hex(c.r[11], 8); rt_print(" r31 "); rt_print_hex(c.r[31], 8); rt_print(" r12 "); rt_print_hex(c.r[12], 8); rt_print(" thread "); rt_print_hex(GetCurrentThreadId(), 4); for (int k = 6; k <= 12; k++) { rt_print(" r"); rt_print_dec(k); rt_print("="); rt_print_hex(c.r[k], 16); } rt_print(" cr7 "); rt_print_dec(c.cr[28]); rt_print_dec(c.cr[29]); rt_print_dec(c.cr[30]); rt_print("\n"); { uint32_t sp = (uint32_t)c.r[1]; rt_print("backtrace:"); for (int k = 0; k < 12 && sp; k++) { rt_print(" "); rt_print_hex(ld32(m, sp + 0x14) , 8); sp = ld32(m, sp + 4); } rt_print("\n"); } rt_dump("build/text_crash.bin", 0x00010000, 0x00FF0000); ExitProcess(3); }
@@ -263,10 +268,41 @@ void ppu_spin_wait() {
     static volatile uint32_t n;
     if ((++n & 63) == 0) rt_yield(); else for (int k = 0; k < 16; k++) __builtin_ia32_pause();
 }
+// Debug block (debug.h): with --debug the guest clock can be stopped or scaled. dbg_clock(percent) is called at pause / resume / speed changes.
+// Readers never write: the clock is read very often from every thread, a lock holder losing its core would stall them all. seq is odd while it changes.
+static struct { volatile uint32_t seq; volatile int64_t q0, v0; volatile uint32_t rate; } g_clk = {0, 0, 0, 100};
+static int64_t clk_scale(int64_t q) {
+    for (;;) {
+        uint32_t s = __atomic_load_n(&g_clk.seq, __ATOMIC_ACQUIRE); if (s & 1) { __builtin_ia32_pause(); continue; }
+        int64_t v = g_clk.v0 + (q - g_clk.q0) * g_clk.rate / 100;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE); if (__atomic_load_n(&g_clk.seq, __ATOMIC_RELAXED) == s) return v;
+    }
+}
+void dbg_clock(uint32_t rate) {   // RSX thread only
+    int64_t q; QueryPerformanceCounter(&q); int64_t v = clk_scale(q);
+    __atomic_store_n(&g_clk.seq, g_clk.seq + 1, __ATOMIC_SEQ_CST);
+    g_clk.q0 = q; g_clk.v0 = v; g_clk.rate = rate;
+    __atomic_store_n(&g_clk.seq, g_clk.seq + 1, __ATOMIC_SEQ_CST);
+}
 uint64_t ppu_mftb() {
-    int64_t t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
+    int64_t t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); if (__builtin_expect(g_dbg.on, 0)) t = clk_scale(t);
     uint64_t ut = (uint64_t)t, uf = (uint64_t)f;  // PS3 timebase: 79.8 MHz
     return (ut / uf) * 79800000ull + (ut % uf) * 79800000ull / uf;
+}
+
+static int dbg_threads(char* o, int cap) {   // one line per guest thread: call it waits in, how long, first arguments, guest back chain
+    int n = 0; auto ch = [&](char c) { if (n < cap) o[n++] = c; }; auto st = [&](const char* s) { while (*s) ch(*s++); }; auto hex = [&](uint32_t v) { for (int i = 28; i >= 0; i -= 4) ch("0123456789ABCDEF"[v >> i & 15]); };
+    auto dec = [&](uint64_t v) { char b[24]; int k = 0; do b[k++] = '0' + v % 10; while (v /= 10); while (k) ch(b[--k]); };
+    for (uint32_t i = 0; i < g_rtt_n && i < 128; i++) { RtThread& t = g_rtt[i]; if (!t.c) continue; const char* w = *(const char* volatile*)&t.what;
+        hex(t.c->thread_id); ch(' '); st(w ? w : "running"); if (w) { st(" for "); dec(GetTickCount64() - t.since); st(" ms"); } st(" args"); for (int k = 3; k < 7; k++) { ch(' '); hex((uint32_t)t.c->r[k]); } st(" chain");
+        uint32_t sp = (uint32_t)t.c->r[1]; for (int k = 0; k < 12 && sp && sp < 0xE0000000u; k++) { uint32_t ns = (uint32_t)ld64(g_mem, sp); if (ns <= sp || ns >= 0xE0000000u) break; ch(' '); hex((uint32_t)ld64(g_mem, ns + 16)); sp = ns; } ch('\n'); }
+    return n;
+}
+extern "C" void rt_hits_start();
+GtDbg g_dbg;
+void dbg_init() {
+    for (const char* p = rt_cmdline(); *p; p++) { const char* k = "--debug"; int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) g_dbg.on = 1; }
+    g_dbg.size = sizeof g_dbg; g_dbg.speed = 100; g_dbg.mem = g_mem; g_dbg.hits = &g_hits; g_dbg.hits_start = rt_hits_start; g_dbg.threads = dbg_threads; g_dbg.script = sc_cmd; g_script_on = g_dbg.on;
 }
 
 // ---- function hit counts (--hits=N, armed from gcm flip_done, written at exit as hits.bin: u32 per 4-byte code slot)

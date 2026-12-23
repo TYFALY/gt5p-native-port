@@ -60,6 +60,8 @@ __declspec(dllimport) __declspec(noreturn) void WINAPI ExitProcess(unsigned);
 __declspec(dllimport) __declspec(noreturn) void WINAPI ExitThread(DWORD);
 __declspec(dllimport) HANDLE WINAPI CreateThread(void*, size_t, LPTHREAD_START_ROUTINE, void*, DWORD, DWORD*);
 __declspec(dllimport) DWORD WINAPI WaitForSingleObject(HANDLE, DWORD);
+__declspec(dllimport) HANDLE WINAPI CreateEventA(void*, int, int, const char*);
+__declspec(dllimport) int WINAPI SetEvent(HANDLE);
 __declspec(dllimport) BOOL WINAPI TerminateThread(HANDLE, DWORD);
 __declspec(dllimport) BOOL WINAPI GetExitCodeThread(HANDLE, DWORD*);
 __declspec(dllimport) void* WINAPI AddVectoredExceptionHandler(unsigned long, PVECTORED_EXCEPTION_HANDLER);

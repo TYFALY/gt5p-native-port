@@ -597,3 +597,97 @@ Open:
 ## (ad2) Exposure check with --expfix=1 (2026-12-19)
 - Live race at High Speed Ring with --expfix=1: replay --dlog=1 confirms the luminance draw (fp 0F8FFD41, target 04300000) gets a3 = 0.80/0.83/0.94, yet the frame is still washed out (27.8% of pixels saturated, sky mean ~198/209/211 vs ~120/160/212 in PS3 footage).
 - So the attr-3 weight is not the (only) cause. Next suspects: the reduction chain after draw 688 (fps 057319C1, 057317C1, 05731241 into 04300000 / 05732680 / 057B2680 / 057D2680) and the final tone-map/bloom pass constants. Note that --expfix lives in the runtime, so replays cannot test it.
+
+## (ae) Exposure, shadows, reflections: causes found via Tourline Prologue (2026-12-22)
+- Source: github.com/mathewdouglas/Tourline-Prologue (MIT, US disc BCUS98158), docs/progress.md + progress-archive.md. Causes carried over, code written for this port.
+- Exposure / C4 cockpit white-out (TODO 2): VERTEX_DATA3F_M 0x1500 uses 16-byte attribute slots (we used 12). The exposure pass sets attr 3 = white
+  at 0x1530; that landed in attr 4 and the pass inherited the previous fill colour as its weight. [LUMV] a3 is now 1,1,1,1. --expfix removed. This corrects (ad2).
+- Shadow compare black patches: not a projection/bias error. Fragment source operands have a precision/saturate modifier (I.w[2] bits 19-27, 4 = saturate)
+  that was ignored. With it, --shadowcmp is correct and is now the default (contradicts (ab)/(ac), which kept it off).
+- Also added: `_bx2` expand (opdest bit 21), cube maps (car probe at local 0x03B80000, 256x256, 9 mips, face stride 0x7FC00), volume textures (wheels; BC volumes are
+  VTC, 4 slices per block), polygon offset (0xA68/0xA78/0xA7C, decals -5/-200), sampler R wrap.
+- SPU: denormals flushed (MXCSR FTZ/DAZ inside spu_run) as on the hardware.
+- Regression met on the way: Race Mode went black. cube_texture() read the game's 1x1 dummy cube at local 0 = display buffer 0 back from the GPU, surf_readback marked the
+  display surface clean and the async display copy stopped. Live targets are now skipped. It looked random because it depends on which buffer is being drawn.
+- Same builds also got stuck on Track Select ("Eiger Nordwand / City" text, Cross ignored) in several runs. Not seen in any run after the cube fix, including 3 with Cross
+  hammered while the screen opens (tools/earlypress.sh). The link between the two was not traced, so treat it as probably, not certainly, the same bug.
+- TODO 9: --cores=4 Daytona, which never loaded in 3 of 3 earlier runs, loaded in 2 of 2 and raced a 4 min soak (median 50 fps with a second game running). Fuji 4 min soak fine too.
+  Why it loads now was not isolated (SPU denormal flush is the likely candidate). The 15 min soak on every track is still to do.
+- Dark picture on the back of High Speed Ring (0'32-0'38) is the auto-exposure driving into the sun: every view dims gradually there. Not matched against PS3 footage.
+- Saved captures "cockpit" and "bad_view" still look white in check.py: they hold exposure state saved by the old build. Judge exposure live (tools/views.py).
+- gt5p.ini image options (fxaa, upscale, framegen, dxpresent, ssao, shadowcmp) never reached the renderer: the DLL read GetCommandLineA(), the ini is merged in rt_cmdline().
+  gcm.cpp now passes rt_cmdline() to gpu_options() before gpu_init; new DLL options must use opts(). Checked: ini and command line give identical replays.
+- release/ holds this build; the previous one is in recomp/build_old/ (also the "old=" variant of tools/ab.py).
+
+## (af) Debug channel, 4K picture, texture work, "Track Select hang" (2026-12-22)
+- Track Select "hang" explained: not a hang. Cross pressed while the page opens leaves no track highlighted (placeholder text "Eiger Nordwand / City"); Cross does nothing until a direction is
+  pressed. Checked live on a stuck run: left, right, down and circle all work. race.py recognises it (`notrack`) and nudges. A thread-start race was suspected and refuted (delaying thread starts changed nothing).
+  This replaces the "stuck on Track Select" guess in (ae).
+- Race-start freezes ("compile 2189 ms, 117"): not compiling, but opening ~7000 small cache files on a slow drive (~18 ms each). Now one shadercache.pak; blobs are stripped of reflection data. A race start has no compile stall left
+  (one 2.6 s spike of 2 shaders was seen in the first run, while the old pack was being migrated).
+- Texture lookup: every bound texture was hashed whole every frame. Unchanged for 60 checks -> one rotating quarter per frame. 150-350 ms -> 61-74 ms per 2 s of race. Two threads at ~75% of a core in the profile sit in system/driver
+  modules, not in our code (tools/prof.py prints them as "halt" because that is the last symbol of the exe).
+- Alone on this PC (6 cores, RTX 5060 Ti), High Speed Ring, 23 s: before min 35 / p10 46 / median 58; with res=2 texup rtgi fxaa min 53 / p10 54 / median 60. Measured before the texture-hash change. The game's own clock caps at 59.94.
+- rtgi: screen-space only (depth + colour of the finished frame). It is not path tracing: that needs all geometry and materials, also off-screen, and DXR; the game sends mostly what is visible.
+- vsync/F9 had no effect on the direct-present path (always tearing). Fixed. Options parsed lazily showed as "off" in the menu before a race. Fixed.
+- Debug pipe + menu + tools/gt5.py + tools/gt5_mcp.py: see CLAUDE.md. Guest clock (ppu_mftb) is virtual while debug is on, so pause and slow motion also stop the game's timers.
+- Soaks (15 min each, two games at a time): see soaks/ and TODO 9. "[SPU->FIFO] parked jump" is the FIFO fix of (ad) reporting that it caught a case, not an error; race.py no longer counts it.
+
+## (ag) Pixelated picture, double-counted fps, late interrupts, stronger ray tracing (2026-12-23)
+State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: recomp/build_old/release_1222).
+- **Pixelated picture**: the game's scene-to-screen shader rounds x to one of 1280 columns (`floor`), so more scene pixels never reached the 4K picture. With res=2 that floor is dropped and the
+  copy filters (RESOLVE_SRC, has_floor, S.pad3[2] bit 16; GT5P_NOFIX=r = off). New option ssy=2|4 (scene height). Verified on 6 replays.
+- **All fps figures before this section are about twice the real rate.** cellGcmSetPrepareFlip only queues a buffer, the flip is the cellGcmSetFlipImmediate that follows; the runtime flipped on both
+  (every second flip had 0 draws). Also ran all post-processing twice, the second time from a game thread. Fixed in gcm.cpp (g_prepared, flip_report). g_flips now counts pictures: last.bin is written
+  every 10 flips (was 20), autopress steps are 15 flips (was 30).
+- **Interrupts**: flip and user (cellGcmSetUserCommand) handlers were only called at the next vblank, so a 22 ms picture cost 33 ms. They are now delivered at once by the vblank thread (irq_kick /
+  irq_deliver); --irqvbl=1 = old way. Gain not measured yet.
+- Renderer thread (gpu/mt.inc, --gputhread=0 = off), vertices packed to the attributes in use (vstride_of / input_layout / fetch_col), constants uploaded only when changed, exposure rows read back one
+  frame late (GT5P_NOFIX=x = wait). check.py: all 7 captures same as before.
+- rtgi.inc: 8 rays at two radii, contact shade, bounce colour, screen-space reflections on paint/glass (weak on road, none on walls facing down). Checked on still frames only. About 2 ms (replay, noisy).
+- vram.inc: gives up quality steps when the game is above the video memory share Windows grants it. Did NOT help when CUDA jobs filled the card: Windows still reported a 7.1 GB share.
+- **London freeze: cause not proven.** With a forced 1 ms gap in 18 boundary writes the unprotected build (--fifoold=2) stayed clean, so the 1 MB boundary theory is doubtful. The protection stays (harmless).
+- **Speed figures of 2026-12-23 after 00:02 are invalid**: Python/CUDA jobs and Blender of other projects used the card (later CPU 100 %, 0.5 GB RAM free; every build ran at 1-2 fps).
+  tools/gpufree.py waits for a free card, tools/startfps.py says NOT VALID when something else was running, tools/speedab.sh = the comparison to run (new / old interrupts / minimum graphics).
+- New tools: gt5.py `trace <file> <ms>` + tools/timeline.py (who works and who waits per frame), tools/liveviews.sh (live pictures of every camera view), RACE_EXE for check.py.
+- play.bat started recomp/build without any settings; it now starts release\gt5p.exe with release\gt5p.ini (saves stay in play\data).
+
+## (ai) Car lamps, long fragment programs, broken menu captures (2026-12-23 afternoon)
+- **Blue / rainbow car lamps (NSX, Audi TT, Alfa 147, ...): fixed.** Cause: load_fp stopped after 512 slots. The lamp programs with refraction are longer, so the translated shader ended half way and H0 still held the
+  normal map. Now FP_MAX = 2048 instructions (K[2048] only in programs over 512 instructions, so the text and the cache of all others stay the same). An endless program is logged as `[FPOP] fragment program without an end`.
+- Two real gaps found on the way, neither was the cause: LIF/LIT/DDX/DDY/REFL were missing, and branch instructions (word 2 bit 31: BRK CAL IFE LOOP REP RET) were run as MUL etc. build_ps now emits if / else / for.
+  Jump targets count microcode slots, and a constant takes a slot. CAL and a conditional RET are not implemented (logged). **The soft renderer still ignores branches.**
+- **Captures of menu scenes were broken** (showroom, My Page and Race Mode replayed as streaks): the game rewrites small vertex buffers in main memory several times per frame, and a capture saved memory once, at the end.
+  soft_draw now stores the bytes each draw reads (stream entries 0xFEAD / 0xFEAE). Old captures still load, but the old menu ones (mypage, racemode, frame6000, shorenin, frame6022, frame0965) stay wrong: do not judge menus by them.
+  racetest/dealer.cap (NSX, showroom) is a good one and is part of check.py. `--capsum=1` prints a state checksum per draw while recording and replaying: the first line that differs shows what was lost.
+- Vertex formats now as in RPCS3 RSXVertexFetch.glsl: type 1 = (v + 0.5) / 32767.5, type 6 = (v << 5, v << 5, v << 6) / 32767 (was / 1023, / 511). No visible change in the 7 captures.
+- Showroom / garage scene (local 0x01980000, 1920x1080, no AA on the PS3): with ssx=2 it is drawn at 4x4 (7680x4320 at res=2) and averaged by the game's own copy. Dots in panel gaps are hairline gaps of the model;
+  they get softer, not gone. Old idea that ssx / ssy apply there was wrong: they only applied to the 2x-MSAA race scene.
+- Tools: tools/cars/capcar.py (ANY=1 = first brand; one boot to a captured frame in about a minute), tools/cars/grab.py (same on a running game), tools/fpfind.exe (find + disassemble a program in a capture),
+  tools/lamp_ab.py (before / after), tools/liveviews.sh. recomp/build/kernel32.def is inside the ignored build/ folder: a fresh checkout cannot link without it.
+
+## (aj) Direct control of the menus: page names and jumps (2026-12-23)
+- Every call the menu scripts (adhoc) make into the engine passes one indirect call: lr 0x007E7370 (methods: ret, self, argc, argv) or 0x007E6B68 (functions: ret, argc, argv).
+  runtime/script.inc hooks it in ppu_call_indirect when `--debug` is on. Object text = virtual +0xC (toString into a std::string).
+- Screens are persistent MRootWindow objects, named e.g. `__projects__::ArcadeProject::DealerSelectRoot`. The game changes screen with MRenderContext.startPage(page) 0x000CAD50
+  (pushPage 0x000CB5E0 / closePage 0x000C1A18 for popups). TopRoot = main menu, CourseSelectRoot = Track Select, PitSceneRoot = race menu, DealerSelectRoot = brand grid,
+  DealerTopRoot = brand page + car list, CarColorSelectRoot = 3D car view, SplitRoot = 2P battle. During a race the arcade pages are unloaded.
+- `gt5.py page | pages | goto <name>` (tools/jump.py), MCP tools menu_page, goto_page, script_calls. Launch to dealership: ~17 s (was over a minute). startPage must run on the script thread
+  (tid 0x17) inside one of its own calls: from the pad thread it crashes. An idle menu makes no script calls, so a request taps Select to wake it.
+- goto CourseSelectRoot from the main menu crashes (call to 0 at lr 00845058, in the page's onInitialize): it needs a value that the Arcade button's script sets first. Not solved; race.py still presses Cross
+  there but now checks the page name instead of the picture. DealerSelectRoot works. The other pages are untested.
+- race.py lost its way when two games ran next to the user's own GPU jobs (1-8 fps): picture matching. With `--debug` in GT5P_ARGS it now waits for page names, and boots 20 s faster (no fixed wait for the tip dialog).
+- tools/cars/walk.py: jump to the dealership, game clock at 300 %, page checks from the raw picture. 20-30 s per car instead of 1-2 min.
+- Two 4K games plus other GPU programs do not fit in 8 GB of video memory: 1-6 fps. Use `--res=1` for tests that are not about the picture at 4K.
+
+## (ak) Any car on any track by command; a freeze caught alive (2026-12-23 evening)
+- tools/spawn.py, gt5.py car / race / scene / call / natives and MCP tools. Requests run at the start of 0012D3F0 (menu event loop, once per frame, patched in by build.sh): a car change takes ~0.35 s.
+  Do not open a car while the last one still loads: the script thread then waits for ever in a thread join (sys 44).
+- The game contains Polyphony's scene console (execCommand 0x0002BCF8, ~137 commands registered at 01066xxx).
+- The game streams car parts in per frame. On a busy PC a fixed wait photographs half a car (missing panels, black rims): allcars.py now waits for 150 frames and 6 s. Not a renderer bug.
+- Blitz ER34: mirrored lettering on the right side is the game's data (one side texture, clamp addressing, used on both sides). Whether the real car had it is not known.
+- London soak 15 min passed. Its `[FIFO?] invalid header` was a word with count 0 (harmless); the check now ignores those.
+- **Freeze in the showroom, cause open** (soaks/hang_showroom.log, PC at 100 % CPU): RSX parked at 0DCAC150, SPUs 0, 1, 4 of workload 0 wait for room in their 1 MB vertex rings (labels E2010480 + 16 n still at the
+  ring start), so nobody releases the jump. Theory "rel_flush writes a re-parked jump over a filled gap" tested and wrong: 0 cases in 524288 releases. New: g_fhist (who wrote each command buffer line, printed with
+  [STALL]) and tools/spulive.py (all SPUs of a hung game from outside).
+- build.sh renames the exe and DLL before linking, so it no longer fails while a game runs; kernel32.def is now in recomp/.

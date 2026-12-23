@@ -23,7 +23,7 @@ __declspec(dllimport) void* __stdcall LoadCursorA(void*, const char*);
 __declspec(dllimport) int __stdcall SetProcessDPIAware();
 __declspec(dllimport) int __stdcall GetSystemMetrics(int);
 __declspec(dllimport) int __stdcall SetStretchBltMode(HW, int);
-__declspec(dllimport) void* __stdcall GetPropA(HW, const char*);
+__declspec(dllimport) void* __stdcall GetPropA(HW, const char*); __declspec(dllimport) int __stdcall SetPropA(HW, const char*, void*);
 __declspec(dllimport) int __stdcall StretchDIBits(HW, int, int, int, int, int, int, int, int, const void*, const BMI*, unsigned, unsigned);
 __declspec(dllimport) LP __stdcall SetWindowLongPtrA(HW, int, LP);
 __declspec(dllimport) int __stdcall SetWindowPos(HW, HW, int, int, int, int, unsigned);
@@ -74,11 +74,12 @@ static void set_fullscreen(HW h, bool on) {
     }
     g_full = on; g_resized = true;
 }
+static void vsync_prop(HW h) { SetPropA(h, "gt5p_novsync", g_vsync ? nullptr : (void*)1); }   // read by the DLL's presenter (present.inc)
 static LP __stdcall wndproc(HW h, unsigned m, WP w, LP l) {
     if (m == 0x0010) { rt_print("[EXIT] window closed by the user\n"); ExitProcess(0); }   // WM_CLOSE
     if (m == 0x0005) g_resized = true;                                                       // WM_SIZE: repaint the bars
     if ((m == 0x0104 && w == 0x0D && (l & (1 << 29))) || (m == 0x0100 && w == 0x7A)) { set_fullscreen(h, !g_full); return 0; }   // Alt+Enter, F11
-    if (m == 0x0100 && w == 0x78) { g_vsync = !g_vsync; rt_print(g_vsync ? "[WIN] vsync on\n" : "[WIN] vsync off\n"); return 0; }   // F9
+    if (m == 0x0100 && w == 0x78) { g_vsync = !g_vsync; vsync_prop(h); rt_print(g_vsync ? "[WIN] vsync on\n" : "[WIN] vsync off\n"); return 0; }   // F9
     if (m == 0x0106 && w == 0x0D) return 0;                                                 // WM_SYSCHAR Alt+Enter: no beep
     return DefWindowProcA(h, m, w, l); }
 static DWORD WINAPI window_thread(void*) {
@@ -93,12 +94,15 @@ static DWORD WINAPI window_thread(void*) {
     if (ch > sh - 110) { ch = sh - 110; cw = ch * 16 / 9; }
     RECT_ r = {0, 0, cw, ch}; AdjustWindowRect(&r, 0x00CF0000, 0);
     int wx = (sw - (int)(r.r - r.l)) / 2, wy = (sh - 48 - (int)(r.b - r.t)) / 2; if (wx < 0) wx = 0; if (wy < 0) wy = 0;
-    HW win = CreateWindowExA(0, "gt5p", "Gran Turismo 5 Prologue (native recompilation)", 0x10CF0000, wx, wy, r.r - r.l, r.b - r.t, nullptr, nullptr, nullptr, nullptr);
+    char bgb[8]; bool bg = rt_option("--bg=", bgb, 8) != nullptr;   // --bg=1 (test runs): off-screen, no taskbar button, never takes the focus
+    if (bg) wx = -20000;
+    HW win = CreateWindowExA(bg ? 0x08000080 : 0, "gt5p", "Gran Turismo 5 Prologue (native recompilation)", 0x10CF0000, wx, wy, r.r - r.l, r.b - r.t, nullptr, nullptr, nullptr, nullptr);
     HW dc = GetDC(win);
     for (const char* p = rt_cmdline(); *p; p++) {
         const char* k = "--fullscreen"; int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) set_fullscreen(win, true);
         const char* k2 = "--novsync"; i = 0; while (k2[i] && p[i] == k2[i]) i++; if (!k2[i]) g_vsync = false;
         const char* k3 = "--nofps"; i = 0; while (k3[i] && p[i] == k3[i]) i++; if (!k3[i]) g_nofps = true; }
+    vsync_prop(win);
     HANDLE dwm = LoadLibraryA("dwmapi.dll"); auto dwm_flush = dwm ? (long (__stdcall*)())GetProcAddress(dwm, "DwmFlush") : nullptr;
     uint32_t* px = (uint32_t*)VirtualAlloc(nullptr, 1920 * 1080 * 4, 0x3000, 4);
     uint32_t seen = 0, fps10 = 0, fseq = 0; unsigned long long ft = GetTickCount64();

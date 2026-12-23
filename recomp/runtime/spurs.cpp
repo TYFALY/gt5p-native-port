@@ -59,6 +59,8 @@ static inline uint32_t be32(const uint8_t* p) { return __builtin_bswap32(*(const
 static inline uint16_t be16(const uint8_t* p) { return __builtin_bswap16(*(const uint16_t*)p); }
 static inline void wbe32(uint8_t* p, uint32_t v) { *(uint32_t*)p = __builtin_bswap32(v); }
 
+#include "debug.h"
+extern GtDbg g_dbg;
 static void run_job(JobChain& jc, uint32_t desc_ea) {
     uint8_t* m = g_mem; uint8_t* ls = jc.ls; SPUThread& t = *jc.spu;
     uint32_t dsz = jc.desc_size ? jc.desc_size : 0x80;
@@ -105,7 +107,7 @@ static void run_job(JobChain& jc, uint32_t desc_ea) {
         rt_print(" in "); rt_print_hex(size_in, 5); rt_print(" out "); rt_print_hex(size_out, 5);
         rt_print(" heap "); rt_print_hex(heap, 5); rt_print("\n");
     }
-    uint32_t code = spu_run(t);
+    uint64_t tr0 = __builtin_ia32_rdtsc(); uint32_t code = spu_run(t); dbg_tr(g_dbg, 0xC0000000u | jc.ea, 8, bin_ea, tr0, __builtin_ia32_rdtsc());
     if (code != 0x3FFE) {
         rt_print("[SPURS] job "); rt_print_hex(desc_ea, 8); rt_print(" stopped with "); rt_print_hex(code, 4);
         rt_print(" at pc "); rt_print_hex(t.pc, 5); rt_print("\n");

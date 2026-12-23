@@ -5,23 +5,20 @@ import sys, os, subprocess, time, shutil
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageChops, ImageStat, ImageDraw
 caps = ['texdump/frame6022', 'texdump/frame0780', 'texdump/frame1000', 'texdump2/frame0965',
-        'racetest/race', 'racetest/cockpit', 'racetest/bad_view']
+        'racetest/race', 'racetest/cockpit', 'racetest/bad_view', 'racetest/dealer']
 os.makedirs('screenshots/baseline', exist_ok=True)
-def run_dir(d):
-    out = {}
-    for c in [c for c in caps if c.startswith(d + '/')]:
-        n = c.split('/')[1]
-        if os.path.exists(d + '/replay_out.bin'): os.remove(d + '/replay_out.bin')
-        subprocess.run([os.path.abspath('recomp/build/gt5p.exe'), f'--replay={n}.cap'], cwd=d, capture_output=True, timeout=120)
-        try: b = open(d + '/replay_out.bin', 'rb').read()
-        except OSError: out[n] = None; continue
-        for w, h, pt in ((1280, 720, 0x2000), (1920, 1080, 0x2000), (1920, 1080, 0x1E00), (1280, 1080, 0x1400)):
-            if len(b) == pt * h:
-                _, r, g, bl = Image.frombytes('RGBA', (w, h), b, 'raw', 'RGBA', pt).split(); out[n] = Image.merge('RGB', (r, g, bl)).resize((640, 360)); break
-    return out
+def run_cap(c):   # each capture replays in its own folder, so all of them can run side by side
+    n = c.split('/')[1]; d = os.path.abspath(f'rp_check_{n}'); os.makedirs(d, exist_ok=True); o = d + '/replay_out.bin'
+    if os.path.exists(o): os.remove(o)
+    subprocess.run([os.path.abspath(os.environ.get('RACE_EXE', 'recomp/build/gt5p.exe')), f'--replay=../{c}.cap'], cwd=d, capture_output=True, timeout=120)
+    try: b = open(o, 'rb').read()
+    except OSError: return n, None
+    for w, h, pt in ((1280, 720, 0x2000), (1920, 1080, 0x2000), (1920, 1080, 0x1E00), (1280, 1080, 0x1400)):
+        if len(b) == pt * h:
+            _, r, g, bl = Image.frombytes('RGBA', (w, h), b, 'raw', 'RGBA', pt).split(); return n, Image.merge('RGB', (r, g, bl)).resize((640, 360))
+    return n, None
 t0 = time.time(); res = {}
-with ThreadPoolExecutor(3) as ex:
-    for o in ex.map(run_dir, sorted({c.split('/')[0] for c in caps})): res.update(o)
+with ThreadPoolExecutor(4) as ex: res.update(ex.map(run_cap, caps))
 S = Image.new('RGB', (3 * 644, (len(caps) + 2) // 3 * 382), (40, 40, 40)); D = ImageDraw.Draw(S)
 for i, c in enumerate(caps):
     n = c.split('/')[1]; im = res.get(n); base = f'screenshots/baseline/{n}.png'

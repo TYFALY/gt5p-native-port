@@ -23,7 +23,7 @@ static V4 fetch_attr(int i, uint32_t idx) {
     float c[4] = {0, 0, 0, 1};
     for (uint32_t k = 0; k < size && k < 4; k++) {
         switch (type) {
-        case 1: { int16_t v = (int16_t)(((uint16_t)p[k * 2] << 8) | p[k * 2 + 1]); c[k] = v / 32767.f; } break;
+        case 1: { int16_t v = (int16_t)(((uint16_t)p[k * 2] << 8) | p[k * 2 + 1]); c[k] = (v + 0.5f) / 32767.5f; } break;   // as the hardware (RPCS3 RSXVertexFetch.glsl): / 1023 and / 511 in type 6 left cracks between car panels
         case 2: { uint32_t u = ((uint32_t)p[k * 4] << 24) | (p[k * 4 + 1] << 16) | (p[k * 4 + 2] << 8) | p[k * 4 + 3]; c[k] = u2f(u); } break;
         case 4: c[k] = p[k] / 255.f; break;
         case 5: c[k] = (float)(int16_t)(((uint16_t)p[k * 2] << 8) | p[k * 2 + 1]); break;
@@ -31,7 +31,7 @@ static V4 fetch_attr(int i, uint32_t idx) {
         case 3: { uint32_t hv = ((uint32_t)p[k * 2] << 8) | p[k * 2 + 1], sg = (hv & 0x8000) << 16, ex = (hv >> 10) & 31, mn = hv & 0x3FF;
             c[k] = ex ? u2f(sg | ((ex + 112) << 23) | (mn << 13)) : (sg ? -1.f : 1.f) * (float)mn * (1.f / 16777216.f); } break;
         case 6: { uint32_t u = ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
-            c[0] = (float)((int32_t)(u << 21) >> 21) / 1023.f; c[1] = (float)((int32_t)(u << 10) >> 21) / 1023.f; c[2] = (float)((int32_t)u >> 22) / 511.f; k = size; } break;
+            c[0] = (float)((int32_t)(u << 21) >> 21) * (32.f / 32767.f); c[1] = (float)((int32_t)(u << 10) >> 21) * (32.f / 32767.f); c[2] = (float)((int32_t)u >> 22) * (64.f / 32767.f); k = size; } break;
         default: break;
         }
     }
@@ -225,13 +225,14 @@ static uint32_t run_fp8(const FPIns* prog, int np, const Q8* f, int n, Q8* out) 
             if (t == 0) v = R[((s >> 2) & 0x3F) + (((s >> 8) & 1) ? 64 : 0)]; else if (t == 1) v = f[(w0 >> 13) & 0xF];
             else if (t == 2) v = Q8{bc8(I.k.x), bc8(I.k.y), bc8(I.k.z), bc8(I.k.w)}; else v = splat8(bc8(0.f));
             Q8 sw = {comp8(v, (s >> 9) & 3), comp8(v, (s >> 11) & 3), comp8(v, (s >> 13) & 3), comp8(v, (s >> 15) & 3)};
+            if (t != 1 && ((I.w[2] >> (19 + 3 * k)) & 7) == 4) sw = {sat8(sw.x), sat8(sw.y), sat8(sw.z), sat8(sw.w)};   // source precision modifier: saturate
             if ((s >> (k ? 18 : 29)) & 1) sw = {abs8(sw.x), abs8(sw.y), abs8(sw.z), abs8(sw.w)};
             if ((s >> 17) & 1) sw = {-sw.x, -sw.y, -sw.z, -sw.w};
             src[k] = sw;
         }
         const Q8 &a = src[0], &b = src[1], &c = src[2]; Q8 r = splat8(bc8(0.f)); bool wr = true;
         auto tex = [&](bool proj) { uint32_t u = (w0 >> 17) & 0xF; F8 s_ = a.x, t_ = a.y; if (proj) { s_ = a.x / a.w; t_ = a.y / a.w; }
-            for (int i = 0; i < n; i++) { V4 q = tex_sample(u, s_[i], t_[i]); r.x[i] = q.x; r.y[i] = q.y; r.z[i] = q.z; r.w[i] = q.w; } };
+            for (int i = 0; i < n; i++) { V4 q = tex_sample(u, s_[i], t_[i]); if ((w0 >> 21) & 1) q = {q.x * 2 - 1, q.y * 2 - 1, q.z * 2 - 1, q.w * 2 - 1}; r.x[i] = q.x; r.y[i] = q.y; r.z[i] = q.z; r.w[i] = q.w; } };
         switch (op) {
         case 0: wr = false; break;
         case 1: r = a; break;
@@ -262,6 +263,7 @@ static uint32_t run_fp8(const FPIns* prog, int np, const Q8* f, int n, Q8* out) 
         case 27: r = splat8(rsq8(abs8(a.x))); break;
         case 28: r = splat8(exp28(a.x)); break;
         case 29: r = splat8(log28(a.x)); break;
+        case 60: r = {bc8(1.f), a.y, sel8(a.y > 0.f, exp28(a.w), bc8(0.f)), bc8(1.f)}; break;   // LIF (see gpu.cpp)
         case 31: r = {a.x * b.x + (1 - a.x) * c.x, a.y * b.y + (1 - a.y) * c.y, a.z * b.z + (1 - a.z) * c.z, a.w * b.w + (1 - a.w) * c.w}; break;
         case 32: r = splat8(bc8(1.f)); break;
         case 34: r = splat8(sin8(a.x + 1.5707963f)); break;
@@ -293,16 +295,19 @@ static uint32_t run_fp8(const FPIns* prog, int np, const Q8* f, int n, Q8* out) 
 
 // ---- rasterizer --------------------------------------------------------------------------------
 struct SV { float x, y, z, iw; V4 v[16]; };
-static FPIns g_fp[512]; static int g_fp_n;
+static const int FP_MAX = 2048;   // instructions. 512 slots until 2026-12-23: the longer car lamp programs were cut in half and showed their normal map
+static FPIns g_fp[FP_MAX]; static int g_fp_n;
 static uint32_t g_draws_soft;
 static void load_fp() {
     uint32_t reg = g_reg[0x8E4 / 4], o = reg & ~3u; uint32_t ea = (reg & 3) == 1 ? RSX_LOCAL + o : io_to_ea(o); g_fp_n = 0; if (!ea) return;
-    for (int i = 0; i < 512 && g_fp_n < 512; i++) {
+    for (int i = 0; i < 2 * FP_MAX && g_fp_n < FP_MAX; i++) {
         FPIns& I = g_fp[g_fp_n]; for (int k = 0; k < 4; k++) I.w[k] = sw16(ld32(g_mem, ea + (uint32_t)(i * 16 + k * 4)));
         I.has_k = false; bool needk = false; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 2) needk = true;
+        if (I.w[2] >> 31) needk = false;   // a branch: words 2 and 3 are jump targets, not sources
         g_fp_n++;
         if (needk) { i++; I.has_k = true; I.k = {u2f(sw16(ld32(g_mem, ea + (uint32_t)(i * 16)))), u2f(sw16(ld32(g_mem, ea + (uint32_t)(i * 16 + 4)))), u2f(sw16(ld32(g_mem, ea + (uint32_t)(i * 16 + 8)))), u2f(sw16(ld32(g_mem, ea + (uint32_t)(i * 16 + 12))))}; }
         if (I.w[0] & 1) break;
+        if (g_fp_n == FP_MAX) { static int said; if (said++ < 4) { rt_print("[FPOP] fragment program without an end, 0x8E4="); rt_print_hex(reg, 8); rt_print("\n"); } }
     }
 }
 static inline float blend_f(uint32_t f, float s, float sa, float d, float da) {
@@ -453,39 +458,80 @@ static inline V4 fetch_fast(const AttrSt& a, uint32_t idx) {
     switch (a.type) {
     case 2: for (uint32_t k = 0; k < a.size; k++) { uint32_t u; __builtin_memcpy(&u, p + k * 4, 4); c[k] = u2f(__builtin_bswap32(u)); } break;
     case 4: for (uint32_t k = 0; k < a.size; k++) c[k] = p[k] * (1.f / 255.f); break;
-    case 1: for (uint32_t k = 0; k < a.size; k++) { uint16_t u; __builtin_memcpy(&u, p + k * 2, 2); c[k] = (int16_t)__builtin_bswap16(u) / 32767.f; } break;
+    case 1: for (uint32_t k = 0; k < a.size; k++) { uint16_t u; __builtin_memcpy(&u, p + k * 2, 2); c[k] = ((int16_t)__builtin_bswap16(u) + 0.5f) / 32767.5f; } break;
     case 5: for (uint32_t k = 0; k < a.size; k++) { uint16_t u; __builtin_memcpy(&u, p + k * 2, 2); c[k] = (float)(int16_t)__builtin_bswap16(u); } break;
     case 7: for (uint32_t k = 0; k < a.size; k++) c[k] = (float)p[k]; break;
     case 3: for (uint32_t k = 0; k < a.size; k++) { uint32_t hv = ((uint32_t)p[k * 2] << 8) | p[k * 2 + 1], sg = (hv & 0x8000) << 16, ex = (hv >> 10) & 31, mn = hv & 0x3FF;
             c[k] = ex ? u2f(sg | ((ex + 112) << 23) | (mn << 13)) : (sg ? -1.f : 1.f) * (float)mn * (1.f / 16777216.f); } break;
     case 6: { uint32_t u = ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
-            c[0] = (float)((int32_t)(u << 21) >> 21) / 1023.f; c[1] = (float)((int32_t)(u << 10) >> 21) / 1023.f; c[2] = (float)((int32_t)u >> 22) / 511.f; } break;
+            c[0] = (float)((int32_t)(u << 21) >> 21) * (32.f / 32767.f); c[1] = (float)((int32_t)(u << 10) >> 21) * (32.f / 32767.f); c[2] = (float)((int32_t)u >> 22) * (64.f / 32767.f); } break;
     default: break;
     }
     return V4{c[0], c[1], c[2], c[3]};
 }
+// One attribute for vertices a..b, st = float4s per vertex. Same results as fetch_fast, decided once per column instead of per value.
+static void fetch_col(const AttrSt& a, const uint32_t* ix, uint32_t i, uint32_t b, V4* o, uint32_t st) {
+    if (!a.base) { for (; i < b; i++) o[(size_t)i * st] = a.def; return; }
+    const uint8_t* base = a.base; const size_t sd = a.stride; const __m128 one = _mm_set_ps(1, 0, 0, 0);
+    const __m128i sw32 = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3), sw16 = _mm_set_epi8(-1, -1, -1, -1, -1, -1, -1, -1, 6, 7, 4, 5, 2, 3, 0, 1);
+    auto run = [&](auto f) { for (uint32_t k = i; k < b; k++) _mm_storeu_ps((float*)&o[(size_t)k * st], f(base + (size_t)ix[k] * sd)); };
+    auto l8 = [](const uint8_t* p) { return _mm_loadl_epi64((const __m128i*)p); };
+    auto l4 = [](const uint8_t* p) { int v; __builtin_memcpy(&v, p, 4); return _mm_cvtsi32_si128(v); };
+    if (a.type == 2 && a.size == 4) return run([&](const uint8_t* p) { return _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)p), sw32)); });
+    if (a.type == 2 && a.size == 3) return run([&](const uint8_t* p) { int z; __builtin_memcpy(&z, p + 8, 4); return _mm_blend_ps(_mm_castsi128_ps(_mm_shuffle_epi8(_mm_insert_epi32(l8(p), z, 2), sw32)), one, 8); });
+    if (a.type == 2 && a.size == 2) return run([&](const uint8_t* p) { return _mm_blend_ps(_mm_castsi128_ps(_mm_shuffle_epi8(l8(p), sw32)), one, 12); });
+    if (a.type == 4 && a.size == 4) return run([&](const uint8_t* p) { return _mm_mul_ps(_mm_cvtepi32_ps(_mm_cvtepu8_epi32(l4(p))), _mm_set1_ps(1.f / 255.f)); });
+    if (a.type == 7 && a.size == 4) return run([&](const uint8_t* p) { return _mm_cvtepi32_ps(_mm_cvtepu8_epi32(l4(p))); });
+    if (a.type == 1 && a.size == 4) return run([&](const uint8_t* p) { return _mm_div_ps(_mm_add_ps(_mm_cvtepi32_ps(_mm_cvtepi16_epi32(_mm_shuffle_epi8(l8(p), sw16))), _mm_set1_ps(0.5f)), _mm_set1_ps(32767.5f)); });
+    if (a.type == 5 && a.size == 4) return run([&](const uint8_t* p) { return _mm_cvtepi32_ps(_mm_cvtepi16_epi32(_mm_shuffle_epi8(l8(p), sw16))); });
+    if (a.type == 3 && (a.size == 4 || a.size == 2)) { const bool four = a.size == 4; return run([&](const uint8_t* p) {
+        __m128i h = _mm_cvtepu16_epi32(_mm_shuffle_epi8(four ? l8(p) : l4(p), sw16)), m = _mm_and_si128(h, _mm_set1_epi32(0x7FFF));
+        __m128 nrm = _mm_castsi128_ps(_mm_add_epi32(_mm_slli_epi32(m, 13), _mm_set1_epi32(112 << 23))), sub = _mm_mul_ps(_mm_cvtepi32_ps(m), _mm_set1_ps(1.f / 16777216.f));
+        __m128 v = _mm_blendv_ps(nrm, sub, _mm_castsi128_ps(_mm_cmplt_epi32(m, _mm_set1_epi32(0x400))));
+        v = _mm_or_ps(v, _mm_castsi128_ps(_mm_slli_epi32(_mm_and_si128(h, _mm_set1_epi32(0x8000)), 16))); return four ? v : _mm_blend_ps(v, one, 12); }); }
+    for (; i < b; i++) o[(size_t)i * st] = fetch_fast(a, ix[i]);
+}
+static uint32_t g_vst = 16;   // float4s per packed vertex: only the attributes in g_amask, in order (gpu.cpp input_layout)
 static void vp_job(int part, int np) {
     uint32_t a = (uint32_t)((uint64_t)g_nuniq * part / np), b = (uint32_t)((uint64_t)g_nuniq * (part + 1) / np);
-    if (g_imm_on) { for (uint32_t i = a; i < b; i++) for (uint32_t m = g_amask; m; m &= m - 1) { int k = __builtin_ctz(m); g_vjob_out[i * 16 + k] = fetch_attr(k, g_vuniq[i]); } return; }
-    for (uint32_t m = g_amask; m; m &= m - 1) { int k = __builtin_ctz(m); const AttrSt& at = g_ast[k];
-        for (uint32_t i = a; i < b; i++) g_vjob_out[i * 16 + k] = fetch_fast(at, g_vuniq[i]); }
+    if (g_imm_on) { for (uint32_t i = a; i < b; i++) { uint32_t r = 0; for (uint32_t m = g_amask; m; m &= m - 1) g_vjob_out[(size_t)i * g_vst + r++] = fetch_attr(__builtin_ctz(m), g_vuniq[i]); } return; }
+    for (uint32_t c = a; c < b; c += 512) { uint32_t e = c + 512 < b ? c + 512 : b, r = 0;   // in blocks that stay in the L1/L2 cache
+        for (uint32_t m = g_amask; m; m &= m - 1) fetch_col(g_ast[__builtin_ctz(m)], g_vuniq, c, e, g_vjob_out + r++, g_vst); }
 }
-static void shade_gpu(const uint32_t* idx, uint32_t n, V4* out) {
+static V4* shade_gpu(const uint32_t* idx, uint32_t n, V4* out) {
     static uint32_t stamp[1u << 17], slot[1u << 17], gen; gen++; g_nuniq = 0;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t k = idx[i];
         if (k < (1u << 17) && !g_imm_on) { if (stamp[k] != gen) { stamp[k] = gen; slot[k] = g_nuniq; g_vuniq[g_nuniq++] = k; } g_vmap[i] = slot[k]; }
         else { g_vmap[i] = g_nuniq; g_vuniq[g_nuniq++] = k; }
     }
-    g_amask = p_gpu_vp(); g_vjob_out = out; if (!g_imm_on) attr_setup();
+    g_amask = p_gpu_vp(); g_vst = __builtin_popcount(g_amask & 0xFFFF); if (!g_vst) g_vst = 1; if (p_gpu_verts) if (V4* q = (V4*)p_gpu_verts(g_nuniq)) out = q;   // straight into the renderer thread's queue
+    g_vjob_out = out; if (!g_imm_on) attr_setup();
     if (g_nuniq < 4096) vp_job(0, 1); else pool_run(vp_job);
+    return out;
 }
 static bool g_bat_indexed;
 static uint64_t g_prof_vp, g_prof_rs[3];
 static uint64_t prof_now() { int64_t t; QueryPerformanceCounter(&t); return (uint64_t)t; }
 void prof_report() { int64_t f; QueryPerformanceFrequency(&f); auto ms = [&](uint64_t t) { rt_print_dec((uint32_t)(t * 1000 / f)); };
     rt_print("[PROF] vertex "); ms(g_prof_vp); rt_print(" ms, raster scene "); ms(g_prof_rs[0]); rt_print(" ms, raster display "); ms(g_prof_rs[1]); rt_print(" ms, raster offscreen "); ms(g_prof_rs[2]); rt_print(" ms\n"); }
-static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_skip()) return; gpu_on();
+// While capturing: keep the bytes this draw reads from main memory. The game rewrites small vertex buffers several times per frame and the
+// capture saves memory only once, at the end (dealership and My Page replayed with a broken scene until 2026-12-23).
+static void cap_mem(uint32_t ea, uint32_t bytes) {   // goes in front of the method being executed, which is already in the stream
+    ea &= ~3u; bytes = (bytes + 11) & ~7u; if (!g_cap_n || bytes > (16u << 20) || g_cap_n + 2 + bytes / 8 >= CAP_MAX) return;
+    uint32_t* q = g_cap_stream + 2 * (g_cap_n - 1), m = q[0], a = q[1];
+    q[0] = 0xFEAD; q[1] = ea; q[2] = 0xFEAE; q[3] = bytes / 8; __builtin_memcpy(q + 4, g_mem + ea, bytes); q += 4 + bytes / 4; q[0] = m; q[1] = a; g_cap_n += 2 + bytes / 8;
+}
+static void cap_verts(const uint32_t* idx, uint32_t n) {
+    if (g_imm_on || !n) return; uint32_t lo = ~0u, hi = 0; for (uint32_t i = 0; i < n; i++) { if (idx[i] < lo) lo = idx[i]; if (idx[i] > hi) hi = idx[i]; }
+    uint32_t a[16], b[16]; int k = 0;
+    for (int i = 0; i < 16; i++) { uint32_t fmt = g_reg[0x1740 / 4 + i], off = g_reg[0x1680 / 4 + i], ea; if (!(fmt & 0xF0) || !(off >> 31) || !attr_ea(off, &ea)) continue;
+        uint32_t s = ea + lo * (fmt >> 8), e = ea + hi * (fmt >> 8) + 16; bool in = false;
+        for (int j = 0; j < k && !in; j++) if (s <= b[j] && e >= a[j]) { if (s < a[j]) a[j] = s; if (e > b[j]) b[j] = e; in = true; }   // interleaved attributes: one range
+        if (!in) { a[k] = s; b[k++] = e; } }
+    for (int j = 0; j < k; j++) cap_mem(a[j], b[j] - a[j]);
+}
+static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_skip()) return; gpu_on(); if (g_cap_on) cap_verts(idx, n);
     { static uint32_t seen[16][3]; static int ns = 0; uint32_t k0 = g_reg[0x210 / 4], k1 = g_reg[0x20C / 4], k2 = g_reg[0x220 / 4]; bool f = false;
       for (int k = 0; k < ns; k++) if (seen[k][0] == k0 && seen[k][1] == k1 && seen[k][2] == k2) f = true;
       if (!f && ns < 16) { seen[ns][0] = k0; seen[ns][1] = k1; seen[ns][2] = k2; ns++; rt_print("[DTGT] draw colA "); rt_print_hex(k0, 8); rt_print(" pitchA "); rt_print_hex(k1, 8); rt_print(" clipW/H "); rt_print_hex(g_reg[0x200 / 4], 8); rt_print("/"); rt_print_hex(g_reg[0x204 / 4], 8); rt_print(" target "); rt_print_hex(k2, 8); rt_print(" colB "); rt_print_hex(g_reg[0x218 / 4], 8); rt_print(" pitchB "); rt_print_hex(g_reg[0x21C / 4], 8); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n"); } }
@@ -498,7 +544,8 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
         if (!f && ns < 256) { seen[ns++] = key; rt_print("[UQ] f "); rt_print_dec(g_flips); rt_print(" col "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" sf "); rt_print_hex(g_reg[0x208 / 4], 4); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print(" cm "); rt_print_hex(g_reg[0x324 / 4], 8); for (int u = 0; u < 16; u++) if (g_tex[u][3] & 0x80000000u) { rt_print(" t"); rt_print_dec(u); rt_print(" "); rt_print_hex(g_tex[u][0], 8); rt_print("/"); rt_print_hex(g_tex[u][1], 8); } rt_print("\n"); } }
     load_fp(); if (!g_fp_n) { static int nf = 0; if ((g_reg[0x210 / 4] & 0x0FFFFFFF) >= 0x03B80000 && nf++ < 4) { rt_print("[OFFDRAW] no fragment program, 0x8E4="); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print("\n"); } return; }
     uint64_t tv0 = prof_now();
-    if (g_gpu == 1) { shade_gpu(idx, n, (V4*)vs); for (uint32_t i = 0; i < n; i++) ok[i] = true; }
+    const void* gv = vs;
+    if (g_gpu == 1) { gv = shade_gpu(idx, n, (V4*)vs); for (uint32_t i = 0; i < n; i++) ok[i] = true; }
     else for (uint32_t i = 0; i < n; i++) ok[i] = shade_vertex(idx[i], &vs[i]);
     g_prof_vp += prof_now() - tv0;
     { static int dbg = 0; if (g_flips == 900 && (g_reg[0x8E4 / 4] & ~3u) == 0x03EFED00 && dbg < 1 && n >= 4) { dbg++;
@@ -537,7 +584,7 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
         static uint32_t seen[512]; static int ns = 0; uint32_t key = g_tex[u][0] ^ (u << 1) ^ g_tex[u][2]; bool f = false; for (int k = 0; k < ns; k++) if (seen[k] == key) f = true;
         if (!f && ns < 512) { seen[ns++] = key; rt_print("[TU] draw "); rt_print_dec(g_draws_soft); rt_print(" u"); rt_print_dec(u); rt_print(" "); rt_print_hex(g_tex[u][0], 8); rt_print(" fmt "); rt_print_hex(g_tex[u][1], 8); rt_print(" addr "); rt_print_hex(g_tex[u][2], 8); rt_print(" flt "); rt_print_hex(g_tex[u][5], 8); rt_print(" rect "); rt_print_hex(g_tex[u][6], 8); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print("\n"); } }
     uint32_t px0 = g_fpxs; tv0 = prof_now();
-    if (g_gpu == 1) { for (uint32_t t = 0; t < 3 * g_ntris; t++) g_tris[t] = g_vmap[g_tris[t]]; p_gpu_draw(vs, g_nuniq, g_tris, g_ntris, g_fp, g_fp_n); } else raster_tris(vs);
+    if (g_gpu == 1) { for (uint32_t t = 0; t < 3 * g_ntris; t++) g_tris[t] = g_vmap[g_tris[t]]; p_gpu_draw(gv, g_nuniq, g_tris, g_ntris, g_fp, g_fp_n); } else raster_tris(vs);
     { uint64_t dt = prof_now() - tv0; uint32_t o = g_reg[0x210 / 4] & 0x0FFFFFFF; g_prof_rs[o == 0x1980000 ? 0 : o < 0x1980000 ? 1 : 2] += dt; }
     if (g_dstat && (g_reg[0x210 / 4] & 0x0FFFFFFF) == 0x1980000) { uint32_t nok = 0; int lo[2] = {99999, 99999}, hi[2] = {-99999, -99999}; for (uint32_t i = 0; i < n; i++) if (ok[i]) { nok++; int x = (int)vs[i].x, y = (int)vs[i].y; if (x < lo[0]) lo[0] = x; if (y < lo[1]) lo[1] = y; if (x > hi[0]) hi[0] = x; if (y > hi[1]) hi[1] = y; }
         rt_print("[DS] "); rt_print_dec(g_draws_soft); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" prim "); rt_print_dec(prim); rt_print(" n "); rt_print_dec(n); rt_print(" ok "); rt_print_dec(nok); rt_print(" tris "); rt_print_dec(g_ntris); rt_print(" px "); rt_print_dec(g_fpxs - px0);
@@ -557,7 +604,7 @@ static void soft_draw_arrays(uint32_t arg) {
 }
 static void soft_draw_indexed(uint32_t arg) {
     uint32_t first = arg & 0xFFFFFF, cnt = (arg >> 24) + 1;
-    g_bat_indexed = true; uint32_t a = g_reg[0x181C / 4], fmt = g_reg[0x1820 / 4]; uint32_t ea = (fmt & 1) ? io_to_ea(a) : RSX_LOCAL + a; if (!ea) return; bool u16 = (fmt >> 4) & 1;
+    g_bat_indexed = true; uint32_t a = g_reg[0x181C / 4], fmt = g_reg[0x1820 / 4]; uint32_t ea = (fmt & 1) ? io_to_ea(a) : RSX_LOCAL + a; if (!ea) return; bool u16 = (fmt >> 4) & 1; if (g_cap_on && (fmt & 1)) cap_mem(ea + first * (u16 ? 2 : 4), cnt * (u16 ? 2 : 4));
     for (uint32_t i = 0; i < cnt && g_nbat < BAT_MAX; i++) g_bat[g_nbat++] = u16 ? (uint32_t)((g_mem[ea + (first + i) * 2] << 8) | g_mem[ea + (first + i) * 2 + 1]) : ld32(g_mem, ea + (first + i) * 4);
 }
 static void clear_scissor(uint32_t& cx, uint32_t& cy, uint32_t& cwid, uint32_t& chei) {   // clears are limited by the scissor

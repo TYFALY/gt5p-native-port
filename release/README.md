@@ -21,8 +21,8 @@ Anywhere else, set `iso=` and `elf=` in `gt5p.ini`.
 Double-click `play.bat`. Close the window to quit; save from the game's own Save menu.
 Saves go to `data\` in this folder. To keep progress from another copy, copy its `data\` folder here.
 
-The first races build the shader cache in `shadercache\` (a few seconds of missing objects while new shaders compile in
-the background). Later runs load it from disk.
+Shaders are kept in one file, `shadercache.pak`, next to the exe. If it is missing, the first races build it again (a few seconds of missing objects
+while new shaders compile in the background).
 
 ## Controls
 
@@ -53,24 +53,37 @@ Keyboard:
 | I J K L | left stick |
 | Alt+Enter or F11 | fullscreen on/off |
 | F9 | vsync on/off |
+| F1 | debug menu: change the picture settings live |
+| F2 / F3 | pause / one frame forward |
+| F5 | screenshot at full resolution, into `shots\` |
+| F6 | capture the next frame for debugging (~500 MB file) |
+| F8 | save the current picture settings to gt5p.ini |
 
 ## Settings (gt5p.ini)
 
-`fullscreen`, `vsync`, `scale` (window size as a multiple of 1280x720), `audio` (part of an output device name; game.log lists
-the devices on `[AUDIO]` lines), `mute`, `padmap`, `fps` (counter in the top-right corner), `fxaa`, `upscale`, `framegen`, `dxpresent`, `ssao`, `shadowcmp` (image quality, all off by default; see the main README), `iso`, `elf`.
-Options on the command line (`play.bat --fullscreen`) override the file.
+The file explains every setting. The picture ones:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `res` | 2 | 2 = the game is drawn at 3840x2160 and scaled to the window, 1 = 1920x1080 |
+| `ssx` | 2 | width of the 3D scene: 2 = 5120 columns, 1 = 2560 columns (faster) |
+| `ssy` | 2 | height of the 3D scene: 4 = twice as many lines, smoothest, needs a fast card |
+| `speedguard`, `vramguard` | 1, 1 | the game lowers ssy, ssx and texup by itself when the graphics card is too slow or its memory is full |
+| `texup` | 1 | road, wall and decal textures enlarged 2x along their edges (up to 1.8 GB of video memory) |
+| `rtgi` | 1 | screen-space ray-traced ambient light, 0 to 3 |
+| `fxaa` | 1 | edge smoothing |
+| `framegen` | 0 | shows a generated picture between two real ones (up to ~120 per second); needs a screen above 60 Hz, adds a little delay |
+| `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
+| `debug` | 1 | F1 menu and the local pipe for `tools/gt5.py`; 0 turns both off |
+
+On a weak graphics card, start with `ssx=1`, `res=1`, `texup=0` and `rtgi=0`.
+Also: `fullscreen`, `vsync`, `scale` (window size as a multiple of 1280x720), `audio` (part of an output device name; game.log lists the devices on
+`[AUDIO]` lines), `mute`, `padmap`, `fps`, `iso`, `elf`. Options on the command line (`play.bat --fullscreen`) override the file.
 
 ## Known issues
 
-- Cockpit view is overexposed (too bright). The exterior and bumper views are correct.
 - High Speed Ring asphalt shows faint light and dark tiles.
-- Online features (News, GT-TV, Online races, Rankings) are unavailable. The game reports that you are not signed in and
-  goes back to the menu.
+- Track Select: pressing Cross while the page is still opening leaves no track highlighted, and Cross then does nothing. Press left or right once.
+- Online features (News, GT-TV, Online races, Rankings) are unavailable. The game reports that you are not signed in and goes back to the menu.
 - Event classes B, A and S unlock as on the PS3: win the Class C trophies first.
-- Frame rate: 58-60 fps in races on a 6-core Ryzen 5 7500F. Slower CPUs with 4 or fewer cores may drop below 60.
-- The picture is shown one or two frames late (the display buffer is read back from the GPU without stalling it).
-
-## Known issues
-
-- With the game limited to 4 CPU cores (`--cores=4`), loading a Daytona race sometimes never finishes. Machines with more cores are not affected.
-- The cockpit view can look overexposed in some cars (Citroen C4 at High Speed Ring seen); the bumper and chase views are fine.
+- The game itself runs at up to 60 fps. Slower CPUs with 4 or fewer cores drop below that in full races.

@@ -19,6 +19,8 @@ extern "C" __declspec(dllimport) HANDLE WINAPI CreateWaitableTimerExW(void*, con
 extern "C" __declspec(dllimport) int WINAPI SetWaitableTimer(HANDLE, const int64_t*, long, void*, void*, int);
 extern "C" void rt_usleep(uint64_t us);
 extern "C" void rt_yield();
+#include "debug.h"
+extern GtDbg g_dbg;
 extern "C" void rt_usleep(uint64_t us) {   // Sleep() rounds a 100 us poll up to 1-2 ms, which adds up to whole frames
     if (us >= 20000) { Sleep((DWORD)((us + 999) / 1000)); return; }
     static struct { volatile uint32_t tid; HANDLE t; } tab[512];   // one timer per host thread (no TLS in this runtime)
@@ -235,7 +237,13 @@ static DWORD WINAPI timer_thread(void* p) {
 }
 
 // ---- syscalls ----------------------------------------------------------------------------------
+static bool kernel_syscall_(PPUContext& c, uint8_t* m, int n);
 bool kernel_syscall(PPUContext& c, uint8_t* m, int n) {
+    if (!g_dbg.trace_on) return kernel_syscall_(c, m, n);
+    uint64_t t0 = __builtin_ia32_rdtsc(); uint32_t id = (uint32_t)n << 24 | ((uint32_t)c.r[3] & 0xFFFFFF); bool sig = n == 94 || n == 108 || n == 109 || n == 110 || n == 138; if (sig) dbg_tr(g_dbg, c.thread_id, 2, id, t0, t0);
+    bool r = kernel_syscall_(c, m, n); uint64_t t1 = __builtin_ia32_rdtsc(); if (t1 - t0 > 100000) dbg_tr(g_dbg, c.thread_id, 1, id, t0, t1); return r;
+}
+static bool kernel_syscall_(PPUContext& c, uint8_t* m, int n) {
     uint64_t* r = c.r; uint32_t tid = c.thread_id;
     { static volatile int armed = 0, cnt = 0; if (tid == 0x0100001C) armed = 1;
       if (armed && cnt < 400 && (tid == 0x01000017 || tid == 0x0100001C) && n != 141 && n != 43) { cnt++; rt_print("[SC] tid "); rt_print_hex(tid, 8); rt_print(" sc "); rt_print_dec(n); rt_print(" r3 "); rt_print_hex((uint32_t)r[3], 8); rt_print(" r4 "); rt_print_hex((uint32_t)r[4], 8); rt_print(" lr "); rt_print_hex((uint32_t)c.lr, 8); rt_print("\n"); } }

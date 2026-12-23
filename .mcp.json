@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "gt5p": { "command": "python", "args": ["tools/gt5_mcp.py"] }
+  }
+}

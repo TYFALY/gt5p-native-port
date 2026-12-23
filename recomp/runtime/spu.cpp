@@ -25,12 +25,21 @@ static inline uint64_t tb_now() { return ppu_mftb(); }
 static void spin_lock(volatile uint8_t* l) { while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE)) { while (*l) __builtin_ia32_pause(); } }
 static void spin_unlock(volatile uint8_t* l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
 
-bool gcm_fifo_offset(uint32_t ea, uint32_t* off);
+bool gcm_fifo_offset(uint32_t ea, uint32_t* off); uint32_t cmdline_value(const char* key);
+#include "fifo.h"
 static void rel_flush(SPUThread& t) {
     if (!t.nrel) return;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     for (uint32_t i = 0; i < t.nrel; i++) __atomic_store_n((uint32_t*)(g_mem + t.rel_ea[i]), t.rel_w[i], __ATOMIC_RELEASE);
     t.nrel = 0;
+}
+// Last SPU writes into the command buffer (offset, size, first parked jump found or ~0, tsc, SPU id): printed by the RSX thread when it reads garbage (gcm.cpp fifo_report).
+FifoPut g_fput[256]; volatile uint32_t g_nfput;
+static void fput_note(uint32_t off, uint32_t size, uint32_t jump, uint32_t id) { FifoPut& p = g_fput[__atomic_fetch_add(&g_nfput, 1, __ATOMIC_RELAXED) & 255]; p.off = off; p.size = size; p.jump = jump; p.spu = id; p.tsc = __builtin_ia32_rdtsc(); }
+FifoHist g_fhist[4096][8];   // the last 8 SPU puts that touched each 128-byte line of the command buffers: printed for the place where the RSX is parked for good (gcm.cpp rsx_watchdog)
+static void fhist_note(uint32_t off, uint32_t size, uint32_t first, uint32_t id) {
+    uint64_t now = __builtin_ia32_rdtsc();
+    for (uint32_t l = off >> 7; l <= (off + size - 1) >> 7; l++) { FifoHist* h = g_fhist[l & 4095]; uint32_t k = __atomic_fetch_add(&h[0].n, 1, __ATOMIC_RELAXED) & 7; h[k].off = off; h[k].size = size; h[k].first = first; h[k].spu = id; h[k].tsc = now; }
 }
 static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size) {
     if (!size) return;
@@ -42,17 +51,25 @@ static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint3
         // The game releases a parked RSX by DMA-ing over its jump-to-self: that word goes last, after the commands behind it.
         // The jump can sit anywhere in the transfer (not only its first word); a plain memcpy then lets the RSX thread read the
         // new header before its arguments, which desynced the FIFO when a preempted copy stalled half way (--cores=4).
-        uint32_t off;
-        if (size > 4 && !(ea & 3) && !(size & 3) && gcm_fifo_offset(ea, &off) && (off >> 20) == ((off + size - 1) >> 20)) {
+        uint32_t off, off2; static int old = -1; if (old < 0) old = cmdline_value("--fifoold=");   // --fifoold=1: transfers across a 1 MB boundary unprotected, as before (test)
+        if (size > 4 && !(ea & 3) && !(size & 3) && gcm_fifo_offset(ea, &off) && gcm_fifo_offset(ea + size - 4, &off2) && off2 == off + size - 4) {
+            bool cross = (off >> 20) != (off2 >> 20);
             uint32_t jw[8], nj = 0;
             for (uint32_t k = 0; k < size && nj < 8; k += 4) {
                 uint32_t w = __builtin_bswap32(*(volatile uint32_t*)(g + k)), o = off + k;
                 if (((w & 0xE0000003u) == 0x20000000u && (w & 0x1FFFFFFCu) == o) || ((w & 3) == 1 && (w & ~3u) == o)) jw[nj++] = k;
             }
-            if (nj) {
+            fput_note(off, size, nj ? jw[0] : ~0u, t.id);
+            fhist_note(off, size, *(uint32_t*)(t.ls + lsa), t.id);
+            if (nj && cross) { static volatile int nl = 0; if (nl < 20) { nl++; rt_print("[SPU->FIFO] parked jump in a put across a 1 MB boundary: off "); rt_print_hex(off, 8); rt_print(" size "); rt_print_hex(size, 4); rt_print(" jump +"); rt_print_hex(jw[0], 4); rt_print("\n"); } }
+            // Test of this fix: a thread losing its core in the middle of the copy, made certain. 2 = as before the fix (desyncs), 3 = with the fix (must not)
+            auto lose_core = [] { uint64_t t0 = __builtin_ia32_rdtsc(); while (__builtin_ia32_rdtsc() - t0 < 4000000) __builtin_ia32_pause(); };   // ~1 ms
+            if (nj && cross && old == 2) { __builtin_memcpy(g, t.ls + lsa, jw[0] + 4); lose_core(); }
+            if (nj && !(cross && old && old != 3)) {
                 uint32_t from = 0;
                 for (uint32_t i = 0; i < nj; i++) { if (jw[i] > from) __builtin_memcpy(g + from, t.ls + lsa + from, jw[i] - from); from = jw[i] + 4; }
                 if (from < size) __builtin_memcpy(g + from, t.ls + lsa + from, size - from);
+                if (cross && old == 3) lose_core();
                 __atomic_thread_fence(__ATOMIC_SEQ_CST);
                 // a command buffer over 16 KB arrives in several puts (or list elements): hold the release until the SPU waits
                 // for its DMA (tag status), issues another kind of command, or the list ends - then the rest is in memory too
@@ -100,8 +117,10 @@ static bool spu_few_cores() {   // only give up the time slice for a whole ms wh
     return v;
 }
 extern "C" void rt_yield();
+#include "debug.h"
+extern GtDbg g_dbg;
 extern "C" void spu_idle_poll(SPUThread& t) {
-    uint32_t n = ++t.poll;
+    uint32_t n = ++t.poll; if (g_dbg.trace_on) dbg_tr(g_dbg, 0xA0000000u | t.id, 12, n, __builtin_ia32_rdtsc(), 0);
     if (n < 32) __builtin_ia32_pause();
     else if (n < 200) { if (!(n & 7)) Sleep(0); else __builtin_ia32_pause(); }
     else { Sleep(spu_few_cores() ? 1 : 0); t.poll = 192; }
@@ -360,7 +379,11 @@ static inline bool code_matches(const uint8_t* ls, const uint32_t* code, uint32_
     return true;
 }
 
+// SPU single precision has no denormals (inputs and results are flushed to zero). x86 keeps them and takes a ~100x slow path,
+// which starves the audio job chain when a filter's state decays towards zero.
+struct SpuFtz { unsigned old; SpuFtz() : old(_mm_getcsr()) { _mm_setcsr(old | 0x8040); } ~SpuFtz() { _mm_setcsr(old); } };
 uint32_t spu_run(SPUThread& t) {
+    SpuFtz ftz;
     if (g_spu_mode < 0) spu_blocks_init();
     if (!t.bcache) t.bcache = (SpuBlockCache*)VirtualAlloc(nullptr, sizeof(SpuBlockCache) << 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!t.code_epoch) spu_code_dirty(t);

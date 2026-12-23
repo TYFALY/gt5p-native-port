@@ -3,7 +3,7 @@
 // The 3D scene's depth buffer (largest depth surface written this frame) is still intact at flip time; we rebuild view-space positions from it
 // (projection guessed: --ssao_near/--ssao_far/--ssao_fov), take 20 hemisphere samples, blur depth-aware and multiply the result onto the display surface.
 static struct { bool tried, ok; float str, rad, nr, fr, fov; ID3D11PixelShader *ao, *app; ID3D11BlendState* bs; ID3D11SamplerState* pt; ID3D11Buffer* cb; ID3D11Texture2D* t; ID3D11RenderTargetView* rtv; ID3D11ShaderResourceView* srv; uint32_t w, h; } SSAO;
-static float ssao_arg(const char* name, float def) { const char* c = GetCommandLineA(); const char* p = strstr(c, name); return p ? (float)atof(p + strlen(name)) : def; }
+static float ssao_arg(const char* name, float def) { const char* c = opts(); const char* p = strstr(c, name); return p ? (float)atof(p + strlen(name)) : def; }
 static const char* SSAO_SRC =
 "cbuffer C : register(b0) { float4 p; float4 q; };\n"     // p = near, far, radius, strength ; q = tanX, tanY, 1/w, 1/h
 "Texture2D<float> Z : register(t0); Texture2D<float> A : register(t1); SamplerState pt : register(s0);\n"
@@ -34,10 +34,13 @@ static const char* SSAO_SRC =
 "    float l = p.x * p.y / (p.y - Z.SampleLevel(pt, o, 0) * (p.y - p.x)); float k = exp(-abs(l - lc) / (lc * 0.02 + 0.02)) * exp(-(x * x + y * y) / 10.0);\n"
 "    s += A.SampleLevel(pt, o, 0) * k; w += k; }\n"
 "  float a = s / max(w, 1e-4); return float4(a, a, a, 1); }\n";
+static void ssao_parse() {
+    const char* c = opts(); const char* f = strstr(c, "--ssao"); while (f && f[6] == '_') f = strstr(f + 6, "--ssao");   // --ssao_rad= alone does not switch it on
+    static bool parsed; if (!parsed) { parsed = true; SSAO.str = !f || strstr(c, "--ssao=0") ? 0.f : ssao_arg("--ssao=", 1.0f); if (SSAO.str < 0) SSAO.str = 1.0f; }
+}
 static bool ssao_init() {
+    ssao_parse(); if (SSAO.str <= 0) return false;
     if (SSAO.tried) return SSAO.ok; SSAO.tried = true;
-    const char* c = GetCommandLineA(); const char* f = strstr(c, "--ssao"); if (!f || strstr(c, "--ssao=0")) return false;
-    SSAO.str = ssao_arg("--ssao=", 1.0f); if (SSAO.str <= 0) SSAO.str = 1.0f;
     SSAO.rad = ssao_arg("--ssao_rad=", 0.6f); SSAO.nr = ssao_arg("--ssao_near=", 0.5f); SSAO.fr = ssao_arg("--ssao_far=", 3000.f); SSAO.fov = ssao_arg("--ssao_fov=", 45.f);
     auto mk = [&](const char* ep, const char* tgt, void** out) -> bool {
         ID3DBlob *b = NULL, *e = NULL; if (FAILED(D3DCompile(SSAO_SRC, strlen(SSAO_SRC), "ssao", NULL, NULL, ep, tgt, 0, 0, &b, &e))) { if (e) logf_("[SSAO] %s: %s\n", ep, (char*)e->GetBufferPointer()); return false; }
