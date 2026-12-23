@@ -710,3 +710,13 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 - Proof: `--atomgap=60000` holds the gap open. With `--atomold=1` (old copy): stores LOST, frozen after 2 cars. Without it: the same stores kept, 10 cars, no freeze (`tools/ringtest.py 45 --atomgap=60000 [--atomold=1]`).
 - Wrong turn: full geometry rings. In one sighting they were full, so they were enlarged; the next freeze had them a quarter full. The game's own 1 MB size is back, `--ringbig=1` gives 3.25 MB, `--ringkb=N` any size.
 - Tools: `tools/queuewatch.py` (empty slots in the live queues; normal while a frame is being built), `tools/spulive.py` (worker registers and local stores of a stuck game).
+- Showroom check of all 72 cars on the fixed build: every body complete, lamps and windows tinted. The Skyline Coupe Concept '07 has blue lenses front and rear (sharp detail, taken as the car's design); the polished
+  wheels and badge of the Mustang '07 reflect almost black (not compared with a console).
+- Cars seen for the first time looked like skeletons on the release: in play mode a part is skipped until its shader is compiled, and the release had its own, smaller shadercache.pak. `tools/shpack.py out.pak other.pak ...`
+  now merges packs (4693 shaders). Not solved for a fresh install: the first look at a car still fills in over some seconds.
+- The menu script once waited forever for a car load after 30 fast car swaps while a second game kept the PC busy (loader threads idle, picture still at 60 fps, script thread polling in 00436B90). Seen only with the
+  photo tool, which swaps cars far faster than a player can; tools/cars/allcars.py now restarts the game when it happens. Cause not looked for.
+- Pitfall: spawn.py reuses a running game, so after a build stop the old one first, or the test runs on the old exe.
+- Speed, free PC, release build (tools/startfps.py): High Speed Ring start 30 fps for ~13 s, then 60. The same with --res=1 and with the full 4K settings, graphics card at 30-60 %, RSX thread idle 60 %: the limit is the
+  game's own frame work on the PPU threads. Next step for speed: `gt5.py trace` during the first 10 s and see which PPU thread runs longer than 16.7 ms.
+- Daytona on 4 cores, 15 min, fixed build: no bad lines, median 37 fps with a second game running, one 5 s wait while the race loaded that ended by itself.

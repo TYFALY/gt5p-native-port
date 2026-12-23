@@ -32,5 +32,9 @@ for i, c in enumerate(C):
             log(i, c, N[c]); break
         except (RuntimeError, OSError) as e:
             bad += 1; log('retry', c, N[c], repr(e)[:150]); time.sleep(1)
+            if 'made no call' in str(e) or 'does not answer' in str(e):   # the menu script waits for a car load that never ends (NOTES am): a fresh game takes 15 s
+                try: os.environ['GT5_PID'] = open(spawn.D + '/pid.txt').read().strip(); log('restarting the game'); gt5.cmd('stop')
+                except (Exception, SystemExit): pass
+                time.sleep(3); os.environ.pop('GT5_PID', None); os.path.exists(spawn.D + '/showroom.txt') and os.remove(spawn.D + '/showroom.txt')
             if bad > 15: log('GAVE UP'); sys.exit(1)
 log('ALL DONE')

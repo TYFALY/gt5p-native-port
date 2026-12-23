@@ -22,8 +22,9 @@
 |:---:|:---:|:---:|:---:|:---:|
 | functions recompiled | cars, each one command away | tracks | picture, with enlarged textures | emulated CPU instructions in the PPU code |
 
-Boot, menus, Arcade, Time Trial, Drift Trial, events, replays, garage, dealerships and saves all work. The game targets 60 fps: a 15-minute
-Suzuka run had a median of 60 on a Ryzen 5 7500F and RTX 5060 Ti. Race starts dip lower, and [some bugs remain](#help-wanted).
+Boot, menus, Arcade, Time Trial, Drift Trial, events, replays, garage, dealerships and saves all work. On a Ryzen 5 7500F and
+RTX 5060 Ti at full 4K settings a race runs at 60 fps once the field spreads out; the first ten to fifteen seconds with the full grid run at about 30,
+which is processor work, not graphics. All six tracks have been through 15-minute runs, and [some bugs remain](#help-wanted).
 
 > [!IMPORTANT]
 > **There is no game content here.** You need your own disc image (EU, BCES00104, v01.00) and your own decrypted `EMAIN.elf`.

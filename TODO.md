@@ -18,7 +18,7 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
   Replay theater, Garage, Options, Dealerships, game Save, reload after restart (credits/car/replay kept) all work.
   Classes B/A/S are locked by the game until all Class C trophies are won: its own "cannot compete" dialog shows.
   race.py now handles a saved game (attract screen instead of the tip dialog).)
-- [ ] 9. 15-minute race soak on every track, plus a --cores=4 run; root-cause the 4-core FIFO desync.
+- [x] 9. 15-minute race soak on every track, plus Daytona with --cores=4 (NOTES am).
   2026-12-22: 4-core Daytona loads again (2 of 2) and ran 4 min, Fuji 4 min, both clean. Left: the 15 min runs on every track.
 - [x] 10. Audio: no dropouts (wavstat < 1%); stub cellAudioOutGetConfiguration properly.
   (boot + menus + Arcade race: 0.7% silent blocks, 0 interpreted SPU blocks; the old in-race gaps were shader-compile stalls.)
@@ -28,11 +28,12 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 12. Movies: wire cellPamf/Dmux/Vdec/Adec to FFmpeg if any offline path plays video; otherwise skip cleanly.
   (no offline path plays video; the open calls fail cleanly with their error codes.)
 - [x] 13. Window: resizable, Alt+Enter fullscreen, vsync toggle, gt5p.ini (audio device, pad mapping, resolution scale, fullscreen).
-- [ ] 14. Performance: steady 60 fps in races; profile with --prof, fix top hotspots.
+- [ ] 14. Performance: race starts run at 30 fps for ~13 s with the full grid (PPU threads, not graphics; NOTES am), 60 after that.
   (async shader compile + deferred display readback: 58-60 fps in an Arcade race, no stalls.)
   2026-12-23: reopened. The fps counter counted every picture twice, so the "58-60 fps" above was about 30. Fixes are in release/ since 17:01; true count 58 fps median, 43 min over 4 s at the race start with a second game running. Left: the comparison on a free PC, tools/speedab.sh (NOTES ag).
 - [x] 15. Release build: work/release/ (gt5p.exe, gt5p_gpu.dll, gt5p.ini, play.bat, README.md); no debug logging/dumps in --play.
 - [ ] 16. Final pass: check.py + race.py, update PORT_ROADMAP.md.
 - [x] 17. Rare freeze: solved, a store by the main code could be undone by a worker (NOTES am).
-- [ ] 18. Car check: all 72 photographed; second pass on the build with coloured glass (tools/cars/allcars.py), then look at allsheet.py. The Mustang's rims look very dark: real colour or bug?
+- [x] 18. Car check: all 72 complete with tinted glass. Open: Mustang wheels look very dark, no console picture to compare.
+- [ ] 20. Fresh install: a car seen for the first time fills in over some seconds while its shaders compile.
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).

@@ -706,9 +706,8 @@ static void h_MapMainMemory(PPUContext& c, uint8_t* m) {
     g_io_next += (size + 0xFFFFF) & ~0xFFFFFu; c.r[3] = 0;
     if (ea == 0x40000000u && ea + size <= VRING_EA && cmdline_num("--ringbig=")) { io_map(VRING_EA, g_io_next, VRING_EACH * 5); g_io_next += VRING_EACH * 5; g_vring = VRING_EA; }
 }
-// The five SPU threads of the geometry jobs each write into their own 1 MB ring; a full ring waits for the RSX. A frame needs up to 4.2 MB, which only fits when the five share the work
-// evenly. When Windows holds one thread back (busy PC) the others fill their rings while jobs the RSX waits for are still queued behind them: everything stood still for good (freeze in
-// London and in the showroom, NOTES am). The rings get 3.25 MB each in memory the game does not use, directly behind its own and still inside the RSX's 28-bit offsets.
+// Test option --ringbig=1: 3.25 MB instead of 1 MB per geometry ring, in memory the game does not use, directly behind its own and still inside the
+// RSX's 28-bit offsets. Made while hunting the rare freeze; full rings were not its cause (NOTES am), so it is off.
 // Called at the start of the game's per-frame setup 0099B240, before it resets the labels and before 0099B0D0 fills the ring table, both from this record {label, base, ?, size}.
 extern "C++" void rt_vring(uint8_t* m) {
     if (!g_vring) return;
