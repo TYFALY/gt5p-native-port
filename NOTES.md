@@ -630,7 +630,7 @@ Open:
 - Alone on this PC (6 cores, RTX 5060 Ti), High Speed Ring, 23 s: before min 35 / p10 46 / median 58; with res=2 texup rtgi fxaa min 53 / p10 54 / median 60. Measured before the texture-hash change. The game's own clock caps at 59.94.
 - rtgi: screen-space only (depth + colour of the finished frame). It is not path tracing: that needs all geometry and materials, also off-screen, and DXR; the game sends mostly what is visible.
 - vsync/F9 had no effect on the direct-present path (always tearing). Fixed. Options parsed lazily showed as "off" in the menu before a race. Fixed.
-- Debug pipe + menu + tools/gt5.py + tools/gt5_mcp.py: see CLAUDE.md. Guest clock (ppu_mftb) is virtual while debug is on, so pause and slow motion also stop the game's timers.
+- Debug pipe + menu + tools/gt5.py + tools/gt5_mcp.py. Guest clock (ppu_mftb) is virtual while debug is on, so pause and slow motion also stop the game's timers.
 - Soaks (15 min each, two games at a time): see soaks/ and TODO 9. "[SPU->FIFO] parked jump" is the FIFO fix of (ad) reporting that it caught a case, not an error; race.py no longer counts it.
 
 ## (ag) Pixelated picture, double-counted fps, late interrupts, stronger ray tracing (2026-12-23)

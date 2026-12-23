@@ -1,62 +1,64 @@
 <div align="center">
 
-# Gran Turismo 5 Prologue: native PC port
+# GRAN TURISMO 5 PROLOGUE
+### The PS3 game, rebuilt as a native Windows program
 
-**Not an emulator. The PS3 game code is recompiled to x86-64 and runs as a normal Windows program.**
+**3 million PowerPC instructions. 21 Cell SPU programs. Translated to C++, compiled to x86-64. No emulator.**
 
-![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
-![Renderer](https://img.shields.io/badge/renderer-Direct3D%2011-informational)
-![Status](https://img.shields.io/badge/status-playable-brightgreen)
-![Cars](https://img.shields.io/badge/cars-72%20by%20command-red)
-![MCP](https://img.shields.io/badge/debug-CLI%20%2B%20MCP%20server-8A2BE2)
-![PRs](https://img.shields.io/badge/PRs-welcome-orange)
-![License](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge)
+![Renderer](https://img.shields.io/badge/Direct3D-11-5C2D91?style=for-the-badge)
+![Status](https://img.shields.io/badge/status-playable-2EA043?style=for-the-badge)
+![License](https://img.shields.io/badge/license-GPL--3.0-D22128?style=for-the-badge)
 
-<img src="docs/img/race.jpg" width="860" alt="Gran Turismo 5 Prologue running natively at High Speed Ring">
+<img src="docs/img/tracks.jpg" width="100%" alt="High Speed Ring, Eiger Nordwand, London, Suzuka, Daytona and Fuji running in the port">
 
-*Arcade race at High Speed Ring, rendered by the port at 2560x2160 internal resolution and downsampled.*
+<sub>High Speed Ring · Eiger Nordwand · London<br>Suzuka · Daytona · Fuji</sub>
+
+[**See it**](#the-showroom) · [**Control it**](#drive-the-game-from-your-terminal) · [**How it works**](#how-it-works) · [**Build it**](#build-and-run) · [**Help out**](#help-wanted)
 
 </div>
 
 ---
 
-## What is this?
+| 37,722 | 72 | 6 | 4K | 0 |
+|:---:|:---:|:---:|:---:|:---:|
+| functions recompiled | cars, each one command away | tracks | picture, with enlarged textures | emulated CPU instructions in the PPU code |
 
-A static-recompilation port of *Gran Turismo 5 Prologue* (EU, BCES00104, v01.00), in the spirit of
-[N64Recomp](https://github.com/N64Recomp/N64Recomp) and XenonRecomp. The game's ~3 million PowerPC instructions and its
-Cell SPU jobs are translated **once, ahead of time** to C++. They are compiled with a small runtime that replaces the PS3
-operating system and system libraries. The RSX GPU command stream is drawn with Direct3D 11.
+Boot, menus, Arcade, Time Trial, Drift Trial, events, replays, garage, dealerships and saves all work. The game targets 60 fps: a 15-minute
+Suzuka run had a median of 60 on a Ryzen 5 7500F and RTX 5060 Ti. Race starts dip lower, and [some bugs remain](#help-wanted).
 
-There is no PPU interpreter or JIT, and no emulator at run time.
+> [!IMPORTANT]
+> **There is no game content here.** You need your own disc image (EU, BCES00104, v01.00) and your own decrypted `EMAIN.elf`.
+> The generated C++ is not published either: you create it locally from your own copy.
 
-**It plays.** Boot, menus, Arcade, Time Trial, Drift Trial, Event races, replays, garage, dealerships and saves all work, with
-a target of 60 fps (median 60 in a 15-minute Suzuka run on a Ryzen 5 7500F and RTX 5060 Ti; race starts dip lower). A few bugs remain, and **that is where we want your help** (see
-[Help wanted](#help-wanted)).
+## The showroom
 
-> **No game content is in this repository.** You need your own legally obtained disc image and your own decrypted
-> `EMAIN.elf`. The generated C++ is not published either: you regenerate it locally from your own ELF.
+<img src="docs/img/showroom.jpg" width="100%" alt="Ferrari F2007, Ferrari F40, Dodge Viper GTS, Ferrari 599 and Ford Focus ST in the showroom">
 
-## Any car, any track, one command
+These are pictures from the port, not from a PS3. A script picked these cars and turned them.
 
-The running game can be driven from the command line, or by an AI assistant through the bundled MCP server. No menus, no macros:
+## Drive the game from your terminal
+
+Skip the menus. The running game listens on a local pipe and does what you tell it:
 
 ```
 python tools/gt5.py start race --track london --car F2007    # cold start to driving
-python tools/gt5.py car "Viper GTS"                          # any of the 72 cars in the 3D showroom
-python tools/gt5.py scene setModelRotation 0 180 0           # the game's own built-in scene console
-python tools/gt5.py call getCarName 1026                     # call any of 1869 named engine functions
+python tools/gt5.py car "Viper GTS"                          # put any of the 72 cars in the showroom
+python tools/gt5.py scene setModelRotation 0 180 0           # talk to the game's own scene console
 ```
 
-<div align="center">
-<img src="docs/img/showroom.jpg" width="860" alt="Six showroom views: Ferrari F2007, Ferrari F40, Dodge Viper GTS, Ferrari 599, Ford Focus ST">
+| You want to | Use |
+|---|---|
+| Change the picture live | **F1** in the game |
+| Pause, step one frame, slow time down | `pause`, `step`, `speed` |
+| Read, search or lock memory | `read`, `scan`, `lock` |
+| Find the code behind a button press | `funcs 2 cross` |
+| Remove one draw call to see what it drew | `draws`, `skip draw` |
+| Learn why a frozen game is stuck | `threads`, `tools/spulive.py` |
 
-*Placed and turned by script in the port's showroom.*
-</div>
+`tools/gt5_mcp.py` offers the same controls as an MCP server.
 
-The same channel pauses and single-steps the game, reads and locks memory, skips draw calls, finds the code behind a button press and shows what every thread is
-waiting for, even when the game hangs. Press **F1** in the game for the live picture menu.
-
-## Status
+## What works
 
 | Area | State |
 |---|---|
@@ -71,9 +73,12 @@ waiting for, even when the game hangs. Press **F1** in the game for the live pic
 | Video (GT-TV) | Not needed offline. Decoder calls fail cleanly |
 | Linux / macOS / Vulkan | Not started. See [Help wanted](#help-wanted) |
 
-Full milestone table: [PORT_ROADMAP.md](PORT_ROADMAP.md). Dated engineering log with every finding: [NOTES.md](NOTES.md).
+Milestones: [PORT_ROADMAP.md](PORT_ROADMAP.md). Every finding, dated: [NOTES.md](NOTES.md).
 
 ## How it works
+
+The game is translated **once, ahead of time**, in the spirit of [N64Recomp](https://github.com/N64Recomp/N64Recomp). A small runtime
+stands in for the PS3's operating system, and the graphics commands are drawn with Direct3D 11.
 
 ```
 EMAIN.elf ──► ppurecomp.py ──► 37k C++ functions ─┐
@@ -92,21 +97,13 @@ SPU images ──► spustatic/spugen ──► SPU blocks ───┘        �
 | `tools/` | Ghidra scripts, NID resolver, SPU lifter, capture/replay and regression tools, automated race driver |
 | `NOTES.md` | Reverse-engineering notes: register maps, pitfalls, every bug hunt |
 
-### Tooling that makes contributing fast
+### A short loop for a huge game
 
-Reverse-engineering a whole game is slow unless the loop is short. This repo has the loop built in:
-
-- **Frame capture and offline replay.** `--capture=N` saves one frame's full RSX state, and `--replay` re-renders it
-  without booting the game, in about 0.1-0.3 s. Graphics bugs can be bisected draw by draw.
-- **Renderer regression check.** `python tools/check.py` replays all saved captures against the current build in about a minute
-  and reports same/CHANGED per frame.
-- **Hands-off race driver.** `python tools/race.py` goes from cold boot to driving in an Arcade race in about a minute,
-  with no manual menu navigation.
-- **Debug channel.** With `debug=1` the running game has an in-game menu (F1) and a local pipe. `python tools/gt5.py` pauses, steps, slows down, presses
-  buttons, reads, scans and locks memory, lists and skips draw calls, shows what each thread waits for, finds the functions behind a button press and
-  prints their decompiled code. `tools/gt5_mcp.py` offers the same to AI assistants as an MCP server (registered in `.mcp.json`).
-- **Soft renderer.** `--soft` runs a CPU rasterizer to tell game-data oddities from GPU-backend bugs.
-- **Profiler, per-thread tracing and memory write watchpoints** built into the runtime.
+- **Capture a frame, replay it offline** in 0.1 to 0.3 s without starting the game, and bisect it draw by draw.
+- **`tools/check.py`** replays the saved captures in about a minute and names every one that changed.
+- **`tools/race.py`** goes from cold start to driving in about a minute, hands off.
+- **`--soft`** draws on the CPU, to tell the game's own oddities from renderer bugs.
+- **Profiler, thread timeline and memory watchpoints** are built in.
 
 ## Build and run
 
@@ -128,11 +125,24 @@ sh build.sh --skip-gen         # runtime-only rebuild
 **Toolchain:** LLVM `clang` and `lld-link`, plus MinGW-w64 `g++` (MSYS2) for the renderer DLL. No MSVC and no Windows SDK are needed. Controls, `gt5p.ini` settings and run
 instructions are in [release/README.md](release/README.md).
 
-> Plan for roughly 700 MB of generated source and objects, and a 40 MB executable.
+> Plan for roughly 700 MB of generated source and objects, and a 77 MB executable.
+
+## Picture options
+
+Set them in `gt5p.ini`, as `--option`, or live with F1. The release settings use the 4K picture (`res=2`), enlarged textures (`texup=1`),
+ray-traced ambient light from what is on screen (`rtgi=1`) and `fxaa=1`. All of them: [release/README.md](release/README.md).
+
+| Option | What it does |
+|---|---|
+| `fxaa=1` | FXAA 3.11 anti-aliasing on the final image |
+| `upscale=1` | Catmull-Rom bicubic upscale to the window size with contrast-adaptive sharpening |
+| `framegen=1` | Frame generation: block-matching motion estimation and an interpolated frame between real frames (about 2x output rate, about half a frame of added latency) |
+| `dxpresent=1` | Swapchain presentation only |
+| `ssao=1` | Experimental screen-space ambient occlusion (mild; tune with `--ssao_rad`, `--ssao_fov`) |
+| `shadowcmp=0` | Turns off the depth compare for the game's shadow map (on by default: sunlit road and real cast shadows) |
+
 
 ## Help wanted
-
-This is a big reverse-engineering project and the remaining problems are interesting. Good places to jump in:
 
 ### 1. High Speed Ring asphalt tiles (medium)
 
@@ -161,27 +171,9 @@ Very rarely, seen on a fully loaded PC, the graphics thread waits for good on a 
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and ground rules.
 
-## Image quality options
+## Compatibility reports
 
-Set in `gt5p.ini`, on the command line as `--option`, or live in the F1 menu. The release settings draw at 4K with enlarged textures (`texup`), screen-space ray-traced
-ambient light (`rtgi`) and `fxaa`; [release/README.md](release/README.md) lists them all.
-
-| Option | What it does |
-|---|---|
-| `fxaa=1` | FXAA 3.11 anti-aliasing on the final image |
-| `upscale=1` | Catmull-Rom bicubic upscale to the window size with contrast-adaptive sharpening |
-| `framegen=1` | Frame generation: block-matching motion estimation and an interpolated frame between real frames (about 2x output rate, about half a frame of added latency) |
-| `dxpresent=1` | Swapchain presentation only |
-| `ssao=1` | Experimental screen-space ambient occlusion (mild; tune with `--ssao_rad`, `--ssao_fov`) |
-| `shadowcmp=0` | Turns off the depth compare for the game's shadow map (on by default: sunlit road and real cast shadows) |
-
-DLSS is not integrated: it needs the NVIDIA Streamline SDK, per-pixel motion vectors and camera jitter, which this renderer
-does not produce yet. Frame generation here is the port's own and works on any GPU.
-
-## Hardware and compatibility reports
-
-Please open an issue using the **Compatibility report** template with your CPU, GPU, Windows version, the car and track,
-and the FPS counter (`fps=1` in `gt5p.ini`). Reference system: Ryzen 5 7500F, RTX 5060 Ti.
+Open an issue with the **Compatibility report** template: CPU, GPU, Windows version, car, track and the FPS counter (`fps=1` in `gt5p.ini`).
 
 ## FAQ
 
