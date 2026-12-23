@@ -60,3 +60,4 @@ PERF_LOCK
 /*.orig
 /*.bak
 /rp_*
+/shots_readme

@@ -27,6 +27,12 @@ if ! grep -q rt_script_frame $f; then
   sed -i 's|^PPU_FUNC(0012D3F0) {.*|&\n  { extern volatile uint32_t g_script_on; extern void rt_script_frame(PPUContext\&, uint8_t*); if (__builtin_expect(g_script_on, 0)) rt_script_frame(c, m); }|' $f
   "$CXX" $FL -c $f -o obj/$f.obj
 fi
+# 0099B240 is the renderer's per-frame setup: larger SPU vertex rings (runtime/gcm.cpp rt_vring)
+f=$(grep -l '^PPU_FUNC(0099B240)' gen/*.cpp)
+if ! grep -q rt_vring $f; then
+  sed -i 's|^PPU_FUNC(0099B240) {.*|&\n  { extern void rt_vring(uint8_t*); rt_vring(m); }|' $f
+  "$CXX" $FL -c $f -o obj/$f.obj
+fi
 if [ "$1" != "--skip-gen" ]; then
   ls gen/*.cpp | xargs -P 12 -I{} "$CXX" $FL -c {} -o obj/{}.obj
 fi

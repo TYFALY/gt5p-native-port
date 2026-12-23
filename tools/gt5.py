@@ -137,7 +137,7 @@ def main(a):
         if c == 'race': return spawn.race(r[0] if r else 'highspeedring', ' '.join(r[1:]) or None) + ', driving'
         if c == 'scene': return repr(spawn.scene(' '.join(r)))
         se = r.pop(1) if len(r) > 1 and r[1] in ('ctx', 'scene') else None   # call NAME [ctx|scene] args...: numbers and text
-        return repr(jump.call(r[0], *[int(x) if re.fullmatch(r'-?\d+', x) else x for x in r[1:]], self=se))
+        return repr(jump.call(r[0], *[int(x) if re.fullmatch(r'-?\d+', str(x)) else x for x in r[1:]], self=se))
     if c in ('page', 'pages', 'goto', 'calls'):   # the game's own menu pages, see tools/jump.py
         import jump
         if c == 'page': return jump.page()

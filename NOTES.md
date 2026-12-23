@@ -699,3 +699,16 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 - New `python tools/pixhist.py file.cap x,y ...` = pixel history: every draw that changes a point, with blend state and shader, in about 45 s for a 532-draw frame. Use it first for any wrong colour.
 - The freeze logger's table mixed lines 512 KB apart (index & 4095); now 65536 lines and only lines that really match are printed.
 - Speed of the first pictures at 4K was limited by other programs holding 5 GB of graphics memory; two 4K games at once fill 8 GB and run at 3 to 10 fps.
+
+## (am) The rare freeze: geometry rings full (2026-12-23 night)
+- Caught alive a second time (car walk + 4-core soak, PC at 100 % CPU, flip 27122; dumps in soaks/hang2). Facts:
+  - Every geometry SPU (group 0x100..0x104) writes vertices to its own 1 MB ring. Tables at 0119CA00 and 0119CB80 (two frames in turn): {start, end, current, label EA} x 5, filled each frame by 0099B0D0 from the
+    record {first label, base, ?, size per ring} at 0119CAA0 / 0119CC20. 0099B240 resets the labels.
+  - In the freeze SPUs 0, 1, 4 wait at LS 0x461C with rings at 1014, 1015, 1015 KB; SPU 3 had used only 222 KB. No label had moved in this frame: the RSX was parked at the first of ten gaps
+    nobody had filled (4DBA2FF0..4DBA3C80). A gap = parked jump, NOP that skips it, old contents of an earlier frame behind; the PPU also puts a parked jump at every 128-byte line of a gap.
+  - The jobs of those ten gaps were not running on any SPU, and SPUs 2 and 3 were idle.
+- Reading: the load was uneven because Windows held one SPU thread back, the rings of the others filled, and jobs the RSX needed were still queued behind the waiting ones. NOT proven: small rings
+  (--ringkb=300), held-back threads (--starve=1 --starven=1..2) and both together did not freeze in 30 to 48 s runs (tools/ringtest.py).
+- Change: rings of 3.25 MB each at guest 4EE00000 (free, mapped right behind the game's own RSX range, still a 28-bit offset), set by rt_vring() at the start of 0099B240. With one thread held back the others
+  reached 1386 KB, so the old limit was really exceeded. `--ringold=1` = the game's own rings.
+- Still open: a game ended twice without any message (20:07 and in a starved test). `[EXIT] quit by the debug channel` is now logged, so the next one tells whether a script closed it.

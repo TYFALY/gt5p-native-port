@@ -181,8 +181,8 @@ but nobody has proven it against real hardware. A comparison against PS3 footage
 
 ### 3. A rare freeze (hard)
 
-Very rarely, seen on a fully loaded PC, the graphics thread waits for good on a parked jump that no SPU job released. The game log now prints which SPU wrote there last
-(`[STALL]` lines), and `python tools/spulive.py` reads every SPU of the frozen game. Please attach both if it happens to you.
+Seen three times, always on a fully loaded PC: the workers that prepare the car and track geometry fill their buffers and wait for the graphics thread, which waits for them. The buffers are now three
+times larger, which should cure it, but it is too rare to be sure. If a game stops for good, please attach the `[STALL]` lines of the log and the output of `python tools/spulive.py`.
 
 ### 4. Easier wins
 

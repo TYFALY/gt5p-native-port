@@ -65,12 +65,21 @@ def race(track='highspeedring', car=None, start=True):
     if car:   # the garage car: the MCarParameter the menu asks for its code
         N = {v: k for k, v in cars().items()}; c = int(car) if str(car).isdigit() else N[pick(N, car) or sys.exit('no car ' + car)]
     if jump.page().endswith('::TopRoot'):
-        idx = None; time.sleep(0.5)
-        for i in range(16):
-            gt5.cmd('script on 219c28'); gt5.press(('left' if i & 1 else 'right') if idx is None else 'left' if idx > ARCADE else 'right', 2, 0.45)
-            v = [int(x[6][0][1]) for x in script_dump.calls() if x[6]]; idx = v[-2] if len(v) > 1 else idx   # (new, old)
-            if idx == ARCADE: break
-        step('arcade tile'); gt5.cmd('script on 43a270 43b600'); until('CourseSelectRoot', 12, 'cross', 4) or sys.exit('no Track Select, page ' + jump.page()); step('track select'); time.sleep(1.2)
+        for go in range(4):   # on a slow PC the highlight can still move after the reading: another page opens, so back out and look again
+            idx = None; time.sleep(0.5 + go)
+            for i in range(16):
+                gt5.cmd('script on 219c28'); gt5.press(('left' if i & 1 else 'right') if idx is None else 'left' if idx > ARCADE else 'right', 2, 0.45 + 0.4 * go)
+                v = [int(x[6][0][1]) for x in script_dump.calls() if x[6]]; idx = v[-2] if len(v) > 1 else idx   # (new, old)
+                if idx == ARCADE: break
+            step('arcade tile'); gt5.cmd('script on 43a270 43b600'); gt5.press('cross', 5, 0.05); e = time.time() + 12
+            while time.time() < e and not jump.page().endswith('CourseSelectRoot') and (jump.page().endswith('::TopRoot') and 'Arcade' in jump.page() or time.time() < e - 9): time.sleep(0.1)
+            if jump.page().endswith('CourseSelectRoot'): break
+            print('  opened %s instead of Track Select, going back' % jump.page(), flush=True)
+            for i in range(8):
+                if jump.page().endswith('ArcadeProject::TopRoot'): break
+                gt5.press('circle', 5, 1.2)
+        else: sys.exit('no Track Select, page ' + jump.page())
+        step('track select'); time.sleep(1.2)
         ea = [x[3] for x in script_dump.calls() if x[2] in ('0043a270', '0043b600')]
         if ea: open(D + '/garage.txt', 'w').write(ea[-1])
     if car: jump.call('setCarCode:430168', c, self=jump.Obj(int(open(D + '/garage.txt').read(), 16)))

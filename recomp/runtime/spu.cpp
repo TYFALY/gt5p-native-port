@@ -43,6 +43,7 @@ static void fhist_note(uint32_t off, uint32_t size, uint32_t first, uint32_t id)
 }
 static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint32_t size) {
     if (!size) return;
+    { static uint32_t st = ~0u; if (st == ~0u) st = cmdline_value("--starve="); static uint32_t sn = ~0u; if (sn == ~0u) sn = cmdline_value("--starven="); if (__builtin_expect(st && t.id <= 0x103 && t.id >= 0x103 - sn && t.id >= 0x100, 0)) { static uint32_t k; if (++k % st == 0) Sleep(1); } }   // test: hold one geometry thread back (NOTES am)
     lsa &= 0x3FFFF;
     if (lsa + size > 0x40000) { rt_print("[SPU] DMA past local store end\n"); size = 0x40000 - lsa; }
     uint8_t* g = g_mem + ea;

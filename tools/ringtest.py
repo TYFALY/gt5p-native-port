@@ -1,0 +1,18 @@
+# Proof of the geometry ring fix (NOTES am): showroom cars with SPU thread 3 held back.  SPAWN_DIR=racetest3 python tools/ringtest.py 45 [game options, e.g. --ringold=1 --starve=1]
+import sys, os, time; sys.path.insert(0, 'tools'); import gt5, jump, spawn
+secs = float(sys.argv[1]); D = spawn.D; f = D + '/showroom.txt'
+if os.path.exists(f): os.remove(f)
+q = spawn.menu(('--res=1', '--ssx=2') + tuple(sys.argv[2:])); n = 0; t = 0
+def log(): return open(D + '/game.log', 'rb').read()
+try:
+    spawn.showroom(); t = time.time()
+    while time.time() - t < secs and b'[STALL] flip' not in log():
+        for c in (1378, 1298, 1434, 1409, 1377, 1430):
+            if time.time() - t > secs or b'[STALL] flip' in log(): break
+            spawn.show(c); n += 1; time.sleep(4)
+except (Exception, SystemExit) as e: print('stopped:', repr(e)[:120])
+time.sleep(6 if b'[STALL] flip' not in log() and n < 3 else 0); L = log()
+R = gt5.read(0x0119CA00, 80) if q in gt5.pids() else b''; import struct
+u = [(struct.unpack('>4I', R[i:i + 16])) for i in range(0, len(R), 16)]
+print(' '.join(sys.argv[2:]), '| cars', n, '| %.0f s' % (time.time() - t), '|', 'FROZE' if b'[STALL] flip' in L else 'ran', '| rings enlarged', b'[RING]' in L, '| KB used now', [(x[2] - x[0]) // 1024 for x in u], 'of', [(x[1] - x[0]) // 1024 for x in u])
+os.environ['GT5_PID'] = str(q); gt5.cmd('stop')

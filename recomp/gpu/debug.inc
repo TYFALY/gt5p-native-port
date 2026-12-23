@@ -149,7 +149,7 @@ static void d_exec(const std::string& line, std::string& o) {
     else if (c == "hits") { uint32_t N = (0x00F40000u - 0x10000u) >> 2; if (a.size() > 1 && a[1] == "dump" && a.size() > 2) { uint32_t* h = *g_dbg->hits; FILE* f = h ? fopen(a[2].c_str(), "wb") : NULL; if (!f) { o += "error: 'hits on' first\n"; return; } fwrite(h, 4, N, f); fclose(f); o += "saved\n"; }
         else if (a.size() > 1 && a[1] == "off") { if (*g_dbg->hits) D.hits = *g_dbg->hits; *g_dbg->hits = NULL; o += "off\n"; }
         else { if (!*g_dbg->hits && D.hits) *g_dbg->hits = D.hits; g_dbg->hits_start(); if (uint32_t* h = *g_dbg->hits) memset(h, 0, N * 4); o += "counting\n"; } }
-    else if (c == "quit") { o += "closing\n"; CreateThread(NULL, 0, [](void*) -> DWORD { Sleep(200); ExitProcess(0); return 0; }, NULL, 0, NULL); }
+    else if (c == "quit") { o += "closing\n"; logf_("[EXIT] quit by the debug channel\n"); CreateThread(NULL, 0, [](void*) -> DWORD { Sleep(200); ExitProcess(0); return 0; }, NULL, 0, NULL); }
     else o += "error: unknown command or missing argument; 'help' lists them\n";
 }
 static DWORD WINAPI d_pipe(void*) {
