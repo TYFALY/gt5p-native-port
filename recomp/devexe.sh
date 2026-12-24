@@ -7,4 +7,4 @@ FL="-std=c++20 -ffreestanding -O1 -w -march=x86-64-v3 -fno-math-errno -fno-excep
 mkdir -p $OUT/obj
 for f in "$@"; do o=; case $f in gcm|spu) o=-O3;; esac; "$CXX" $FL $o $DBG -c runtime/$f.cpp -o $OUT/obj/$f.obj || exit 1; done
 L=; for f in boot runtime gcm fs kernel spurs spu savedata pad audio window hle hle_names lv2 crt; do [ -f $OUT/obj/$f.obj ] && L="$L $OUT/obj/$f.obj" || L="$L build/$f.obj"; done
-"$LLD" -nologo ${DBG:+-debug} -subsystem:console -entry:mainCRTStartup -nodefaultlib -stack:16777216,2097152 -map:$OUT/gt5p.map -out:$OUT/gt5p.exe $L ${GEN:-obj/gen}/*.obj obj/gen_spu/*.obj build/kernel32.lib build/user32.lib build/gdi32.lib && echo "dev exe ok"
+"$LLD" -nologo ${DBG:+-debug} -subsystem:console -entry:mainCRTStartup -nodefaultlib -stack:16777216,2097152 -map:$OUT/gt5p.map -out:$OUT/gt5p.exe $L ${GEN:-obj/gen}/*.obj obj/gen_spu/*.obj obj/gen_spu4/*.obj build/kernel32.lib build/user32.lib build/gdi32.lib && echo "dev exe ok"

@@ -17,7 +17,14 @@
 static uint32_t *g_vpmem, *g_vconst;
 static uint8_t* g_mem; static uint32_t* g_reg; static uint32_t (*g_tex)[8]; static uint32_t* g_io2ea;
 static const uint32_t RSX_LOCAL = 0xC0000000u;
-static ID3D11Device* dev; static ID3D11DeviceContext* ctx;
+// Debug switches are looked up once per place in the code: msvcrt's getenv takes a lock and walks the whole environment, and a few of them sit in
+// r_draw, where they took more than half of the renderer thread's time.
+#define getenv(name) ([]() -> char* { static char* const v = (getenv)(name); return v; }())
+static ID3D11Device* dev; static ID3D11DeviceContext* rctx;
+// ctx = the immediate context for everything except the hot part of r_draw: any use of it forgets what r_draw knows about the bound state (g_bound),
+// so passes that bind their own things need no bookkeeping. r_draw and put() use rctx and send only what differs from the draw before.
+static bool g_bound;
+static struct CtxP { ID3D11DeviceContext* operator->() const { g_bound = false; return rctx; } operator ID3D11DeviceContext*() const { g_bound = false; return rctx; } } ctx;
 static uint32_t g_frame = 1;
 static bool g_async;   // play mode: shaders compile on worker threads, display readback deferred (see gpu_async)
 // per-second profile, printed from gpu_flip
@@ -481,15 +488,17 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
 // Uncached shaders compile on worker threads while the game runs (--replay/--capture stay synchronous): the draw that
 // needs one is skipped for a frame or two instead of stalling the whole game ~85 ms per new shader.
 #include "shpack.inc"
-struct CJob { char* src; size_t n; char target[8]; uint64_t h; void* volatile* slot; };
+struct CJob { char* src; size_t n; char target[8]; uint64_t h; void* volatile* slot; ID3DBlob* code; };   // code: already compiled (from the pack), only the driver has to take it
 static CJob g_jobs[2048]; static volatile long g_jh, g_jt; static CRITICAL_SECTION g_jcs; static HANDLE g_jsem;
 static DWORD WINAPI compile_worker(void*) {
     for (;;) {
         WaitForSingleObject(g_jsem, INFINITE);
         EnterCriticalSection(&g_jcs); CJob j = g_jobs[g_jh++ & 2047]; LeaveCriticalSection(&g_jcs);
         ID3DBlob *code = NULL, *err = NULL; void* sh = NULL;
-        if (SUCCEEDED(D3DCompile(j.src, j.n, NULL, NULL, NULL, "main", j.target, D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err))) {
-            sp_put(j.h, j.target[0], code->GetBufferPointer(), (uint32_t)code->GetBufferSize());
+        code = j.code;
+        if (code || SUCCEEDED(D3DCompile(j.src, j.n, NULL, NULL, NULL, "main", j.target, D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err))) {
+            if (!j.code) sp_put(j.h, j.target[0], code->GetBufferPointer(), (uint32_t)code->GetBufferSize());
+            if (const char* q = getenv("GT5P_SLOWDRV")) Sleep(atoi(q));   // test: a driver that has never seen the shader (milliseconds per shader)
             if (j.target[0] == 'p') dev->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, (ID3D11PixelShader**)&sh);
             else dev->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, (ID3D11VertexShader**)&sh);
             code->Release();
@@ -502,8 +511,22 @@ static DWORD WINAPI compile_worker(void*) {
 }
 static void r_async(int on) {
     if (on && !g_jsem) { InitializeCriticalSection(&g_jcs); g_jsem = CreateSemaphoreA(NULL, 0, 1 << 20, NULL);
-        for (int i = 0; i < 2; i++) { HANDLE t = CreateThread(NULL, 0, compile_worker, NULL, 0, NULL); if (t) CloseHandle(t); } }   // normal priority: below-normal starved behind spinning game threads on 4 cores (black picture)
+        SYSTEM_INFO si; GetSystemInfo(&si); for (int i = 0; i < (si.dwNumberOfProcessors >= 8 ? 4 : 2); i++) { HANDLE t = CreateThread(NULL, 0, compile_worker, NULL, 0, NULL); if (t) CloseHandle(t); } }   // normal priority: below-normal starved behind spinning game threads on 4 cores (black picture)
     g_async = on != 0;
+}
+static bool job_put(const char* src, size_t n, const char* target, uint64_t h, void* volatile* slot, ID3DBlob* code) {   // pixel shaders come from the renderer thread, vertex shaders from the RSX thread
+    EnterCriticalSection(&g_jcs); bool ok = g_jt - g_jh < 2000;
+    if (ok) { CJob& j = g_jobs[g_jt & 2047]; j.src = NULL; if (!code) { j.src = (char*)malloc(n); memcpy(j.src, src, n); } j.n = n; strcpy(j.target, target); j.h = h; j.slot = slot; j.code = code; g_jt++; }
+    LeaveCriticalSection(&g_jcs); if (ok) ReleaseSemaphore(g_jsem, 1, NULL); return ok;
+}
+// A shader from the pack still has to be translated by the graphics driver: well under 1 ms when the driver has it in its own cache, up to 2 s when not (a race start on Suzuka stood
+// still for 4-7 s). So the workers do it, and the drawing thread waits for a moment only: at most 4 ms per shader and 8 ms per 16 ms. Later than that = the draw is left out until it is ready.
+static void job_wait(void* volatile* slot, char kind) {
+    static LARGE_INTEGER fq; if (!fq.QuadPart) QueryPerformanceFrequency(&fq); static LONGLONG w0[2], used[2]; int k = kind == 'p'; LARGE_INTEGER a, b; QueryPerformanceCounter(&a); LONGLONG ms = fq.QuadPart / 1000;
+    if (a.QuadPart - w0[k] > 16 * ms) { w0[k] = a.QuadPart; used[k] = 0; }
+    LONGLONG lim = 8 * ms - used[k]; if (lim > 4 * ms) lim = 4 * ms; b = a;
+    while (!*slot && b.QuadPart - a.QuadPart < lim) { SwitchToThread(); QueryPerformanceCounter(&b); }
+    used[k] += b.QuadPart - a.QuadPart;
 }
 static ID3DBlob* compile(const char* src, size_t n, const char* target, void* volatile* slot = NULL) {
     static char dir[MAX_PATH]; if (!dir[0]) { GetModuleFileNameA(NULL, dir, MAX_PATH - 32); char* q = strrchr(dir, '\\'); strcpy(q ? q + 1 : dir, "shadercache"); if (getenv("GT5P_HLSL")) CreateDirectoryA(dir, NULL); }
@@ -516,12 +539,9 @@ static ID3DBlob* compile(const char* src, size_t n, const char* target, void* vo
         snprintf(sp, sizeof sp, "%s\\src\\%04d_%016llx.%s.hlsl", dir, seq++, (unsigned long long)h, target);
         HANDLE g = CreateFileA(sp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL); if (g != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(g, src, (DWORD)n, &w, NULL); CloseHandle(g); }
     }
-    sp_open(); ID3DBlob* code = sp_get(h, target[0]); if (code) return code;
-    if (slot && g_async && g_jt - g_jh < 2000) {
-        CJob& j = g_jobs[g_jt & 2047]; j.src = (char*)malloc(n); memcpy(j.src, src, n); j.n = n; strcpy(j.target, target); j.h = h; j.slot = slot;
-        EnterCriticalSection(&g_jcs); g_jt++; LeaveCriticalSection(&g_jcs); ReleaseSemaphore(g_jsem, 1, NULL);
-        return NULL;
-    }
+    sp_open(); ID3DBlob* code = sp_get(h, target[0]);
+    if (code) { if (!slot || !g_async || !job_put(NULL, 0, target, h, slot, code)) return code; job_wait(slot, target[0]); return NULL; }   // NULL: the worker fills the slot
+    if (slot && g_async && job_put(src, n, target, h, slot, NULL)) return NULL;
     ID3DBlob* err = NULL;
     HRESULT hr = D3DCompile(src, n, NULL, NULL, NULL, "main", target, D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
     if (FAILED(hr)) { logf_("[GPU] shader compile failed: %.1500s\n", err ? (char*)err->GetBufferPointer() : "?"); if (err) err->Release(); return NULL; }
@@ -807,9 +827,9 @@ static PSEntry* get_ps(const FPIns* prog, int np) {
     uint64_t h = 1469598103934665603ull ^ (uint64_t)np;
     for (int i = 0; i < np; i++) for (int k = 0; k < 4; k++) h = (h ^ prog[i].w[k]) * 1099511628211ull;
     static PSEntry* last; if (last && last->key == h) return last;
-    for (int i = 0; i < g_nps; i++) if (g_ps[i].key == h) return last = &g_ps[i];
+    static uint16_t tab[8192]; uint32_t t = (uint32_t)(h >> 40) & 8191; for (; tab[t]; t = (t + 1) & 8191) if (g_ps[tab[t] - 1].key == h) return last = &g_ps[tab[t] - 1];
     if (g_nps == 2048) return NULL;
-    PSEntry& e = g_ps[g_nps++]; e.key = h; e.ps = NULL; g_pskey = (uint32_t)(h ^ h >> 32); { ID3D11PixelShader* p = build_ps(prog, np, &e.texmask, (void* volatile*)&e.ps); if (p) e.ps = p; }
+    tab[t] = (uint16_t)(g_nps + 1); PSEntry& e = g_ps[g_nps++]; e.key = h; e.ps = NULL; g_pskey = (uint32_t)(h ^ h >> 32); { ID3D11PixelShader* p = build_ps(prog, np, &e.texmask, (void* volatile*)&e.ps); if (p) e.ps = p; }
     return last = &e;
 }
 
@@ -947,8 +967,11 @@ static ID3D11Buffer* mkbuf(uint32_t bytes, UINT bind) {
     ID3D11Buffer* b = NULL; dev->CreateBuffer(&d, NULL, &b); return b;
 }
 static void put(ID3D11Buffer* b, const void* p, size_t n) {
-    D3D11_MAPPED_SUBRESOURCE m; if (FAILED(ctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    memcpy(m.pData, p, n); ctx->Unmap(b, 0);
+    static struct { ID3D11Buffer* b; size_t n; uint8_t d[512]; } last[4];   // small buffers: skip the upload when nothing changed
+    if (n <= 512) for (auto& l : last) { if (l.b && l.b != b) continue; if (l.b && l.n == n && !memcmp(l.d, p, n)) return; l.b = b; l.n = n; memcpy(l.d, p, n); break; }
+    else for (auto& l : last) if (l.b == b) l.n = 0;
+    D3D11_MAPPED_SUBRESOURCE m; if (FAILED(rctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { for (auto& l : last) if (l.b == b) l.n = 0; return; }
+    memcpy(m.pData, p, n); rctx->Unmap(b, 0);
 }
 extern "C" __declspec(dllexport) int gpu_init(uint8_t* mem, uint32_t* reg, uint32_t* tex, uint32_t* io2ea, uint32_t* vpmem, uint32_t* vconst) {
     g_vpmem = vpmem; g_vconst = vconst;
@@ -957,7 +980,7 @@ extern "C" __declspec(dllexport) int gpu_init(uint8_t* mem, uint32_t* reg, uint3
     D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
     if (getenv("GT5P_NOSSY")) g_ssy = 1;
     { const char* p = strstr(opts(), "--res="); if (p) g_res = (uint32_t)atoi(p + 6); if (g_res < 1 || g_res > 2) g_res = 1; p = strstr(opts(), "--ssx="); if (p) g_ssx = (uint32_t)atoi(p + 6); if (g_ssx < 1 || g_ssx > 2) g_ssx = 1; p = strstr(opts(), "--ssy="); if (p) g_ssy = atoi(p + 6) >= 4 ? 4 : 2; }
-    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &fl, 1, D3D11_SDK_VERSION, &dev, NULL, &ctx);
+    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &fl, 1, D3D11_SDK_VERSION, &dev, NULL, &rctx);
     if (FAILED(hr)) { logf_("[GPU] D3D11CreateDevice failed %08x\n", (unsigned)hr); return 0; }
     ID3DBlob *code = NULL, *err = NULL;
     static const char* SIG_SRC = "struct VI { float4 i0:A0; float4 i1:A1; float4 i2:A2; float4 i3:A3; float4 i4:A4; float4 i5:A5; float4 i6:A6; float4 i7:A7; float4 i8:A8; float4 i9:A9; float4 i10:A10; float4 i11:A11; float4 i12:A12; float4 i13:A13; float4 i14:A14; float4 i15:A15; };\n"
@@ -1235,43 +1258,53 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
 
     const uint32_t vst = vstride_of(g_drawvs->attrmask); uint32_t vbytes = nv * vst, ibytes = ntris * 12;
     if (vbytes > VB_BYTES || ibytes > IB_BYTES) { static int nl; if (nl++ < 4) logf_("[GPU] draw too big for the vertex/index buffers: %u vertices, %u triangles (dropped)\n", nv, ntris); return; }
+    g_vb_pos = (g_vb_pos + vst - 1) / vst * vst;   // whole vertices, so the buffer stays bound at offset 0
     D3D11_MAP vm = D3D11_MAP_WRITE_NO_OVERWRITE, im = D3D11_MAP_WRITE_NO_OVERWRITE;
     if (g_vb_pos + vbytes > VB_BYTES || !g_vb_pos) { g_vb_pos = 0; vm = D3D11_MAP_WRITE_DISCARD; }
     if (g_ib_pos + ibytes > IB_BYTES || !g_ib_pos) { g_ib_pos = 0; im = D3D11_MAP_WRITE_DISCARD; }
     D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(ctx->Map(g_vb, 0, vm, 0, &m))) return;
-    memcpy((uint8_t*)m.pData + g_vb_pos, verts, vbytes); ctx->Unmap(g_vb, 0);
-    if (FAILED(ctx->Map(g_ib, 0, im, 0, &m))) return;
-    memcpy((uint8_t*)m.pData + g_ib_pos, tris, ibytes); ctx->Unmap(g_ib, 0);
+    if (FAILED(rctx->Map(g_vb, 0, vm, 0, &m))) return;
+    memcpy((uint8_t*)m.pData + g_vb_pos, verts, vbytes); rctx->Unmap(g_vb, 0);
+    if (FAILED(rctx->Map(g_ib, 0, im, 0, &m))) return;
+    memcpy((uint8_t*)m.pData + g_ib_pos, tris, ibytes); rctx->Unmap(g_ib, 0);
 
-    ID3D11ShaderResourceView* none[16] = {}; ctx->PSSetShaderResources(0, 16, none); ctx->PSSetShaderResources(16, 16, none);
-    ctx->OMSetRenderTargets(1, &rt->rtv, ds ? ds->dsv : NULL);
+    // Bind only what changed since the last draw (GT5P_NOFIX=z = everything, every time). B = what the context holds, valid while g_bound.
+    static struct { ID3D11RenderTargetView* rtv; ID3D11DepthStencilView* dsv; ID3D11ShaderResourceView* v[64]; ID3D11SamplerState* smp[16]; ID3D11BlendState* bs; float bf[4]; ID3D11DepthStencilState* dss; UINT sref;
+        ID3D11RasterizerState* rs; float vw, vh; D3D11_RECT sr; ID3D11InputLayout* il; UINT stride, voff; ID3D11VertexShader* vs; ID3D11PixelShader* ps; } B;
+    static const bool always = nofix('z'); const bool all = always || !g_bound;
+    ID3D11DepthStencilView* dsv = ds ? ds->dsv : NULL; bool views = all;
+    if (all || B.rtv != rt->rtv || B.dsv != dsv) {   // a new target may still be bound as a texture: the runtime would refuse it
+        ID3D11ShaderResourceView* none[64] = {}; rctx->PSSetShaderResources(0, 64, none); rctx->OMSetRenderTargets(1, &rt->rtv, dsv); B.rtv = rt->rtv; B.dsv = dsv; views = true; }
     { uint32_t bc = g_reg[0x31C / 4], c1 = g_reg[0x314 / 4] & 0xFFFF, c2 = g_reg[0x318 / 4] & 0xFFFF; float al = (bc >> 24) / 255.f, bf[4] = {((bc >> 16) & 255) / 255.f, ((bc >> 8) & 255) / 255.f, (bc & 255) / 255.f, al};
       if (c1 == 0x8003 || c1 == 0x8004 || c2 == 0x8003 || c2 == 0x8004) bf[0] = bf[1] = bf[2] = al;
       static const char* nf = getenv("GT5P_NOFIX"); if (nf && strchr(nf, 'b')) bf[0] = bf[1] = bf[2] = bf[3] = 1;
-      ctx->OMSetBlendState(blend_state(g_reg[0x324 / 4] != 0, surf_bpp(*rt) == 2), bf, 0xFFFFFFFF); }
-    ctx->OMSetDepthStencilState(ds_state(zt && ds, zw, st && ds), g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF);
-    ctx->RSSetState(rs_state());
-    D3D11_VIEWPORT vp = {0, 0, (float)rt->w, (float)rt->h, 0, 1}; ctx->RSSetViewports(1, &vp);
+      ID3D11BlendState* bs = blend_state(g_reg[0x324 / 4] != 0, surf_bpp(*rt) == 2);
+      if (all || bs != B.bs || memcmp(bf, B.bf, 16)) { rctx->OMSetBlendState(bs, bf, 0xFFFFFFFF); B.bs = bs; memcpy(B.bf, bf, 16); } }
+    { ID3D11DepthStencilState* q = ds_state(zt && ds, zw, st && ds); UINT ref = g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF; if (all || q != B.dss || ref != B.sref) { rctx->OMSetDepthStencilState(q, ref); B.dss = q; B.sref = ref; } }
+    { ID3D11RasterizerState* q = rs_state(); if (all || q != B.rs) { rctx->RSSetState(q); B.rs = q; } }
+    if (all || B.vw != (float)rt->w || B.vh != (float)rt->h) { D3D11_VIEWPORT vp = {0, 0, (float)rt->w, (float)rt->h, 0, 1}; rctx->RSSetViewports(1, &vp); B.vw = vp.Width; B.vh = vp.Height; }
     D3D11_RECT sr = {0, 0, (LONG)cw, (LONG)ch};
     uint32_t sc = g_reg[0x8C0 / 4], sd = g_reg[0x8C4 / 4];
     if (sc || sd) {
         LONG sx = (sc & 0xFFFF) * ax, sw = (sc >> 16) * ax, sy = (sd & 0xFFFF) * ay, sh = (sd >> 16) * ay;
         if (sr.left < sx) sr.left = sx; if (sr.top < sy) sr.top = sy; if (sr.right > sx + sw) sr.right = sx + sw; if (sr.bottom > sy + sh) sr.bottom = sy + sh;
     }
-    ctx->RSSetScissorRects(1, &sr);
-    UINT stride = vst, voffs = g_vb_pos;
-    ctx->IASetInputLayout(input_layout(g_drawvs->attrmask)); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &voffs); ctx->IASetIndexBuffer(g_ib, DXGI_FORMAT_R32_UINT, g_ib_pos);
-    ID3D11Buffer* vcb[2] = {g_cbv, g_cbc};
-    ctx->VSSetShader(g_drawvs->vs, NULL, 0); ctx->VSSetConstantBuffers(0, 2, vcb);
-    ctx->PSSetShader(ps->ps, NULL, 0);
-    ID3D11Buffer* cbs[2] = {g_cbk, g_cbs}; ctx->PSSetConstantBuffers(0, 2, cbs);
-    ctx->PSSetShaderResources(0, 16, srv); ctx->PSSetShaderResources(16, 16, zv); ctx->PSSetShaderResources(32, 16, cv); ctx->PSSetShaderResources(48, 16, vv); ctx->PSSetSamplers(0, 16, smp);
+    if (all || memcmp(&sr, &B.sr, sizeof sr)) { rctx->RSSetScissorRects(1, &sr); B.sr = sr; }
+    { ID3D11InputLayout* q = input_layout(g_drawvs->attrmask); if (all || q != B.il) { rctx->IASetInputLayout(q); B.il = q; } }
+    if (all) { rctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); rctx->IASetIndexBuffer(g_ib, DXGI_FORMAT_R32_UINT, 0);
+        ID3D11Buffer *vcb[2] = {g_cbv, g_cbc}, *cbs[2] = {g_cbk, g_cbs}; rctx->VSSetConstantBuffers(0, 2, vcb); rctx->PSSetConstantBuffers(0, 2, cbs); }
+    { UINT stride = vst, voffs = g_vb_pos % vst; if (all || stride != B.stride || voffs != B.voff) { rctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &voffs); B.stride = stride; B.voff = voffs; } }   // the position itself goes into the draw call
+    if (all || B.vs != g_drawvs->vs) { rctx->VSSetShader(g_drawvs->vs, NULL, 0); B.vs = g_drawvs->vs; }
+    { ID3D11PixelShader* q = ps->ps; if (all || B.ps != q) { rctx->PSSetShader(q, NULL, 0); B.ps = q; } }
+    { ID3D11ShaderResourceView* v[64]; memcpy(v, srv, sizeof srv); memcpy(v + 16, zv, sizeof zv); memcpy(v + 32, cv, sizeof cv); memcpy(v + 48, vv, sizeof vv);
+      for (int g = 0; g < 64; g += 16) { int lo = 0, hi = 15; if (!views) { while (lo < 16 && v[g + lo] == B.v[g + lo]) lo++; if (lo == 16) continue; while (v[g + hi] == B.v[g + hi]) hi--; } rctx->PSSetShaderResources(g + lo, hi - lo + 1, v + g + lo); }
+      memcpy(B.v, v, sizeof v); }
+    { int lo = 0, hi = 15; if (!all) { while (lo < 16 && smp[lo] == B.smp[lo]) lo++; while (hi > lo && smp[hi] == B.smp[hi]) hi--; } if (lo < 16) { rctx->PSSetSamplers(lo, hi - lo + 1, smp + lo); memcpy(B.smp, smp, sizeof smp); } }
+    g_bound = true;
     bool so = false; if (ds && zt && (((sfmt >> 12) & 0xF) == 3 || menu3d)) {   // the ray-traced world: solid triangles seen by the main camera
         float vsx, vsy; memcpy(&vsx, &g_reg[0xA30 / 4], 4); memcpy(&vsy, &g_reg[0xA34 / 4], 4);
         if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0); }
-    ctx->DrawIndexed(ntris * 3, 0, 0); if (so) dxr_end();
+    rctx->DrawIndexed(ntris * 3, g_ib_pos / 4, (INT)(g_vb_pos / vst)); if (so) { dxr_end(); g_bound = false; }
     g_vb_pos += (vbytes + 15) & ~15u; g_ib_pos += (ibytes + 15) & ~15u;
     if (cw && ch) { rt->dirty = true; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
     for (int i = 0; i < ntmp; i++) { tmpv[i]->Release(); tmp[i]->Release(); }
@@ -1343,6 +1376,7 @@ static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, I
 #include "debug.inc"
 #include "vram.inc"
 static void r_flip(uint32_t off) {
+    g_bound = false;
     if (g_dbg) { D.disp = NULL; D.dispoff = off; for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) D.disp = &s; dbg_tick(true); }
     for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { if (surf_valid(s)) { ssao_apply(s); static bool nodump; if (!(g_frame & 63)) nodump = GetFileAttributesA("quiet.txt") != INVALID_FILE_ATTRIBUTES;
         if (P.sc && (quiet() || nodump)) {} else if (g_async) surf_readback_async(s); else surf_readback(s);   // direct present: guest memory is only needed for debug dumps (gpu_sync fetches it on demand)

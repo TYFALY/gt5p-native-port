@@ -738,3 +738,27 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 - Controllers: pad_hid.inc reads DualShock 3/4, DualSense, Switch Pro over HID; parsing, checksums and rumble bytes were checked with a test hook only, never with a real pad. padicons.inc replaces the Cross prompt (seen live: keyboard); the other
   symbols are not identified yet.
 - Checked with the final build: check.py 8 x same, `ringtest.py 45 --atomgap=60000` 10 cars without a freeze, races at High Speed Ring, Suzuka and London, My Page, Dealership. No 15-minute run on this build.
+
+## (ao) London at 35-45 fps: four causes on three threads (2026-12-24)
+- Report: a race in London stayed at 40-45 fps. Reproduced hands-off: `sh tools/lonm.sh` = London start with the full grid, fps per second + three traces; `sh tools/lonab.sh folderA folderB 2` alternates two builds (single runs differ by +-2 fps).
+  `python tools/optcost.py london` switches one picture option at a time: fps hardly moves, card 60-76 % busy, so the graphics card was not the limit.
+- The D3D11 thread needed 20.5 ms for the ~2400 draws of the grid. It bound every state on every draw, and more than half of its time was `getenv` in debug switches. Now r_draw binds only what changed (`GT5P_NOFIX=z` = everything),
+  `getenv(name)` is looked up once per call site, shaders are found through a hash table: about 9 ms.
+- SPU jobs: a quarter of the worker time was our dispatcher. "Checked code" was one range from the first to the last block; jobs keep data in between, so nearly every data write threw all checks away. Now one byte per 16 bytes of local store says
+  "checked code here", and a write drops only the blocks that reach into it (spu_code_written), and only if a code word really changes (spu_code_store: data often shares the last
+  16 bytes with code). An identical reload changes nothing. Rechecked blocks: 16-36 % -> 2-5 %.
+  Trap: the first version called a function for every store inside the range (1.6 per block run) and was SLOWER (51 instead of 53.5 fps). The test must stay inline. `DBG=-DSPU_STAT OUT=build_st sh devexe.sh spu` counts it ([SSTAT] lines).
+- SPU instructions: shufb, selb, the quadword shifts and rotates, the insertion controls (cbd..cdx) and the word shifts were scalar or long sequences. Rewritten with SSE/AVX2, and the blocks are built twice: AVX2, and AVX-512 with VBMI
+  (shufb = one instruction). spu.cpp picks at start ("[SPU] AVX-512 blocks"); `--spuavx512=0` = AVX2. The gain of AVX-512 over AVX2 is small (54.3 against 52.6, one run each).
+  Proof: every operation, old against new, 60,000 random inputs each, both builds: no difference (a planted fault is found).
+- RSX thread: 16-bit indices are converted 8 at a time, triangles go straight to the shared vertices.
+- build.sh did not recompile the SPU blocks when spu.h changed: fixed (they contain the inline store test and the thread layout).
+- `gt5.py start` ignored RACE_DIR, so two loops shared one folder: fixed. `sh tools/bootloop.sh DIR N TRACK [options]` = N starts, log of every failed one.
+- Result, crowded part of the London start (seconds 6-13), same PC, alternating runs: 38-40 fps -> 47-50; waits for SPU jobs 9-12 -> 5-6.5 ms, drawing 21 -> 10 ms per picture. Open road stays at the game's cap of 60.
+  Runs made while another program uses the PC are worthless (one release run fell to 2-8 fps when a browser opened).
+- Freeze of ~7 s while a race loaded (Suzuka, `[STALL]`, `[GPROF] ... compile 6664ms, 132`): shaders from the pack were handed to the graphics driver on the drawing thread; a shader the driver has not seen takes 50 ms to 2 s. Now the compile workers do
+  that too and the drawing thread waits at most 4 ms per shader (job_put/job_wait, gpu.cpp). `GT5P_SLOWDRV=200` = every creation takes 200 ms: no freeze, windows and small parts are missing for some seconds. Without it 141 shaders cost 0.2 s.
+  "[GPROF] compile 3-7 s, 2" at boot is something else: reading the 180 MB pack from disk.
+- Checked: check.py 8 x same, London and Suzuka 5 minutes each side by side (before the shader change), Suzuka 5 starts and High Speed Ring after it. No 15-minute run.
+- Start tool: with two games booting at once it can land on the wrong menu page (SplitRoot) and gives up; start again.
+- Open: ONE start of the first AVX-512 build stopped answering between main menu and race; its log was overwritten. 8 starts afterwards (4 AVX-512, 4 AVX2) were clean, so the cause is unknown.

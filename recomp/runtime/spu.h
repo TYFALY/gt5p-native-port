@@ -1,6 +1,7 @@
 // SPU core: 256 KiB local store, 128 x 128-bit registers, MFC (DMA, atomics), channels.
 #pragma once
 #include <stdint.h>
+#include <immintrin.h>
 
 // Register layout is byte-reversed: big-endian byte i lives in b[15 - i], BE word j in w[3 - j], etc.
 // Element-wise operations can then use native little-endian lanes; the preferred slot is w[3].
@@ -39,14 +40,18 @@ struct SPUThread {
     struct { uint32_t cmd, lsa, list, n, i; bool active; } stall[32];
     // FIFO releases (a parked RSX jump overwritten by a put) held back until the commands behind them are written
     uint32_t rel_ea[16], rel_w[16], nrel;
-    // recompiled-block cache: a block checked against the local store stays valid for this epoch. Any write into
-    // [code_lo, code_hi) (store, DMA get, getllar) or a new program (spu_init_thread) starts a new epoch.
+    // recompiled-block cache: a block checked against the local store stays valid for this epoch = one program (spu_init_thread starts a new one).
+    // A write into a 16-byte piece that holds checked code (store, DMA get, getllar) drops the blocks that reach into it (spu_code_written), no others.
+    // [code_lo, code_hi) = quick test around all of it: jobs keep data between their code, which must not throw the checks away.
     uint32_t code_epoch, code_lo, code_hi;
     struct SpuBlockCache* bcache;   // 64K entries, kept across spu_init_thread
+    uint8_t* code_map;              // one byte per 16 bytes of local store: bit k = word k there belongs to checked code
 };
 struct SpuBlockCache { const struct SpuBlockDef* def; uint32_t epoch; };
 void spu_code_dirty(SPUThread& t);
-static inline void spu_ls_written(SPUThread& t, uint32_t a, uint32_t size) { if (a < t.code_hi && a + size > t.code_lo) spu_code_dirty(t); }
+void spu_code_written(SPUThread& t, uint32_t a, uint32_t size);
+void spu_code_store(SPUThread& t, uint32_t a, __m128i v);   // a 16-byte store v is about to go to address a, which shares its piece with code
+static inline void spu_ls_written(SPUThread& t, uint32_t a, uint32_t size) { if (a < t.code_hi && a + size > t.code_lo) spu_code_written(t, a, size); }
 
 void spu_init_thread(SPUThread& t);
 // Runs until a stop instruction whose handler returns false, or stop_request. Returns the stop code.

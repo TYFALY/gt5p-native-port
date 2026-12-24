@@ -55,14 +55,14 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 
 ### How fast is it?
 
-Measured on a Ryzen 5 7500F and an RTX 5060 Ti at the full 4K settings, on High Speed Ring:
+Measured on a Ryzen 5 7500F and an RTX 5060 Ti at the full 4K settings:
 
 | | Game speed | On screen with frame generation |
 |---|:---:|:---:|
-| First 13 seconds, 16 cars close together | about 53 fps on average, with dips to about 37 | about 105 |
-| Rest of the race | 60 fps | about 120 |
+| Open road, a few cars in view | 60 fps | about 120 |
+| London, all 16 cars close together | about 48 fps, with dips to about 35 | about 95 |
 
-The game itself runs at 60, just as it did on the console. Frame generation adds a little delay; turn it off with `framegen=0`.
+The game itself tops out at 60, just as it did on the console. In a crowd the processor is the limit, so lowering the picture settings hardly helps there. Frame generation adds a little delay; turn it off with `framegen=0`.
 
 ## Play it
 
@@ -156,7 +156,7 @@ You don't need to write code to help:
 If you do write code:
 
 - **Hardware ray tracing.** `dxr=1` adds real reflections on cars and road, but it has crashed once and only sees what the camera sees.
-- **The race start.** Getting the first seconds to a steady 60 means shortening the waits for the game's SPU jobs.
+- **Crowded scenes.** A steady 60 with the whole grid in view needs the main game thread and the SPU jobs to get a few milliseconds faster.
 - **The other button symbols.** Only the confirm button changes so far.
 - **Linux and Steam Deck.** This needs a Vulkan renderer and a new system layer.
 

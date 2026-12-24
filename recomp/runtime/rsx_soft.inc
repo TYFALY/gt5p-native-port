@@ -540,12 +540,12 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
     { static int hn = 0; for (int u = 0; u < 16; u++) { uint32_t o = g_tex[u][0]; if (o >= 0x1980000 && o < 0x1980000 + 0x2800 * 800 && hn < 20) { hn++; rt_print("[HDRUSE] unit "); rt_print_dec(u); rt_print(" off "); rt_print_hex(o, 8); rt_print(" fmt "); rt_print_hex(g_tex[u][1], 8); rt_print(" rect "); rt_print_hex(g_tex[u][6], 8); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" colA "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" sfmt "); rt_print_hex(g_reg[0x208 / 4], 8); rt_print("\n"); } } }
     { static int hs = 0; if ((g_reg[0x210 / 4] & 0x0FFFFFFF) == 0x1980000 && hs < 3) { hs++; rt_print("[HDRSURF] sfmt "); rt_print_hex(g_reg[0x208 / 4], 8); rt_print(" pitch "); rt_print_hex(g_reg[0x20C / 4], 8); rt_print(" zeta "); rt_print_hex(g_reg[0x214 / 4], 8); rt_print(" clip "); rt_print_hex(g_reg[0x200 / 4], 8); rt_print_hex(g_reg[0x204 / 4], 8); rt_print("\n"); } }
     if (false) { rt_print("[FD] f "); rt_print_dec(g_flips); rt_print(" col "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" sf "); rt_print_hex(g_reg[0x208 / 4], 4); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print(" cm "); rt_print_hex(g_reg[0x324 / 4], 8); rt_print(" bl "); rt_print_hex(g_reg[0x310 / 4], 1); rt_print(" st "); rt_print_hex(g_reg[0x328 / 4], 1); rt_print(" at "); rt_print_hex(g_reg[0x304 / 4], 1); { uint32_t o = g_tex[0][0], ea = (g_tex[0][1] & 3) == 1 ? RSX_LOCAL + o : io_to_ea(o); uint32_t nz = 0; if (ea) for (int i = 0; i < 4096; i++) nz += g_mem[ea + i] != 0; rt_print(" nz "); rt_print_dec(nz); } for (int u = 0; u < 4; u++) if (g_tex[u][3] & 0x80000000u) { rt_print(" t"); rt_print_dec(u); rt_print(" "); rt_print_hex(g_tex[u][0], 8); rt_print("/"); rt_print_hex(g_tex[u][1], 8); } rt_print("\n"); }
-    if (g_flips >= 960) { static uint32_t seen[256]; static int ns = 0; uint32_t key = (g_reg[0x210 / 4] & 0x0FFFFFFF) ^ (g_reg[0x8E4 / 4] * 7) ^ (g_tex[0][0] * 13); bool f = false; for (int k = 0; k < ns; k++) if (seen[k] == key) f = true;
+    if (g_dstat && g_flips >= 960) { static uint32_t seen[256]; static int ns = 0; uint32_t key = (g_reg[0x210 / 4] & 0x0FFFFFFF) ^ (g_reg[0x8E4 / 4] * 7) ^ (g_tex[0][0] * 13); bool f = false; for (int k = 0; k < ns; k++) if (seen[k] == key) f = true;
         if (!f && ns < 256) { seen[ns++] = key; rt_print("[UQ] f "); rt_print_dec(g_flips); rt_print(" col "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" sf "); rt_print_hex(g_reg[0x208 / 4], 4); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print(" cm "); rt_print_hex(g_reg[0x324 / 4], 8); for (int u = 0; u < 16; u++) if (g_tex[u][3] & 0x80000000u) { rt_print(" t"); rt_print_dec(u); rt_print(" "); rt_print_hex(g_tex[u][0], 8); rt_print("/"); rt_print_hex(g_tex[u][1], 8); } rt_print("\n"); } }
     load_fp(); if (!g_fp_n) { static int nf = 0; if ((g_reg[0x210 / 4] & 0x0FFFFFFF) >= 0x03B80000 && nf++ < 4) { rt_print("[OFFDRAW] no fragment program, 0x8E4="); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print("\n"); } return; }
     uint64_t tv0 = prof_now();
     const void* gv = vs;
-    if (g_gpu == 1) { gv = shade_gpu(idx, n, (V4*)vs); for (uint32_t i = 0; i < n; i++) ok[i] = true; }
+    if (g_gpu == 1) { gv = shade_gpu(idx, n, (V4*)vs); if (g_dstat || g_draws_soft < 5000) for (uint32_t i = 0; i < n; i++) ok[i] = true; }   // ok: only the CPU rasterizer and the debug logs read it
     else for (uint32_t i = 0; i < n; i++) ok[i] = shade_vertex(idx[i], &vs[i]);
     g_prof_vp += prof_now() - tv0;
     { static int dbg = 0; if (g_flips == 900 && (g_reg[0x8E4 / 4] & ~3u) == 0x03EFED00 && dbg < 1 && n >= 4) { dbg++;
@@ -563,7 +563,25 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
     auto tri = [&](uint32_t i, uint32_t j, uint32_t k) { if (ok[i] && ok[j] && ok[k] && g_ntris < g_tcap) { uint32_t* q = g_tris + 3 * g_ntris++; q[0] = i; q[1] = j; q[2] = k; } };
     // primitive restart (0x1DAC enable, 0x1DB0 index) splits indexed draws into independent segments
     bool rs = !g_imm_on && g_bat_indexed && (g_reg[0x1DAC / 4] & 1); uint32_t ri = g_reg[0x1DB0 / 4];
-    for (uint32_t b = 0; b < n;) {
+    if (g_gpu == 1) {   // graphics card: every vertex is good, and the indices go straight to the shared vertices
+        const uint32_t* m = g_vmap; uint32_t* q = g_tris; uint32_t* const qe = g_tris + 3 * (size_t)g_tcap;
+        for (uint32_t b = 0; b < n;) {
+            uint32_t e = b; if (rs) { while (e < n && idx[e] != ri) e++; } else e = n;
+            uint32_t k = e - b, nt = prim == 5 ? k / 3 : prim == 6 || prim == 7 || prim == 10 ? (k > 2 ? k - 2 : 0) : prim == 8 ? k / 4 * 2 : prim == 9 ? (k > 3 ? (k - 2) / 2 * 2 : 0) : 0;
+            if (nt > (size_t)(qe - q) / 3) nt = (uint32_t)((qe - q) / 3);
+            const uint32_t* v = m + b;
+            switch (prim) {
+            case 5: __builtin_memcpy(q, v, (size_t)nt * 12); q += 3 * (size_t)nt; break;
+            case 6: for (uint32_t i = 0; i < nt; i++, q += 3) { q[0] = v[i + (i & 1)]; q[1] = v[i + 1 - (i & 1)]; q[2] = v[i + 2]; } break;
+            case 7: case 10: for (uint32_t i = 0; i < nt; i++, q += 3) { q[0] = v[0]; q[1] = v[i + 1]; q[2] = v[i + 2]; } break;
+            case 8: for (uint32_t i = 0; i + 1 < nt; i += 2, v += 4, q += 6) { q[0] = v[0]; q[1] = v[1]; q[2] = v[2]; q[3] = v[0]; q[4] = v[2]; q[5] = v[3]; } break;
+            case 9: for (uint32_t i = 0; i + 1 < nt; i += 2, v += 2, q += 6) { q[0] = v[0]; q[1] = v[1]; q[2] = v[3]; q[3] = v[0]; q[4] = v[3]; q[5] = v[2]; } break;
+            default: break;
+            }
+            b = e + 1;
+        }
+        g_ntris = (uint32_t)((q - g_tris) / 3);
+    } else for (uint32_t b = 0; b < n;) {
         uint32_t e = b; if (rs) { while (e < n && idx[e] != ri) e++; } else e = n;
         switch (prim) {
         case 5: for (uint32_t i = b; i + 2 < e; i += 3) tri(i, i + 1, i + 2); break;
@@ -584,7 +602,7 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
         static uint32_t seen[512]; static int ns = 0; uint32_t key = g_tex[u][0] ^ (u << 1) ^ g_tex[u][2]; bool f = false; for (int k = 0; k < ns; k++) if (seen[k] == key) f = true;
         if (!f && ns < 512) { seen[ns++] = key; rt_print("[TU] draw "); rt_print_dec(g_draws_soft); rt_print(" u"); rt_print_dec(u); rt_print(" "); rt_print_hex(g_tex[u][0], 8); rt_print(" fmt "); rt_print_hex(g_tex[u][1], 8); rt_print(" addr "); rt_print_hex(g_tex[u][2], 8); rt_print(" flt "); rt_print_hex(g_tex[u][5], 8); rt_print(" rect "); rt_print_hex(g_tex[u][6], 8); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print("\n"); } }
     uint32_t px0 = g_fpxs; tv0 = prof_now();
-    if (g_gpu == 1) { for (uint32_t t = 0; t < 3 * g_ntris; t++) g_tris[t] = g_vmap[g_tris[t]]; p_gpu_draw(gv, g_nuniq, g_tris, g_ntris, g_fp, g_fp_n); } else raster_tris(vs);
+    if (g_gpu == 1) { p_gpu_draw(gv, g_nuniq, g_tris, g_ntris, g_fp, g_fp_n); } else raster_tris(vs);
     { uint64_t dt = prof_now() - tv0; uint32_t o = g_reg[0x210 / 4] & 0x0FFFFFFF; g_prof_rs[o == 0x1980000 ? 0 : o < 0x1980000 ? 1 : 2] += dt; }
     if (g_dstat && (g_reg[0x210 / 4] & 0x0FFFFFFF) == 0x1980000) { uint32_t nok = 0; int lo[2] = {99999, 99999}, hi[2] = {-99999, -99999}; for (uint32_t i = 0; i < n; i++) if (ok[i]) { nok++; int x = (int)vs[i].x, y = (int)vs[i].y; if (x < lo[0]) lo[0] = x; if (y < lo[1]) lo[1] = y; if (x > hi[0]) hi[0] = x; if (y > hi[1]) hi[1] = y; }
         rt_print("[DS] "); rt_print_dec(g_draws_soft); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" prim "); rt_print_dec(prim); rt_print(" n "); rt_print_dec(n); rt_print(" ok "); rt_print_dec(nok); rt_print(" tris "); rt_print_dec(g_ntris); rt_print(" px "); rt_print_dec(g_fpxs - px0);
@@ -605,6 +623,12 @@ static void soft_draw_arrays(uint32_t arg) {
 static void soft_draw_indexed(uint32_t arg) {
     uint32_t first = arg & 0xFFFFFF, cnt = (arg >> 24) + 1;
     g_bat_indexed = true; uint32_t a = g_reg[0x181C / 4], fmt = g_reg[0x1820 / 4]; uint32_t ea = (fmt & 1) ? io_to_ea(a) : RSX_LOCAL + a; if (!ea) return; bool u16 = (fmt >> 4) & 1; if (g_cap_on && (fmt & 1)) cap_mem(ea + first * (u16 ? 2 : 4), cnt * (u16 ? 2 : 4));
+    if (u16 && g_nbat + cnt <= BAT_MAX) {   // 8 indices at a time
+        const uint8_t* q = g_mem + ea + (size_t)first * 2; uint32_t* o = g_bat + g_nbat, i = 0; const __m128i sw = _mm_set_epi8(14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1);
+        for (; i + 8 <= cnt; i += 8) _mm256_storeu_si256((__m256i*)(o + i), _mm256_cvtepu16_epi32(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(q + 2 * i)), sw)));
+        for (; i < cnt; i++) o[i] = (uint32_t)(q[2 * i] << 8 | q[2 * i + 1]);
+        g_nbat += cnt; return;
+    }
     for (uint32_t i = 0; i < cnt && g_nbat < BAT_MAX; i++) g_bat[g_nbat++] = u16 ? (uint32_t)((g_mem[ea + (first + i) * 2] << 8) | g_mem[ea + (first + i) * 2 + 1]) : ld32(g_mem, ea + (first + i) * 4);
 }
 static void clear_scissor(uint32_t& cx, uint32_t& cy, uint32_t& cwid, uint32_t& chei) {   // clears are limited by the scissor

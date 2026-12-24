@@ -53,12 +53,15 @@ fi
 # recompiled SPU blocks: tools/spugen.py writes gen_spu/*.cpp; only changed files are recompiled
 mkdir -p obj/gen_spu
 [ -f gen_spu/table.cpp ] || python ../tools/spugen.py
-ls gen_spu/*.cpp | xargs -P 12 -I{} sh -c 'o=obj/$1.obj; [ "$o" -nt "$1" ] && [ "$o" -nt runtime/spu_ops.inc ] || "$0" $2 -O2 -c "$1" -o "$o"' "$CXX" {} "$FL"
+ls gen_spu/*.cpp | xargs -P 12 -I{} sh -c 'o=obj/$1.obj; [ "$o" -nt "$1" ] && [ "$o" -nt runtime/spu_ops.inc ] && [ "$o" -nt runtime/spu.h ] || "$0" $2 -O2 -c "$1" -o "$o"' "$CXX" {} "$FL"
+# the same blocks once more for processors with AVX-512 (names spu_* -> spu4_*); spu.cpp picks a set at start
+mkdir -p obj/gen_spu4; V4D="-Dg_spu_block_tables=g_spu4_block_tables -Dg_spu_block_counts=g_spu4_block_counts -Dg_spu_table_count=g_spu4_table_count"; for i in $(seq 0 47); do V4D="$V4D -Dspu_blocks_$i=spu4_blocks_$i"; done
+ls gen_spu/*.cpp | xargs -P 12 -I{} sh -c 'o=obj/gen_spu4/$(basename $1).obj; [ "$o" -nt "$1" ] && [ "$o" -nt runtime/spu_ops.inc ] && [ "$o" -nt runtime/spu.h ] || "$0" $2 -O2 -c "$1" -o "$o"' "$CXX" {} "$(echo "$FL" | sed 's/-march=x86-64-v3/-march=x86-64-v4/') -mavx512vbmi -mprefer-vector-width=128 $V4D"
 printf "%s\n" runtime hle hle_names lv2 fs kernel spurs savedata pad audio window boot | xargs -P 8 -I{} "$CXX" $FL -c runtime/{}.cpp -o build/{}.obj
 "$CXX" $FL -fno-builtin -c runtime/crt.cpp -o build/crt.obj
 "$CXX" $FL -c tests/find_libc.cpp -o build/find_libc.obj
 [ ! -f build/leaf_list.cpp ] || "$CXX" $FL -c build/leaf_list.cpp -o build/leaf_list.obj   # list for the optional libc finder (tests/find_libc.cpp)
-COMMON="build/runtime.obj build/gcm.obj build/fs.obj build/kernel.obj build/spurs.obj build/spu.obj build/savedata.obj build/pad.obj build/audio.obj build/window.obj build/hle.obj build/hle_names.obj build/lv2.obj build/crt.obj obj/gen/*.obj obj/gen_spu/*.obj build/kernel32.lib build/user32.lib build/gdi32.lib"
+COMMON="build/runtime.obj build/gcm.obj build/fs.obj build/kernel.obj build/spurs.obj build/spu.obj build/savedata.obj build/pad.obj build/audio.obj build/window.obj build/hle.obj build/hle_names.obj build/lv2.obj build/crt.obj obj/gen/*.obj obj/gen_spu/*.obj obj/gen_spu4/*.obj build/kernel32.lib build/user32.lib build/gdi32.lib"
 [ -f build/gt5p.exe ] && mv build/gt5p.exe "build/gt5p.exe.old$$" || true; [ -f build/gt5p_gpu.dll ] && mv build/gt5p_gpu.dll "build/gt5p_gpu.dll.old$$" || true   # a running game keeps its (renamed) files, so a build never waits for it
 "$LLD" $LDF -map:build/gt5p.map -out:build/gt5p.exe build/boot.obj $COMMON
 [ ! -f build/leaf_list.obj ] || "$LLD" $LDF -out:build/find_libc.exe build/find_libc.obj build/leaf_list.obj $COMMON

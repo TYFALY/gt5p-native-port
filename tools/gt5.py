@@ -68,8 +68,8 @@ def press(keys, flips=5, gap=0.5):
             r = cmd('pad %s %d' % (s, flips))
         time.sleep(max(gap, flips / 60))
     return r
-def start(mode='race', track=None, d='racetest', args=(), exe=None, car=None):
-    env = dict(os.environ, RACE_DIR=d, GT5P_ARGS=' '.join(['--debug', *args])); exe and env.update(RACE_EXE=exe)
+def start(mode='race', track=None, d=None, args=(), exe=None, car=None):
+    d = d or os.environ.get('RACE_DIR', 'racetest'); env = dict(os.environ, RACE_DIR=d, GT5P_ARGS=' '.join(['--debug', *args])); exe and env.update(RACE_EXE=exe)
     a = [sys.executable, 'tools/race.py'] + {'race': [], 'menu': ['--menu'], 'boot': ['--boot']}[mode] + (['--track', str(track)] if track is not None and mode == 'race' else []) + (['--car', str(car)] if car and mode == 'race' else [])
     r = subprocess.run(a, cwd=W, env=env, capture_output=True, text=True); return (r.stdout + r.stderr).strip()
 def run_dir(pid):   # which run folder a game was started in (race.py leaves pid.txt)

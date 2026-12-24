@@ -37,6 +37,17 @@ static void rel_flush(SPUThread& t) {
 FifoPut g_fput[256]; volatile uint32_t g_nfput;
 static void fput_note(uint32_t off, uint32_t size, uint32_t jump, uint32_t id) { FifoPut& p = g_fput[__atomic_fetch_add(&g_nfput, 1, __ATOMIC_RELAXED) & 255]; p.off = off; p.size = size; p.jump = jump; p.spu = id; p.tsc = __builtin_ia32_rdtsc(); }
 FifoHist g_fhist[65536][8];   // the last 8 SPU puts that touched each 128-byte line of the command buffers: printed for the place where the RSX is parked for good (gcm.cpp rsx_watchdog)
+#ifdef SPU_STAT   // DBG=-DSPU_STAT sh devexe.sh spu: how much checking the block dispatcher does (racy counters, good enough for ratios)
+static uint32_t g_ss[8];   // blocks run, blocks checked, bytes checked / 4, writes that hit code, new programs, writes near code, identical reloads
+#define SSTAT(i, n) (g_ss[i] += (n))
+static void ss_print() { static const char* nm[] = {" blocks ", " checked ", " words ", " code hits ", " programs ", " near writes ", " same reloads "}; rt_print("[SSTAT]"); for (int i = 0; i < 7; i++) { rt_print(nm[i]); rt_print_dec(g_ss[i]); g_ss[i] = 0; } rt_print("\n"); }
+#else
+#define SSTAT(i, n) ((void)0)
+#endif
+static bool same_bytes(const uint8_t* a, const uint8_t* b, uint32_t n) { uint32_t i = 0;
+    for (; i + 32 <= n; i += 32) { __m256i x = _mm256_xor_si256(_mm256_loadu_si256((const __m256i*)(a + i)), _mm256_loadu_si256((const __m256i*)(b + i))); if (!_mm256_testz_si256(x, x)) return false; }
+    for (; i < n; i++) if (a[i] != b[i]) return false;
+    return true; }
 static void fhist_note(uint32_t off, uint32_t size, uint32_t first, uint32_t id) {
     uint64_t now = __builtin_ia32_rdtsc();
     for (uint32_t l = off >> 7; l <= (off + size - 1) >> 7; l++) { FifoHist* h = g_fhist[l & 65535]; uint32_t k = __atomic_fetch_add(&h[0].n, 1, __ATOMIC_RELAXED) & 7; h[k].off = off; h[k].size = size; h[k].first = first; h[k].spu = id; h[k].tsc = now; }
@@ -88,7 +99,9 @@ static void dma_one(SPUThread& t, uint32_t cmd, uint32_t lsa, uint32_t ea, uint3
         else __builtin_memcpy(g, t.ls + lsa, size);
         for (uint32_t l = ea & ~127u; l < ea + size; l += 128) __atomic_fetch_add(line_ver(l), 1, __ATOMIC_RELEASE);
     }
-    else { if (__builtin_expect(t.poll >= 200, 0)) spu_watch(t, ea, size); __builtin_memcpy(t.ls + lsa, g, size); spu_ls_written(t, lsa, size); }   // GET family
+    else { if (__builtin_expect(t.poll >= 200, 0)) spu_watch(t, ea, size);
+        if (lsa < t.code_hi && lsa + size > t.code_lo && same_bytes(t.ls + lsa, g, size)) { SSTAT(6, 1); return; }   // the same code loaded again: the checked blocks stay valid
+        __builtin_memcpy(t.ls + lsa, g, size); spu_ls_written(t, lsa, size); }   // GET family
 }
 // Runs list elements from index i; an element with the stall-and-notify bit suspends the list
 // after its transfer until the tag is acknowledged on MFC_WrListStallAck (channel 26).
@@ -384,11 +397,25 @@ void spu_tables_init() {
 }
 
 static volatile uint32_t g_code_epoch;   // 0 is never handed out: a fresh cache entry is invalid
-void spu_code_dirty(SPUThread& t) { t.code_epoch = __atomic_add_fetch(&g_code_epoch, 1, __ATOMIC_RELAXED); t.code_lo = ~0u; t.code_hi = 0; }
+static uint32_t g_blk_back = 40;   // how many 16-byte pieces before a write a block that reaches into it can start (set from the longest block)
+void spu_code_written(SPUThread& t, uint32_t a, uint32_t size) { SSTAT(5, 1);
+    uint32_t i = (a & 0x3FFFF) >> 4, e = i + ((a & 15) + size + 15) / 16, from = ~0u; if (e > 16384) e = 16384;
+    for (; i < e; i++) if (t.code_map[i]) {
+        if (from == ~0u) { SSTAT(3, 1); from = i > g_blk_back ? i - g_blk_back : 0; for (; from < i; from++) for (int k = 0; k < 4; k++) t.bcache[from * 4 + k].epoch = 0; }
+        t.code_map[i] = 0; for (int k = 0; k < 4; k++) t.bcache[i * 4 + k].epoch = 0; }
+}
+void spu_code_store(SPUThread& t, uint32_t a, __m128i v) {   // SPU stores rewrite 16 bytes even for one word: data right behind code must not drop it
+    uint32_t same = (uint32_t)_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(v, _mm_load_si128((const __m128i*)(t.ls + a)))));
+    if (t.code_map[a >> 4] & ~same) spu_code_written(t, a, 16); else SSTAT(5, 1);
+}
+void spu_code_dirty(SPUThread& t) {
+    if (t.code_map) __builtin_memset(t.code_map, 0, 16384);
+    t.code_epoch = __atomic_add_fetch(&g_code_epoch, 1, __ATOMIC_RELAXED); t.code_lo = ~0u; t.code_hi = 0;
+}
 void spu_init_thread(SPUThread& t) {
-    uint8_t* ls = t.ls; SpuBlockCache* bc = t.bcache;
+    uint8_t* ls = t.ls; SpuBlockCache* bc = t.bcache; uint8_t* cm = t.code_map;
     __builtin_memset(&t, 0, sizeof(t));
-    t.ls = ls; t.bcache = bc;
+    t.ls = ls; t.bcache = bc; t.code_map = cm; SSTAT(4, 1);
     spu_code_dirty(t);
 }
 
@@ -403,15 +430,26 @@ static bool cl_has(const char* k) {
     for (const char* p = rt_cmdline(); *p; p++) { int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) return true; }
     return false;
 }
+// The blocks exist twice: for every x64 processor with AVX2, and for AVX-512 with VBMI (Zen 4 and newer, Ice Lake and newer), where the SPU's byte shuffle
+// is one instruction and the 32 registers hold more of the SPU's 128. --spuavx512=0 = never use the second set.
+extern "C" { extern const SpuBlockDef* const g_spu4_block_tables[]; extern const uint32_t g_spu4_block_counts[]; extern const uint32_t g_spu4_table_count; }
+static bool cpu_avx512() {
+    uint32_t a, b, c, d; __asm__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0), "c"(0)); if (a < 7) return false;
+    __asm__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0)); if (!(c >> 27 & 1)) return false;
+    uint32_t x, y; __asm__("xgetbv" : "=a"(x), "=d"(y) : "c"(0)); if ((x & 0xE6) != 0xE6) return false;   // Windows saves the registers
+    __asm__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7), "c"(0)); const uint32_t need = 1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31; return (b & need) == need && (c & 2);   // F DQ CD BW VL, VBMI
+}
 static void spu_blocks_init() {
     static uint8_t lock; spin_lock(&lock);
     if (g_spu_mode < 0) {
-        uint32_t total = 0, k = 0;
+        uint32_t total = 0, k = 0; const bool v4 = !cl_has("--spuavx512=0") && cpu_avx512(); const SpuBlockDef* const* g_spu_block_tables = v4 ? g_spu4_block_tables : ::g_spu_block_tables;
+        const uint32_t* g_spu_block_counts = v4 ? g_spu4_block_counts : ::g_spu_block_counts; rt_print(v4 ? "[SPU] AVX-512 blocks\n" : "[SPU] AVX2 blocks\n");
         for (uint32_t i = 0; i < g_spu_table_count; i++) total += g_spu_block_counts[i];
         if (total) {
             SpuBlk* nodes = (SpuBlk*)VirtualAlloc(nullptr, total * sizeof(SpuBlk), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
             for (uint32_t i = 0; i < g_spu_table_count; i++) for (uint32_t j = 0; j < g_spu_block_counts[i]; j++) {
                 const SpuBlockDef* d = &g_spu_block_tables[i][j];
+                if (d->len / 4 + 2 > g_blk_back) g_blk_back = d->len / 4 + 2;
                 nodes[k] = {d, g_blk[d->pc >> 2]}; g_blk[d->pc >> 2] = &nodes[k]; k++; }
         }
         int mode = cl_has("--spuinterp") ? 0 : 1;
@@ -467,7 +505,7 @@ struct SpuFtz { unsigned old; SpuFtz() : old(_mm_getcsr()) { _mm_setcsr(old | 0x
 uint32_t spu_run(SPUThread& t) {
     SpuFtz ftz;
     if (g_spu_mode < 0) spu_blocks_init();
-    if (!t.bcache) t.bcache = (SpuBlockCache*)VirtualAlloc(nullptr, sizeof(SpuBlockCache) << 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!t.bcache) { t.bcache = (SpuBlockCache*)VirtualAlloc(nullptr, (sizeof(SpuBlockCache) << 16) + 16384, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); t.code_map = (uint8_t*)(t.bcache + 65536); }
     if (!t.code_epoch) spu_code_dirty(t);
     const int mode = g_spu_mode;
     t.stop_request = false;
@@ -489,13 +527,17 @@ uint32_t spu_run(SPUThread& t) {
                             __atomic_store_n(&g_blk_last[pc >> 2], e, __ATOMIC_RELAXED); break; }
                     }
                     if (e) {
-                        def = e->def; bc.def = def; bc.epoch = t.code_epoch;
+                        SSTAT(1, 1); SSTAT(2, e->def->len); def = e->def; bc.def = def; bc.epoch = t.code_epoch;
+                        for (uint32_t q = pc >> 2; q < (pc >> 2) + def->len; q++) t.code_map[q >> 2] |= (uint8_t)(1u << (q & 3));
                         if (pc < t.code_lo) t.code_lo = pc;
                         if (pc + 4 * def->len > t.code_hi) t.code_hi = pc + 4 * def->len;
                     }
                 }
             }
-            if (def) {
+            if (def) { SSTAT(0, 1);
+#ifdef SPU_STAT
+                if (g_ss[0] >= 100000000u) { static uint8_t lk; if (!__atomic_exchange_n(&lk, 1, __ATOMIC_ACQUIRE)) { if (g_ss[0] >= 100000000u) ss_print(); __atomic_store_n(&lk, 0, __ATOMIC_RELEASE); } }
+#endif
                 t.insn_count += def->fn(t);
                 if (t.ie && t.event_mask && pending_events(t)) { t.srr0 = t.pc; t.ie = false; t.pc = 0; }
                 continue;
