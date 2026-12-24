@@ -90,7 +90,7 @@ static DWORD WINAPI vblank_thread(void* p) {
     for (;;) {
         // 59.94 Hz
         if (g_dbg.frozen) { Sleep(1); next = us(); continue; }   // debug pause: no vblanks either
-        next += period * 100ull / (g_dbg.on ? g_dbg.speed : 100);
+        next += (g_dbg.knob[6] ? g_dbg.knob[6] : period) * 100ull / (g_dbg.on && !g_dbg.knob[0] ? g_dbg.speed : 100);
         uint64_t now = us();
         if (now > next + 100000) next = now;
         while (now < next && !g_dbg.frozen) {
@@ -336,6 +336,8 @@ static void (*p_gpu_draw)(const void*, uint32_t, const uint32_t*, uint32_t, cons
 static void (*p_gpu_clear)(uint32_t);
 static void (*p_gpu_flip)(uint32_t);
 static uint32_t (*p_gpu_vp)(); static void* (*p_gpu_verts)(uint32_t);
+static void* (*p_mesh_new)(const void*, uint32_t, int); static void (*p_mesh_free)(void*);   // meshcache.inc
+static void (*p_gpu_draw2)(const void*, uint32_t, void*, int, void*, const uint32_t*, uint32_t, const void*, int);
 void (*g_replay_flip)(uint32_t);
 void (*g_gpu_written)(uint32_t);
 void (*g_gpu_sync)(uint32_t, uint32_t);   // read back GPU surfaces overlapping [ea, ea+bytes) before the CPU side reads them
@@ -350,7 +352,7 @@ static bool gpu_on() {
             if (auto so = (void (*)(const char*))GetProcAddress(h, "gpu_options")) so(rt_cmdline());   // command line + gt5p.ini
             dbg_init(); if (auto db = (void (*)(GtDbg*))GetProcAddress(h, "gpu_debug")) db(&g_dbg); g_gpu_idle = (void (*)())GetProcAddress(h, "gpu_idle");
             auto init = (int (*)(uint8_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_init");
-            p_gpu_draw = (decltype(p_gpu_draw))GetProcAddress(h, "gpu_draw"); p_gpu_clear = (decltype(p_gpu_clear))GetProcAddress(h, "gpu_clear"); p_gpu_flip = (decltype(p_gpu_flip))GetProcAddress(h, "gpu_flip"); p_gpu_vp = (decltype(p_gpu_vp))GetProcAddress(h, "gpu_vp");
+            p_gpu_draw = (decltype(p_gpu_draw))GetProcAddress(h, "gpu_draw"); p_mesh_new = (decltype(p_mesh_new))GetProcAddress(h, "gpu_mesh_new"); p_mesh_free = (decltype(p_mesh_free))GetProcAddress(h, "gpu_mesh_free"); p_gpu_draw2 = (decltype(p_gpu_draw2))GetProcAddress(h, "gpu_draw2"); p_gpu_clear = (decltype(p_gpu_clear))GetProcAddress(h, "gpu_clear"); p_gpu_flip = (decltype(p_gpu_flip))GetProcAddress(h, "gpu_flip"); p_gpu_vp = (decltype(p_gpu_vp))GetProcAddress(h, "gpu_vp");
             if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; if (!rt_option_has("--replay=")) if (auto th = (int (*)(uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_thread")) if (th(g_reg, &g_tex[0][0], g_vconst)) p_gpu_verts = (void* (*)(uint32_t))GetProcAddress(h, "gpu_verts");
                 g_replay_flip = p_gpu_flip; g_gpu_setdisp = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_set_display"); g_gpu_written = (void (*)(uint32_t))GetProcAddress(h, "gpu_written"); g_gpu_sync = (void (*)(uint32_t, uint32_t))GetProcAddress(h, "gpu_sync"); auto as = (void (*)(int))GetProcAddress(h, "gpu_async"); bool off = false; for (const char* p = rt_cmdline(); *p; p++) if (p[0] == '-' && p[1] == '-' && ((p[2] == 'r' && p[3] == 'e' && p[4] == 'p' && p[5] == 'l') || (p[2] == 'c' && p[3] == 'a' && p[4] == 'p' && p[5] == 't'))) off = true; if (off && cmdline_num("--capasync=")) off = false; if (as && !off) as(1); }
         }
@@ -531,12 +533,12 @@ static void rsx_method(uint32_t method, uint32_t arg) {
     case 0x1D74: ast32(GCM_LABEL + g_sem_offset_4097, arg); break;                  // NV4097_TEXTURE_READ_SEMAPHORE_RELEASE
     case 0xFEAC: if (arg & 0x100) { flip_done(arg & 0xFF, false); __atomic_store_n(&g_prepared[arg & 7], 1, __ATOMIC_RELEASE); } else flip_done(arg); break;                                             // GCM_FLIP_COMMAND
     case 0xEB00: user_command(arg); break;                                          // GCM user command -> user handler
-    case 0x1808: if (arg) { g_st_begin++; g_nel = 0; g_nbat = 0; g_nimm = 0; g_in_begin = true; }
+    case 0x1808: if (arg) { g_st_begin++; g_nel = 0; g_nbat = 0; g_ndargs = 0; g_nimm = 0; g_in_begin = true; }
         else { g_in_begin = false;
                // NV40: after an array draw, an attribute's current value (VERTEX_DATA register) holds the last vertex fetched from its
                // array. Later draws that read the attribute without an array see that value (cockpit auto-exposure weight, NOTES).
                { static int lat = -1; if (lat < 0) lat = cmdline_num("--latch=") ? 1 : 0;   // off: breaks Ahrweiler/Kyoto menu scenes, so not real HW behaviour
-                 if (lat && g_nbat) { uint32_t last = g_bat[g_nbat - 1]; for (int i = 0; i < 16; i++) if ((g_reg[0x1740 / 4 + i] >> 4) & 0xF) {
+                 if (lat && g_ndargs) bat_expand(); if (lat && g_nbat) { uint32_t last = g_bat[g_nbat - 1]; for (int i = 0; i < 16; i++) if ((g_reg[0x1740 / 4 + i] >> 4) & 0xF) {
                      V4 q = fetch_attr(i, last); __builtin_memcpy(&g_reg[0x1C00 / 4 + i * 4], &q, 16); } } }
                soft_flush(); if (g_nel) { soft_draw(g_prim, g_el, g_nel); g_nel = 0; }
                if (g_nimm) { static uint32_t ix[1024]; for (uint32_t i = 0; i < g_nimm; i++) ix[i] = i; g_imm_on = true; soft_draw(g_prim, ix, g_nimm); g_imm_on = false;
@@ -602,7 +604,9 @@ static void fifo_report(const char* why) {
         uint32_t e = io_to_ea(c.get); if (e) { rt_print(" now "); rt_print_hex(ald32(e), 8); if (ald32(e) != c.cmd) rt_print(" CHANGED"); } us(c.tsc); rt_print("\n"); }
     uint32_t p = g_nfput; for (uint32_t k = 0; k < 256; k++) { FifoPut& q = g_fput[(p - 256 + k) & 255]; if (!q.size) continue; rt_print("[FIFO?] put "); rt_print_hex(q.off, 8); rt_print("+"); rt_print_hex(q.size, 4); rt_print(" jump "); rt_print_hex(q.jump, 4); rt_print(" spu "); rt_print_hex(q.spu, 3); us(q.tsc); rt_print("\n"); }
 }
+extern "C++" void rt_thread_name(const char* n);
 static DWORD WINAPI rsx_thread(void*) {
+    rt_thread_name("gt-rsx");
     uint32_t call_stack[8]; int csp = 0; uint32_t hist_get[16] = {}, hist_cmd[16] = {}; uint32_t hn = 0;
     for (uint32_t it = 0;; it++) {
         uint32_t put = ald32(GCM_CTRL), get = ald32(GCM_CTRL + 4);
@@ -718,8 +722,14 @@ extern "C++" void rt_vring(uint8_t* m) {
 // Frame pacing. The game asks for one picture per two vblanks (30 fps) in show scenes: grid cameras, replays, demos. After one slow picture it also sleeps
 // so that the next four take as long as the slowest. Its clock follows real time, so neither is needed here. --ps3pace=1 = as on the console.
 extern "C++" { volatile uint32_t g_free_pace = 1; }
+extern "C" __declspec(dllimport) HANDLE WINAPI GetCurrentThread();
+// Thread names for tools (tools/livelab.py finds threads by them)
+extern "C++" void rt_thread_name(const char* n) {
+    void* h = LoadLibraryA("kernelbase.dll"); auto f = (long (WINAPI*)(void*, const wchar_t*))GetProcAddress(h, "SetThreadDescription"); if (!f) return;
+    wchar_t w[32]; int i = 0; for (; n[i] && i < 31; i++) w[i] = n[i]; w[i] = 0; f(GetCurrentThread(), w);
+}
 extern "C++" void rt_pace(uint8_t* m, uint32_t app) {
-    static bool once = false; if (!once) { once = true; g_free_pace = cmdline_num("--ps3pace=") ? 0 : 1; }
+    static bool once = false; if (!once) { once = true; rt_thread_name("gt-main"); g_free_pace = cmdline_num("--ps3pace=") ? 0 : 1; }
     if (g_free_pace && ld32(m, app + 0x1C) == 2) st32(m, app + 0x1C, 1);
 }
 static void h_SetDisplayBuffer(PPUContext& c, uint8_t*) {

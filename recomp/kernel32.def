@@ -60,3 +60,4 @@ SetWaitableTimer
 SetThreadPriority
 GetCurrentThread
 GetModuleFileNameA
+GetWriteWatch

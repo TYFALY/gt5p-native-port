@@ -762,3 +762,20 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 - Checked: check.py 8 x same, London and Suzuka 5 minutes each side by side (before the shader change), Suzuka 5 starts and High Speed Ring after it. No 15-minute run.
 - Start tool: with two games booting at once it can land on the wrong menu page (SplitRoot) and gives up; start again.
 - Open: ONE start of the first AVX-512 build stopped answering between main menu and race; its log was overwritten. 8 starts afterwards (4 AVX-512, 4 AVX2) were clean, so the cause is unknown.
+
+## (ap) Mesh cache: crowded scenes about 20 % faster (2026-12-24 night)
+- Where the time goes in the London crowd: the RSX command thread is busy 90-94 %, half of it converting and copying vertices (2,400 draws, 520,000 vertices, 33 MB per picture). The main game thread waits two thirds of its time.
+  76 % of the vertices are the same as in the picture before (96 % on the open road).
+- runtime/meshcache.inc: a mesh whose memory nobody writes stays in a buffer on the graphics card. Guest memory is allocated with MEM_WRITE_WATCH; once per picture GetWriteWatch lists the written pages (0.4 ms). Vertices and triangle
+  lists are stored apart. `--meshcache=0` or `gt5.py knob 3 1` = off. `--meshcheck=1` converts again at every use and compares; `--meshcheck=2` ignores all writes and must report bad meshes (it does: 1,500 per sample).
+- MISTAKE worth remembering: for hours the cache looked like 48 -> 59 fps with "bad 0" and 8 x same in check.py, but r_draw returned early when a draw brought no vertices of its own, so every stored mesh was NOT DRAWN: no road, no
+  stands. The checker compares memory, not the screen, and check.py replays captures, which do not use the cache. Only a look at a live picture showed it. A speed gain counts only after comparing a live picture with the option on and off.
+- tools/livelab.py: pauses a race in the crowd (the game keeps drawing the full scene) and switches settings back and forth in the same game; repeats agree within about 1-2 fps, single race starts differ by 5. It prints how much other
+  programs used the processor. `SHOTS=1` compares the pictures, `-p gt-main,gt-rsx` profiles threads (threads are named gt-*), `MOVING=1` profiles while driving. tools/freepc.py = is the PC free enough to measure?
+- `gt5.py knob N V` = switches for such tests (runtime/debug.h). Knob 6 = microseconds between vblanks (4000: gains above 60 fps become visible).
+- `gt5.py speed` changed another option (fixed). tools/ringtest.py took a slow load for a freeze (fixed).
+- Tried without gain: the main thread alone on a core (51.5 off, 50.0 on). Removed.
+- Result: held crowd scene without the 60 fps cap 51.5 -> 62.3 fps (second build 53.0 -> 61.5), same picture (0.003 % of pixels differ by more than 8, largest 10). Whole London starts, old and new alternating, seconds 6-13:
+  41 and 48 -> 57 and 51 fps, one second at 32. Open road 60 (the cap). Drawing 10 -> 8.5 ms in the crowd, 5.5 -> 4 ms on the open road.
+- Checked: check.py 8 x same, showroom car changes with --meshcheck=1 (0 bad), London (release settings) and Suzuka (--meshcheck=1, 58 samples, 0 bad) 5 minutes each, pictures of London, Suzuka, High Speed Ring looked at. No 15-minute run.
+- Next limit: the RSX thread now waits a third of its time. The main game thread has about 10 ms of its own work per picture plus 5 ms waiting for SPU jobs.

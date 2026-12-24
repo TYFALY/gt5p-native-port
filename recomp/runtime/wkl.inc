@@ -35,7 +35,9 @@ static void wkl_intr_mbox(SPUThread& t, uint32_t v) {
     t.out_mbox_valid = false; t.in_mbox[0] = 0; t.in_mbox_count = 1;
 }
 
+void rt_thread_name(const char*);
 static DWORD WINAPI wkl_thread(void* arg) {
+    rt_thread_name("gt-spu");
     WklSpu& s = *(WklSpu*)arg;
     Workload& w = *s.w;
     uint8_t* m = g_mem;

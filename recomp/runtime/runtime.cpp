@@ -6,7 +6,7 @@
 extern GtDbg g_dbg; extern uint32_t* volatile g_hits;
 #include "hle.h"
 
-uint8_t* g_mem = nullptr;
+uint8_t* g_mem = nullptr; bool g_mem_watched = false;
 extern "C" { bool g_rt_quiet = false; }   // --play: no console logging except [FPS] and crashes
 static const uint64_t GUEST_SIZE = 0x100000000ull;
 void (*g_abort_hook)(int code, uint32_t addr) = nullptr;
@@ -84,7 +84,8 @@ static long WINAPI guest_fault_handler(EXCEPTION_POINTERS* ep) {
 }
 
 bool rt_init_memory() {
-    g_mem = (uint8_t*)VirtualAlloc(nullptr, GUEST_SIZE, MEM_RESERVE, PAGE_READWRITE);
+    g_mem = (uint8_t*)VirtualAlloc(nullptr, GUEST_SIZE, MEM_RESERVE | 0x00200000 /* MEM_WRITE_WATCH, for meshcache.inc */, PAGE_READWRITE); g_mem_watched = g_mem != nullptr;
+    if (!g_mem) g_mem = (uint8_t*)VirtualAlloc(nullptr, GUEST_SIZE, MEM_RESERVE, PAGE_READWRITE);
     if (!g_mem) return false;
     AddVectoredExceptionHandler(1, guest_fault_handler);
     return true;

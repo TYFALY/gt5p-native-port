@@ -60,7 +60,7 @@ Measured on a Ryzen 5 7500F and an RTX 5060 Ti at the full 4K settings:
 | | Game speed | On screen with frame generation |
 |---|:---:|:---:|
 | Open road, a few cars in view | 60 fps | about 120 |
-| London, all 16 cars close together | about 48 fps, with dips to about 35 | about 95 |
+| London, all 12 cars close together | about 54 fps, with short dips to the thirties | about 108 |
 
 The game itself tops out at 60, just as it did on the console. In a crowd the processor is the limit, so lowering the picture settings hardly helps there. Frame generation adds a little delay; turn it off with `framegen=0`.
 

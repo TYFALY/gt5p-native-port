@@ -147,7 +147,9 @@ static SpuPark g_park[320]; static volatile uint32_t g_parked, g_park_hi;
 extern uint32_t cmdline_value(const char* key);
 extern "C" __declspec(dllimport) int WINAPI SetThreadPriority(HANDLE, int);
 extern "C" __declspec(dllimport) HANDLE WINAPI GetCurrentThread();
+void rt_thread_name(const char*);
 static DWORD WINAPI park_watch(void*) {
+    rt_thread_name("gt-watch");
     SetThreadPriority(GetCurrentThread(), 1);
     for (;;) {
         uint32_t zero = 0; if (!g_parked) { p_wait(&g_parked, &zero, 4, 50); continue; }

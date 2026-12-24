@@ -1126,8 +1126,9 @@ static void scale_of(uint32_t* hs, uint32_t* vs) {
 static void aa_of(uint32_t* ax, uint32_t* ay, uint32_t* hs, uint32_t* vs) { uint32_t a = (g_reg[0x208 / 4] >> 12) & 0xF; scale_of(hs, vs); *ax = (a >= 3 && a <= 5 ? 2 : 1) * *hs; *ay = (a == 4 || a == 5 ? 2 : 1) * *vs; }
 
 static uint32_t g_drawseq; static VSEntry* g_drawvs;   // vertex program of the draw being rendered (g_curvs belongs to the thread that calls gpu_vp)
+static ID3D11Buffer *g_mvb, *g_mib; static int g_mbase;   // stored vertices / triangles of this draw (gpu_draw2), added to every index
 static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_t ntris, const FPIns* fp, int nfp) {
-    if (!ntris || !nv || !nfp) return;
+    if (!ntris || (!nv && !g_mvb) || !nfp) return;
     Timer tm(g_prof.draw); g_prof.draws++; g_drawseq++;
     uint32_t sfmt = g_reg[0x208 / 4], pitch = g_reg[0x20C / 4] & 0xFFFFFF, off = g_reg[0x210 / 4] & 0x0FFFFFFF;
     uint32_t cw = g_reg[0x200 / 4] >> 16, ch = g_reg[0x204 / 4] >> 16; if (!pitch || !cw || !ch) return;
@@ -1263,14 +1264,13 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (g_vb_pos + vbytes > VB_BYTES || !g_vb_pos) { g_vb_pos = 0; vm = D3D11_MAP_WRITE_DISCARD; }
     if (g_ib_pos + ibytes > IB_BYTES || !g_ib_pos) { g_ib_pos = 0; im = D3D11_MAP_WRITE_DISCARD; }
     D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(rctx->Map(g_vb, 0, vm, 0, &m))) return;
-    memcpy((uint8_t*)m.pData + g_vb_pos, verts, vbytes); rctx->Unmap(g_vb, 0);
-    if (FAILED(rctx->Map(g_ib, 0, im, 0, &m))) return;
-    memcpy((uint8_t*)m.pData + g_ib_pos, tris, ibytes); rctx->Unmap(g_ib, 0);
+    if (!g_mvb) { if (FAILED(rctx->Map(g_vb, 0, vm, 0, &m))) return; memcpy((uint8_t*)m.pData + g_vb_pos, verts, vbytes); rctx->Unmap(g_vb, 0); }
+    if (!g_mib) { if (FAILED(rctx->Map(g_ib, 0, im, 0, &m))) return; memcpy((uint8_t*)m.pData + g_ib_pos, tris, ibytes); rctx->Unmap(g_ib, 0); }
+    ID3D11Buffer *dvb = g_mvb ? g_mvb : g_vb, *dib = g_mib ? g_mib : g_ib;
 
     // Bind only what changed since the last draw (GT5P_NOFIX=z = everything, every time). B = what the context holds, valid while g_bound.
     static struct { ID3D11RenderTargetView* rtv; ID3D11DepthStencilView* dsv; ID3D11ShaderResourceView* v[64]; ID3D11SamplerState* smp[16]; ID3D11BlendState* bs; float bf[4]; ID3D11DepthStencilState* dss; UINT sref;
-        ID3D11RasterizerState* rs; float vw, vh; D3D11_RECT sr; ID3D11InputLayout* il; UINT stride, voff; ID3D11VertexShader* vs; ID3D11PixelShader* ps; } B;
+        ID3D11RasterizerState* rs; float vw, vh; D3D11_RECT sr; ID3D11InputLayout* il; UINT stride; ID3D11Buffer *vb, *ib; ID3D11VertexShader* vs; ID3D11PixelShader* ps; } B;
     static const bool always = nofix('z'); const bool all = always || !g_bound;
     ID3D11DepthStencilView* dsv = ds ? ds->dsv : NULL; bool views = all;
     if (all || B.rtv != rt->rtv || B.dsv != dsv) {   // a new target may still be bound as a texture: the runtime would refuse it
@@ -1291,9 +1291,10 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     }
     if (all || memcmp(&sr, &B.sr, sizeof sr)) { rctx->RSSetScissorRects(1, &sr); B.sr = sr; }
     { ID3D11InputLayout* q = input_layout(g_drawvs->attrmask); if (all || q != B.il) { rctx->IASetInputLayout(q); B.il = q; } }
-    if (all) { rctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); rctx->IASetIndexBuffer(g_ib, DXGI_FORMAT_R32_UINT, 0);
+    if (all) { rctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ID3D11Buffer *vcb[2] = {g_cbv, g_cbc}, *cbs[2] = {g_cbk, g_cbs}; rctx->VSSetConstantBuffers(0, 2, vcb); rctx->PSSetConstantBuffers(0, 2, cbs); }
-    { UINT stride = vst, voffs = g_vb_pos % vst; if (all || stride != B.stride || voffs != B.voff) { rctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &voffs); B.stride = stride; B.voff = voffs; } }   // the position itself goes into the draw call
+    if (all || dib != B.ib) { rctx->IASetIndexBuffer(dib, DXGI_FORMAT_R32_UINT, 0); B.ib = dib; }
+    { UINT stride = vst, voffs = 0; if (all || stride != B.stride || dvb != B.vb) { rctx->IASetVertexBuffers(0, 1, &dvb, &stride, &voffs); B.stride = stride; B.vb = dvb; } }   // the position itself goes into the draw call
     if (all || B.vs != g_drawvs->vs) { rctx->VSSetShader(g_drawvs->vs, NULL, 0); B.vs = g_drawvs->vs; }
     { ID3D11PixelShader* q = ps->ps; if (all || B.ps != q) { rctx->PSSetShader(q, NULL, 0); B.ps = q; } }
     { ID3D11ShaderResourceView* v[64]; memcpy(v, srv, sizeof srv); memcpy(v + 16, zv, sizeof zv); memcpy(v + 32, cv, sizeof cv); memcpy(v + 48, vv, sizeof vv);
@@ -1304,8 +1305,8 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     bool so = false; if (ds && zt && (((sfmt >> 12) & 0xF) == 3 || menu3d)) {   // the ray-traced world: solid triangles seen by the main camera
         float vsx, vsy; memcpy(&vsx, &g_reg[0xA30 / 4], 4); memcpy(&vsy, &g_reg[0xA34 / 4], 4);
         if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0); }
-    rctx->DrawIndexed(ntris * 3, g_ib_pos / 4, (INT)(g_vb_pos / vst)); if (so) { dxr_end(); g_bound = false; }
-    g_vb_pos += (vbytes + 15) & ~15u; g_ib_pos += (ibytes + 15) & ~15u;
+    rctx->DrawIndexed(ntris * 3, g_mib ? 0 : g_ib_pos / 4, (g_mvb ? 0 : (INT)(g_vb_pos / vst)) + g_mbase); if (so) { dxr_end(); g_bound = false; }
+    if (!g_mvb) g_vb_pos += (vbytes + 15) & ~15u; if (!g_mib) g_ib_pos += (ibytes + 15) & ~15u;
     if (cw && ch) { rt->dirty = true; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
     for (int i = 0; i < ntmp; i++) { tmpv[i]->Release(); tmp[i]->Release(); }
 }

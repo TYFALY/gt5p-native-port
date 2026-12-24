@@ -47,6 +47,7 @@ static std::string d_save() {
         if (!done) { if (!t.empty() && t.back() != '\n') t += "\r\n"; t += v; t += "\r\n"; } }
     FILE* f = fopen(p, "wb"); if (!f) return "error: cannot write gt5p.ini\n"; fwrite(t.data(), 1, t.size(), f); fclose(f); return std::string("saved to ") + p + "\n";
 }
+static const DOpt& d_opt(const char* n) { for (auto& q : D_OPT) if (!strcmp(q.name, n)) return q; return D_OPT[0]; }   // by name: positions move when an option is added
 static void d_set(const DOpt& o, double v) { if (v < o.lo) v = o.lo; if (v > o.hi) v = o.hi; o.set(v); }
 
 // ---- value scan (find where the game keeps something): scan new <u8|u16|u32|f32> <lo> [hi] | scan next <=|!=|+|-|value> [value]
@@ -111,7 +112,8 @@ static void d_exec(const std::string& line, std::string& o) {
     else if (c == "pause") { g_dbg->step = 0; g_dbg->paused = 1; for (int i = 0; i < 100 && !g_dbg->frozen; i++) Sleep(5); dadd(o, g_dbg->frozen ? "paused at flip %u\n" : "will pause at the next frame (now flip %u)\n", g_dbg->flips); }
     else if (c == "resume") { g_dbg->paused = 0; o += "running\n"; }
     else if (c == "step") { uint32_t n = (uint32_t)num(1, 1), t = g_dbg->flips + n; g_dbg->paused = 1; g_dbg->step = n; for (int i = 0; i < 1000 && (g_dbg->flips < t || !g_dbg->frozen); i++) Sleep(5); dadd(o, "flip %u\n", g_dbg->flips); }
-    else if (c == "speed") { d_set(D_OPT[12], num(1, 100)); dadd(o, "speed %u%%\n", g_dbg->speed); }
+    else if (c == "knob") { uint32_t k = (uint32_t)num(1, 0) & 15; if (a.size() > 2) g_dbg->knob[k] = (uint32_t)num(2, 0); dadd(o, "knob %u = %u\n", k, g_dbg->knob[k]); }
+    else if (c == "speed") { d_set(d_opt("speed"), num(1, 100)); dadd(o, "speed %u%%\n", g_dbg->speed); }
     else if (c == "pad" && a.size() > 1) {
         uint32_t d1 = 0, d2 = 0; g_dbg->pad_until = 0;
         for (char k : a[1]) switch (k) { case 'C': d2 |= 0x40; break; case 'O': d2 |= 0x20; break; case 'T': d2 |= 0x10; break; case 'Q': d2 |= 0x80; break; case 'R': d1 |= 0x20; break; case 'L': d1 |= 0x80; break; case 'U': d1 |= 0x10; break; case 'D': d1 |= 0x40; break;

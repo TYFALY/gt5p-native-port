@@ -5,8 +5,8 @@
 //  - Whatever needs a result (memory reads of rendered pictures, debug pause, new vertex programs) drains the ring first; the one readback that repeats every
 //    frame (auto-exposure, 16x8 texels) is queued instead and the game gets the previous frame's values.
 // Live game only: offline replays and gputhread=0 call the renderer directly, exactly as before. Included by gpu.cpp after gpu_flip.
-enum { Q_VERTS = 1, Q_DRAW, Q_CLEAR, Q_FLIP, Q_SYNC, Q_WRAP };
-struct QHdr { uint32_t op, size, a, b, c, d; const void* verts; VSEntry* vs; uint32_t kc, pad; };   // followed by registers, textures, [vertex constants], [triangles], [program]
+enum { Q_VERTS = 1, Q_DRAW, Q_CLEAR, Q_FLIP, Q_SYNC, Q_WRAP, Q_FREE };
+struct QHdr { uint32_t op, size, a, b, c, d; const void* verts; VSEntry* vs; uint32_t kc; int base; ID3D11Buffer *vb, *ib; };   // followed by registers, textures, [vertex constants], [triangles], [program]
 static const uint64_t Q_BYTES = 192ull << 20; static const uint32_t Q_REG = 0x2000, Q_TEX = 16 * 8 * 4, Q_KC = 2048 * 4;
 static struct {
     bool on; uint8_t* buf; HANDLE wake, done; volatile LONG64 head, tail; uint64_t res;   // byte positions ever growing; [tail, head) is queued, res = end of what the producer has written
@@ -19,13 +19,15 @@ static void q_run(QHdr* h) {
         g_reg = (uint32_t*)p; p += Q_REG; g_tex = (uint32_t (*)[8])p; p += Q_TEX; if (h->kc) { memcpy(Q.kc_work, p, Q_KC); p += Q_KC; g_kc_dirty = true; }
     }
     switch (h->op) {
-    case Q_DRAW: g_drawvs = h->vs; r_draw(h->verts, h->a, (const uint32_t*)p, h->b, (const FPIns*)(p + (size_t)h->b * 12), (int)h->c); break;
+    case Q_DRAW: g_drawvs = h->vs; g_mvb = h->vb; g_mib = h->ib; g_mbase = h->base; r_draw(h->verts, h->a, (const uint32_t*)p, h->b, (const FPIns*)(p + (h->ib ? 0 : (size_t)h->b * 12)), (int)h->c); g_mvb = g_mib = NULL; g_mbase = 0; break;
+    case Q_FREE: ((ID3D11Buffer*)h->verts)->Release(); break;
     case Q_CLEAR: r_clear(h->a); break;
     case Q_FLIP: { uint64_t t0 = __rdtsc(); r_flip(h->a); if (g_dbg) dbg_tr(*g_dbg, 0xB0000002u, 10, g_drawseq, t0, __rdtsc()); } InterlockedIncrement(&Q.flips_out); break;
     case Q_SYNC: g_sync_late = true; r_sync(h->a, h->b); g_sync_late = false; break;
     }
 }
 static DWORD WINAPI q_thread(void*) {
+    if (auto f = (HRESULT (WINAPI*)(HANDLE, PCWSTR))GetProcAddress(GetModuleHandleA("kernelbase.dll"), "SetThreadDescription")) f(GetCurrentThread(), L"gt-d3d");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); uint64_t pos = 0;
     for (;;) {
         uint64_t tr0 = __rdtsc(); bool idle = (uint64_t)Q.head == pos;
@@ -51,7 +53,7 @@ static QHdr* q_new(uint32_t op, uint64_t bytes) {
     uint64_t need = bytes + (left < bytes ? left : 0);
     if (Q.res + need > (uint64_t)Q.tail + Q_BYTES) { q_publish(); q_wait([](uint64_t e) { return e <= (uint64_t)Q.tail + Q_BYTES; }, Q.res + need); }
     if (left < bytes) { QHdr* w = (QHdr*)(Q.buf + Q.res % Q_BYTES); w->op = Q_WRAP; w->size = (uint32_t)left; Q.res += left; }
-    QHdr* h = (QHdr*)(Q.buf + Q.res % Q_BYTES); h->op = op; h->size = (uint32_t)bytes; h->kc = 0; Q.res += bytes; return h;
+    QHdr* h = (QHdr*)(Q.buf + Q.res % Q_BYTES); h->op = op; h->size = (uint32_t)bytes; h->kc = 0; h->base = 0; h->vb = h->ib = NULL; Q.res += bytes; return h;
 }
 static uint8_t* q_state(QHdr* h, bool kc) { uint8_t* p = (uint8_t*)(h + 1); memcpy(p, Q.reg, Q_REG); memcpy(p + Q_REG, Q.tex, Q_TEX); p += Q_REG + Q_TEX; h->kc = kc; if (kc) { memcpy(p, Q.kc, Q_KC); memcpy(Q.kc_sent, Q.kc, Q_KC); p += Q_KC; } return p; }
 
@@ -69,6 +71,23 @@ extern "C" __declspec(dllexport) void gpu_draw(const void* verts, uint32_t nv, c
     QHdr* h = q_new(Q_DRAW, Q_REG + Q_TEX + (kc ? Q_KC : 0) + (uint64_t)ntris * 12 + (uint64_t)nfp * sizeof(FPIns) + vb); uint8_t* p = q_state(h, kc);
     h->a = nv; h->b = ntris; h->c = (uint32_t)nfp; h->vs = g_curvs; h->verts = verts; memcpy(p, tris, (size_t)ntris * 12); p += (size_t)ntris * 12; memcpy(p, fp, (size_t)nfp * sizeof(FPIns));
     if (vb) { p += (size_t)nfp * sizeof(FPIns); memcpy(p, verts, vb); h->verts = p; }
+    q_publish();
+}
+// Meshes that stay on the card (runtime/meshcache.inc): kind 0 vertices, 1 triangles. Created by the RSX thread (the device is thread-safe), freed in queue order after their last draw.
+extern "C" __declspec(dllexport) void* gpu_mesh_new(const void* data, uint32_t bytes, int kind) {
+    D3D11_BUFFER_DESC d; memset(&d, 0, sizeof d); d.ByteWidth = bytes; d.Usage = D3D11_USAGE_IMMUTABLE; d.BindFlags = kind ? D3D11_BIND_INDEX_BUFFER : D3D11_BIND_VERTEX_BUFFER; D3D11_SUBRESOURCE_DATA sd = {data, 0, 0};
+    ID3D11Buffer* b = NULL; return SUCCEEDED(dev->CreateBuffer(&d, &sd, &b)) ? b : NULL;
+}
+extern "C" __declspec(dllexport) void gpu_mesh_free(void* b) { if (!Q.on) { ((ID3D11Buffer*)b)->Release(); return; } QHdr* h = q_new(Q_FREE, 0); h->verts = b; }
+// verts (nv of them, at index -base) or the stored vb; tris (the game's indices) or the stored ib
+extern "C" __declspec(dllexport) void gpu_draw2(const void* verts, uint32_t nv, void* vb, int base, void* ib, const uint32_t* tris, uint32_t ntris, const FPIns* fp, int nfp) {
+    if (!Q.on) { g_drawvs = g_curvs; g_kc_dirty = true; g_mvb = (ID3D11Buffer*)vb; g_mib = (ID3D11Buffer*)ib; g_mbase = base; r_draw(verts, nv, tris, ntris, fp, nfp); g_mvb = g_mib = NULL; g_mbase = 0; return; }
+    bool own = g_qv && verts == g_qv; g_qv = NULL;
+    if (!ntris || !nfp || !g_curvs || (!vb && !nv) || (uint64_t)nv * VSTRIDE > VB_BYTES || (uint64_t)ntris * 12 > IB_BYTES) { ntris = 0; nfp = 0; }   // still queue it: it frees the vertices
+    bool kc = memcmp(Q.kc_sent, Q.kc, Q_KC) != 0 || !Q.kc_valid; Q.kc_valid = true; uint64_t nb = vb || own || !ntris ? 0 : (uint64_t)nv * vstride_of(g_curvs->attrmask), tb = ib ? 0 : (uint64_t)ntris * 12;
+    QHdr* h = q_new(Q_DRAW, Q_REG + Q_TEX + (kc ? Q_KC : 0) + tb + (uint64_t)nfp * sizeof(FPIns) + nb); uint8_t* p = q_state(h, kc);
+    h->a = nv; h->b = ntris; h->c = (uint32_t)nfp; h->vs = g_curvs; h->verts = verts; h->vb = (ID3D11Buffer*)vb; h->ib = (ID3D11Buffer*)ib; h->base = base;
+    if (tb) memcpy(p, tris, tb); p += tb; memcpy(p, fp, (size_t)nfp * sizeof(FPIns)); if (nb) { p += (size_t)nfp * sizeof(FPIns); memcpy(p, verts, nb); h->verts = p; }
     q_publish();
 }
 extern "C" __declspec(dllexport) void gpu_clear(uint32_t mask) { if (!Q.on) { r_clear(mask); return; } QHdr* h = q_new(Q_CLEAR, Q_REG + Q_TEX); q_state(h, false); h->a = mask; q_publish(); }

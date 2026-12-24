@@ -498,6 +498,7 @@ static void vp_job(int part, int np) {
     for (uint32_t c = a; c < b; c += 512) { uint32_t e = c + 512 < b ? c + 512 : b, r = 0;   // in blocks that stay in the L1/L2 cache
         for (uint32_t m = g_amask; m; m &= m - 1) fetch_col(g_ast[__builtin_ctz(m)], g_vuniq, c, e, g_vjob_out + r++, g_vst); }
 }
+static bool g_pre;   // mesh_draw has loaded the vertex and fragment program of this draw already
 static V4* shade_gpu(const uint32_t* idx, uint32_t n, V4* out) {
     static uint32_t stamp[1u << 17], slot[1u << 17], gen; gen++; g_nuniq = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -505,7 +506,7 @@ static V4* shade_gpu(const uint32_t* idx, uint32_t n, V4* out) {
         if (k < (1u << 17) && !g_imm_on) { if (stamp[k] != gen) { stamp[k] = gen; slot[k] = g_nuniq; g_vuniq[g_nuniq++] = k; } g_vmap[i] = slot[k]; }
         else { g_vmap[i] = g_nuniq; g_vuniq[g_nuniq++] = k; }
     }
-    g_amask = p_gpu_vp(); g_vst = __builtin_popcount(g_amask & 0xFFFF); if (!g_vst) g_vst = 1; if (p_gpu_verts) if (V4* q = (V4*)p_gpu_verts(g_nuniq)) out = q;   // straight into the renderer thread's queue
+    if (!g_pre) g_amask = p_gpu_vp(); g_vst = __builtin_popcount(g_amask & 0xFFFF); if (!g_vst) g_vst = 1; if (p_gpu_verts) if (V4* q = (V4*)p_gpu_verts(g_nuniq)) out = q;   // straight into the renderer thread's queue
     g_vjob_out = out; if (!g_imm_on) attr_setup();
     if (g_nuniq < 4096) vp_job(0, 1); else pool_run(vp_job);
     return out;
@@ -542,7 +543,7 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
     if (false) { rt_print("[FD] f "); rt_print_dec(g_flips); rt_print(" col "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" sf "); rt_print_hex(g_reg[0x208 / 4], 4); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print(" cm "); rt_print_hex(g_reg[0x324 / 4], 8); rt_print(" bl "); rt_print_hex(g_reg[0x310 / 4], 1); rt_print(" st "); rt_print_hex(g_reg[0x328 / 4], 1); rt_print(" at "); rt_print_hex(g_reg[0x304 / 4], 1); { uint32_t o = g_tex[0][0], ea = (g_tex[0][1] & 3) == 1 ? RSX_LOCAL + o : io_to_ea(o); uint32_t nz = 0; if (ea) for (int i = 0; i < 4096; i++) nz += g_mem[ea + i] != 0; rt_print(" nz "); rt_print_dec(nz); } for (int u = 0; u < 4; u++) if (g_tex[u][3] & 0x80000000u) { rt_print(" t"); rt_print_dec(u); rt_print(" "); rt_print_hex(g_tex[u][0], 8); rt_print("/"); rt_print_hex(g_tex[u][1], 8); } rt_print("\n"); }
     if (g_dstat && g_flips >= 960) { static uint32_t seen[256]; static int ns = 0; uint32_t key = (g_reg[0x210 / 4] & 0x0FFFFFFF) ^ (g_reg[0x8E4 / 4] * 7) ^ (g_tex[0][0] * 13); bool f = false; for (int k = 0; k < ns; k++) if (seen[k] == key) f = true;
         if (!f && ns < 256) { seen[ns++] = key; rt_print("[UQ] f "); rt_print_dec(g_flips); rt_print(" col "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" sf "); rt_print_hex(g_reg[0x208 / 4], 4); rt_print(" fp "); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print(" cm "); rt_print_hex(g_reg[0x324 / 4], 8); for (int u = 0; u < 16; u++) if (g_tex[u][3] & 0x80000000u) { rt_print(" t"); rt_print_dec(u); rt_print(" "); rt_print_hex(g_tex[u][0], 8); rt_print("/"); rt_print_hex(g_tex[u][1], 8); } rt_print("\n"); } }
-    load_fp(); if (!g_fp_n) { static int nf = 0; if ((g_reg[0x210 / 4] & 0x0FFFFFFF) >= 0x03B80000 && nf++ < 4) { rt_print("[OFFDRAW] no fragment program, 0x8E4="); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print("\n"); } return; }
+    if (!g_pre) load_fp(); if (!g_fp_n) { static int nf = 0; if ((g_reg[0x210 / 4] & 0x0FFFFFFF) >= 0x03B80000 && nf++ < 4) { rt_print("[OFFDRAW] no fragment program, 0x8E4="); rt_print_hex(g_reg[0x8E4 / 4], 8); rt_print(" n "); rt_print_dec(n); rt_print("\n"); } return; }
     uint64_t tv0 = prof_now();
     const void* gv = vs;
     if (g_gpu == 1) { gv = shade_gpu(idx, n, (V4*)vs); if (g_dstat || g_draws_soft < 5000) for (uint32_t i = 0; i < n; i++) ok[i] = true; }   // ok: only the CPU rasterizer and the debug logs read it
@@ -615,12 +616,11 @@ static void soft_draw(uint32_t prim, const uint32_t* idx, uint32_t n) { if (ff_s
     g_draws_soft++; g_fdraws++; { uint32_t fq = g_reg[0x8E4 / 4]; bool f = false; for (uint32_t k = 0; k < g_nfprog; k++) if (g_fprog[k] == fq) f = true; if (!f && g_nfprog < 8) g_fprog[g_nfprog++] = fq; }
 }
 static const uint32_t BAT_MAX = 1u << 21; static uint32_t g_bat[BAT_MAX], g_nbat;
-static void soft_flush() { if (g_nbat) soft_draw(g_prim, g_bat, g_nbat); g_nbat = 0; }
-static void soft_draw_arrays(uint32_t arg) {
+static void arr_expand(uint32_t arg) {
     uint32_t first = arg & 0xFFFFFF, cnt = (arg >> 24) + 1; g_bat_indexed = false;
     for (uint32_t i = 0; i < cnt && g_nbat < BAT_MAX; i++) g_bat[g_nbat++] = first + i;
 }
-static void soft_draw_indexed(uint32_t arg) {
+static void idx_expand(uint32_t arg) {
     uint32_t first = arg & 0xFFFFFF, cnt = (arg >> 24) + 1;
     g_bat_indexed = true; uint32_t a = g_reg[0x181C / 4], fmt = g_reg[0x1820 / 4]; uint32_t ea = (fmt & 1) ? io_to_ea(a) : RSX_LOCAL + a; if (!ea) return; bool u16 = (fmt >> 4) & 1; if (g_cap_on && (fmt & 1)) cap_mem(ea + first * (u16 ? 2 : 4), cnt * (u16 ? 2 : 4));
     if (u16 && g_nbat + cnt <= BAT_MAX) {   // 8 indices at a time
@@ -631,6 +631,17 @@ static void soft_draw_indexed(uint32_t arg) {
     }
     for (uint32_t i = 0; i < cnt && g_nbat < BAT_MAX; i++) g_bat[g_nbat++] = u16 ? (uint32_t)((g_mem[ea + (first + i) * 2] << 8) | g_mem[ea + (first + i) * 2 + 1]) : ld32(g_mem, ea + (first + i) * 4);
 }
+#include "meshcache.inc"
+static void soft_flush() {
+    if (g_ndargs) { bool done = mesh_draw(g_prim); if (!done) bat_expand(); g_ndargs = 0; }
+    if (g_nbat) soft_draw(g_prim, g_bat, g_nbat); g_nbat = 0; g_pre = false;
+}
+static void soft_batch(uint32_t arg, bool indexed) {   // DRAW_ARRAYS / DRAW_INDEX_ARRAY: note it for mesh_draw, or expand it at once
+    if (g_gpu == 1 && !g_nbat && !g_cap_on && !g_dstat && (!g_ndargs || g_dindexed == indexed) && g_ndargs < 4096 && mesh_on()) { if (!g_ndargs) g_dn = 0; g_dindexed = indexed; g_dargs[g_ndargs++] = arg; g_dn += (arg >> 24) + 1; return; }
+    if (g_ndargs) bat_expand(); (indexed ? idx_expand : arr_expand)(arg);
+}
+static void soft_draw_arrays(uint32_t arg) { soft_batch(arg, false); }
+static void soft_draw_indexed(uint32_t arg) { soft_batch(arg, true); }
 static void clear_scissor(uint32_t& cx, uint32_t& cy, uint32_t& cwid, uint32_t& chei) {   // clears are limited by the scissor
     uint32_t sh = g_reg[0x8C0 / 4], sv = g_reg[0x8C4 / 4]; if (!(sh >> 16) || !(sv >> 16)) return;
     uint32_t x0 = (sh & 0xFFFF) * aa_x(), x1 = x0 + (sh >> 16) * aa_x(), y0 = (sv & 0xFFFF) * aa_y(), y1 = y0 + (sv >> 16) * aa_y(), ex = cx + cwid, ey = cy + chei;

@@ -28,7 +28,7 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 12. Movies: wire cellPamf/Dmux/Vdec/Adec to FFmpeg if any offline path plays video; otherwise skip cleanly.
   (no offline path plays video; the open calls fail cleanly with their error codes.)
 - [x] 13. Window: resizable, Alt+Enter fullscreen, vsync toggle, gt5p.ini (audio device, pad mapping, resolution scale, fullscreen).
-- [ ] 14. Performance: London with the whole grid in view runs at ~48 fps (was ~39), open road 60 (NOTES ao). Next: about 2-3 ms per picture less on the main thread (5.5 ms waits for SPU jobs + ~11.7 ms own work).
+- [ ] 14. Performance: London with the whole grid in view runs at ~54 fps (was 48, before that 39), open road 60 (NOTES ap). Next: the main thread, ~10 ms own work + 5 ms waits for SPU jobs per picture.
   (async shader compile + deferred display readback: 58-60 fps in an Arcade race, no stalls.)
   2026-12-23: reopened. The fps counter counted every picture twice, so the "58-60 fps" above was about 30. Fixes are in release/ since 17:01; true count 58 fps median, 43 min over 4 s at the race start with a second game running. Left: the comparison on a free PC, tools/speedab.sh (NOTES ag).
 - [x] 15. Release build: work/release/ (gt5p.exe, gt5p_gpu.dll, gt5p.ini, play.bat, README.md); no debug logging/dumps in --play.
@@ -38,5 +38,5 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 20. Fresh install: a car seen for the first time fills in over some seconds while its shaders compile.
 - [ ] 21. `dxr=1`: find the crash, check live menus, then make it the default.
 - [ ] 22. Controllers: test real DualShock 4 / DualSense / Switch Pro; button symbols other than Cross.
-- [ ] 23. 15-minute runs on the build with PPU_FAST, sleeping workers and the new SPU code (NOTES ao; 5 minutes in London and Suzuka were clean).
+- [ ] 23. 15-minute runs on the build with PPU_FAST, sleeping workers and the new SPU code and the mesh cache (NOTES ao, ap; 5 minutes in London and Suzuka were clean).
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).

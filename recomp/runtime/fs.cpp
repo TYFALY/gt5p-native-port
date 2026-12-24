@@ -175,7 +175,8 @@ static uint32_t fs_read(uint8_t* m, uint32_t fd, uint32_t buf, uint64_t n, uint3
         }
     } else {
         DWORD g = 0; SetFilePointerEx(f->h, (int64_t)f->pos, nullptr, 0);
-        if (!ReadFile(f->h, m + buf, (DWORD)n, &g, nullptr)) return FS_EIO;
+        extern void rt_mem_touched(uint32_t, uint32_t);
+        if (!ReadFile(f->h, m + buf, (DWORD)n, &g, nullptr)) return FS_EIO; rt_mem_touched((uint32_t)buf, g);
         got = g;
     }
     rt_print("[FS] read fd "); rt_print_dec(fd); rt_print(" pos "); rt_print_hex(f->pos, 8); rt_print(" nfull "); rt_print_hex(n >> 24, 4); rt_print(" n "); rt_print_hex(n, 6); rt_print(" got "); rt_print_hex(got, 6);

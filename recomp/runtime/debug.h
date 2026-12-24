@@ -12,6 +12,7 @@ struct GtDbg {
     volatile uint32_t flips;
     struct Tr { uint32_t who, kind, id, pad; uint64_t t0, t1; } *trace; volatile uint32_t trace_on, trace_n;   // timeline (command `trace`): who did what from t0 to t1 (rdtsc)
     uint8_t* mem; uint32_t* volatile* hits; void (*hits_start)(); int (*threads)(char* out, int cap); int (*script)(const char* cmd, char* out, int cap);
+    volatile uint32_t knob[16];                  // `knob N V`: switches for live A/B tests; 0 vblanks stay at 60 Hz when the clock is slowed, 3 mesh cache off, 4 check it, 6 microseconds between vblanks
 };
 enum { TR_N = 1 << 18 };
 // kinds: 1 guest syscall that took long (id = number << 24 | object), 2 signal / post (same id), 3 RSX idle, 4 RSX semaphore wait, 5 flip, 6 vblank, 7 SPU workload busy (id = workload << 8 | spu), 8 SPURS job (id = binary),
