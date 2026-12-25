@@ -1,6 +1,7 @@
 #!/bin/sh
 # NOTRACE=1: only the fps (writing the three traces costs a dip of its own at seconds 2, 5 and 8).
 # London start with the full grid: fps per second, main thread's waits for SPU jobs, draw time.  RACE_EXE=... sh tools/lonm.sh [game options]
+[ -n "$REUSE" ] || ! tasklist | grep -qi "gt5p.exe" || { echo "NOT VALID: a gt5p.exe is STILL RUNNING"; exit 1; }
 rm -f racetest/quiet.txt; export RACE_HUD_TIMEOUT=60 RACE_EXE=${RACE_EXE:-recomp/build/gt5p.exe}
 [ -n "$REUSE" ] || timeout 80 python tools/gt5.py start race --track ${TRACK:-london} --res=2 --ssx=2 --ssy=2 --texup --rtgi --fxaa --framegen=1 --speedguard=0 "$@" | tail -1
 cp racetest/game.log "${KEEP:-racetest/lonm_start.log}"; tail -n +1 racetest/game.log | grep -a "CRASH\|STALL" | head -3; touch racetest/quiet.txt; export GT5_PID=$(cat racetest/pid.txt)

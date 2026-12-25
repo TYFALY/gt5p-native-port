@@ -4,6 +4,7 @@
 // needs the pixels there (display buffer at flip, or a surface re-read in a format we can't bind).
 #define COBJMACROS
 #include <vector>
+#include <algorithm>
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -294,26 +295,6 @@ static Tex g_tc[4096];
 #include "padicons.inc"
 static void tex_drop(Tex* e) { e->srv->Release(); e->t->Release(); e->srv = NULL; TU.bytes -= e->up; e->up = 0; }
 static void rgb565(uint16_t c, int* o) { o[0] = ((c >> 11) & 31) * 255 / 31; o[1] = ((c >> 5) & 63) * 255 / 63; o[2] = (c & 31) * 255 / 31; }
-static void decode_dxt(const uint8_t* base, uint32_t w, uint32_t h, int kind, uint8_t* out) {
-    uint32_t bw = (w + 3) >> 2, bh = (h + 3) >> 2, bs = kind == 1 ? 8 : 16;
-    for (uint32_t by = 0; by < bh; by++) for (uint32_t bx = 0; bx < bw; bx++) {
-        const uint8_t* b = base + (by * bw + bx) * bs; const uint8_t* cb = kind == 1 ? b : b + 8;
-        uint16_t c0 = (uint16_t)(cb[0] | (cb[1] << 8)), c1 = (uint16_t)(cb[2] | (cb[3] << 8));
-        int p[4][4]; rgb565(c0, p[0]); rgb565(c1, p[1]); p[0][3] = p[1][3] = p[2][3] = p[3][3] = 255;
-        if (kind != 1 || c0 > c1) { for (int k = 0; k < 3; k++) { p[2][k] = (2 * p[0][k] + p[1][k]) / 3; p[3][k] = (p[0][k] + 2 * p[1][k]) / 3; } }
-        else { for (int k = 0; k < 3; k++) { p[2][k] = (p[0][k] + p[1][k]) / 2; p[3][k] = 0; } p[3][3] = 0; }
-        uint64_t bits = 0; if (kind == 5) for (int i = 0; i < 6; i++) bits |= (uint64_t)b[2 + i] << (8 * i);
-        for (uint32_t y = 0; y < 4 && by * 4 + y < h; y++) for (uint32_t x = 0; x < 4 && bx * 4 + x < w; x++) {
-            uint32_t idx = (cb[4 + y] >> (2 * x)) & 3; uint8_t* q = out + ((by * 4 + y) * w + bx * 4 + x) * 4;
-            q[0] = p[idx][0]; q[1] = p[idx][1]; q[2] = p[idx][2]; q[3] = p[idx][3];
-            uint32_t n = x + 4 * y;
-            if (kind == 3) q[3] = ((b[n >> 1] >> ((n & 1) * 4)) & 15) * 17;
-            else if (kind == 5) { int a0 = b[0], a1 = b[1], ai = (int)((bits >> (3 * n)) & 7), a;
-                if (ai == 0) a = a0; else if (ai == 1) a = a1; else if (a0 > a1) a = ((8 - ai) * a0 + (ai - 1) * a1) / 7; else if (ai < 6) a = ((6 - ai) * a0 + (ai - 1) * a1) / 5; else a = ai == 6 ? 0 : 255;
-                q[3] = (uint8_t)a; }
-        }
-    }
-}
 static ID3D11ShaderResourceView* g_magenta; static ID3D11ShaderResourceView* g_black; static bool nofix(char c);
 static ID3D11ShaderResourceView* solid(uint32_t rgba) {
     D3D11_TEXTURE2D_DESC d; memset(&d, 0, sizeof d);
@@ -415,6 +396,7 @@ static inline void decode_px(uint32_t ft, const uint8_t* p, uint8_t* q) {   // o
     default: q[0] = q[1] = q[2] = q[3] = p[0]; break;                                                        // B8
     }
 }
+#include "texdec.inc"
 static Tex* g_mt;   // entry behind the last mem_texture result (NULL = placeholder)
 static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, uint32_t w, uint32_t h) {
     Timer tm(g_prof.tex); g_mt = NULL;
@@ -454,8 +436,7 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
     static uint8_t* buf; if (!buf) buf = (uint8_t*)VirtualAlloc(NULL, 4096u * 4096 * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     const uint8_t* base = g_mem + ea;
     if (ft >= 6 && ft <= 8) decode_dxt(base, w, h, ft == 6 ? 1 : ft == 7 ? 3 : 5, buf);
-    else for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++)
-        decode_px(ft, base + (lin ? y * pitch + x * bpp : swz_off(x, y, w, h) * bpp), buf + (y * w + x) * 4);
+    else decode_plain(base, w, h, ft, bpp, pitch, lin, buf);
     padicons_apply((int)(e - g_tc), base, bytes, w, h, f, buf);
     // swizzled and DXT textures are material textures: give them a mip chain so anisotropic filtering has something to use
     bool mips = ((ft >= 6 && ft <= 8) || !lin) && w >= 16 && h >= 16;
@@ -509,10 +490,34 @@ static DWORD WINAPI compile_worker(void*) {
     }
     return 0;
 }
+// Shaders of the pack are given to the driver ahead of time, by two threads of low priority from the start of the game. Before, each one was created when a draw first asked for it: 90-200 of
+// them in the first seconds of a race cost the drawing thread 50-140 ms, which were the dips to 45-50 fps there. --shaderwarm=0 = as before.
+static std::unordered_map<uint64_t, void*>* g_warm; static std::vector<uint64_t>* g_warmq; static volatile LONG g_warmi, g_warmhit, g_warmleft;
+static DWORD WINAPI warm_worker(void*) {
+    for (;;) {
+        LONG i = InterlockedIncrement(&g_warmi) - 1; if (i >= (LONG)g_warmq->size()) break;
+        uint64_t k = (*g_warmq)[g_warmq->size() - 1 - i]; const uint8_t* d; uint32_t n; { EnterCriticalSection(&SP.cs); auto it = SP.map->find(k); d = it->second.first; n = it->second.second; LeaveCriticalSection(&SP.cs); }
+        // the kind is not stored in the map: the program type is the high half of the first token of the SHEX/SHDR chunk (0 = pixel, 1 = vertex)
+        int type = -1; if (n > 36 && !memcmp(d, "DXBC", 4)) { uint32_t c; memcpy(&c, d + 28, 4); for (uint32_t j = 0; j < c && 36 + j * 4 <= n; j++) { uint32_t o; memcpy(&o, d + 32 + j * 4, 4); if (o + 12 <= n && (!memcmp(d + o, "SHEX", 4) || !memcmp(d + o, "SHDR", 4))) { uint32_t v; memcpy(&v, d + o + 8, 4); type = v >> 16; } } }
+        void* sh = NULL; if (type == 0) dev->CreatePixelShader(d, n, NULL, (ID3D11PixelShader**)&sh); else if (type == 1) dev->CreateVertexShader(d, n, NULL, (ID3D11VertexShader**)&sh);
+        if (sh) { EnterCriticalSection(&SP.cs); (*g_warm)[k] = sh; LeaveCriticalSection(&SP.cs); }
+    }
+    if (InterlockedDecrement(&g_warmleft) == 0) logf_("[GPU] %u shaders ready ahead of time\n", (unsigned)g_warm->size());
+    return 0;
+}
+static bool warm_take(uint64_t h, char kind, void* volatile* slot) {
+    if (!g_warm) return false; void* sh = NULL; EnterCriticalSection(&SP.cs); auto it = g_warm->find(sp_key(h, kind)); if (it != g_warm->end()) sh = it->second; LeaveCriticalSection(&SP.cs);
+    if (!sh) return false; ((IUnknown*)sh)->AddRef(); InterlockedExchangePointer((void* volatile*)slot, sh); return true;
+}
+static void warm_start() {
+    if (g_warm || strstr(opts(), "--shaderwarm=0")) return; sp_open(); if (!SP.map || SP.map->empty()) return;
+    g_warm = new std::unordered_map<uint64_t, void*>(); g_warmq = new std::vector<uint64_t>(); { std::vector<std::pair<const uint8_t*, uint64_t>> v; for (auto& e : *SP.map) if (e.second.second) v.push_back({e.second.first, e.first}); std::sort(v.begin(), v.end()); for (auto& e : v) g_warmq->push_back(e.second); }   // in file order, taken from the end: newest first
+    g_warmleft = 2; for (int i = 0; i < 2; i++) { HANDLE t = CreateThread(NULL, 0, warm_worker, NULL, CREATE_SUSPENDED, NULL); if (!t) { InterlockedDecrement(&g_warmleft); continue; } SetThreadPriority(t, THREAD_PRIORITY_LOWEST); ResumeThread(t); CloseHandle(t); }
+}
 static void r_async(int on) {
     if (on && !g_jsem) { InitializeCriticalSection(&g_jcs); g_jsem = CreateSemaphoreA(NULL, 0, 1 << 20, NULL);
         SYSTEM_INFO si; GetSystemInfo(&si); for (int i = 0; i < (si.dwNumberOfProcessors >= 8 ? 4 : 2); i++) { HANDLE t = CreateThread(NULL, 0, compile_worker, NULL, 0, NULL); if (t) CloseHandle(t); } }   // normal priority: below-normal starved behind spinning game threads on 4 cores (black picture)
-    g_async = on != 0;
+    g_async = on != 0; if (on) warm_start();
 }
 static bool job_put(const char* src, size_t n, const char* target, uint64_t h, void* volatile* slot, ID3DBlob* code) {   // pixel shaders come from the renderer thread, vertex shaders from the RSX thread
     EnterCriticalSection(&g_jcs); bool ok = g_jt - g_jh < 2000;
@@ -539,7 +544,8 @@ static ID3DBlob* compile(const char* src, size_t n, const char* target, void* vo
         snprintf(sp, sizeof sp, "%s\\src\\%04d_%016llx.%s.hlsl", dir, seq++, (unsigned long long)h, target);
         HANDLE g = CreateFileA(sp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL); if (g != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(g, src, (DWORD)n, &w, NULL); CloseHandle(g); }
     }
-    sp_open(); ID3DBlob* code = sp_get(h, target[0]);
+    sp_open(); if (slot && g_async && warm_take(h, target[0], slot)) return NULL;
+    ID3DBlob* code = sp_get(h, target[0]);
     if (code) { if (!slot || !g_async || !job_put(NULL, 0, target, h, slot, code)) return code; job_wait(slot, target[0]); return NULL; }   // NULL: the worker fills the slot
     if (slot && g_async && job_put(src, n, target, h, slot, NULL)) return NULL;
     ID3DBlob* err = NULL;
@@ -1131,7 +1137,9 @@ static void aa_of(uint32_t* ax, uint32_t* ay, uint32_t* hs, uint32_t* vs) { uint
 
 static uint32_t g_drawseq; static VSEntry* g_drawvs;   // vertex program of the draw being rendered (g_curvs belongs to the thread that calls gpu_vp)
 static ID3D11Buffer *g_mvb, *g_mib; static int g_mbase;   // stored vertices / triangles of this draw (gpu_draw2), added to every index
-static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_t ntris, const FPIns* fp, int nfp) {
+// GT5P_SLOWLOG=1: every draw that keeps the renderer thread longer than 2 ms goes to the log, with the part that took the time
+static double ms_now() { static LARGE_INTEGER f; LARGE_INTEGER t; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t); return t.QuadPart * 1000.0 / f.QuadPart; }
+static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_t ntris, const FPIns* fp, int nfp) { static const bool sl = getenv("GT5P_SLOWLOG") != NULL; double T0 = sl ? ms_now() : 0, T1 = 0, T2 = 0; uint32_t tex0 = g_prof.decodes;
     if (!ntris || (!nv && !g_mvb) || !nfp) return;
     Timer tm(g_prof.draw); g_prof.draws++; g_drawseq++;
     uint32_t sfmt = g_reg[0x208 / 4], pitch = g_reg[0x20C / 4] & 0xFFFFFF, off = g_reg[0x210 / 4] & 0x0FFFFFFF;
@@ -1254,6 +1262,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (fogfix_on()) S.pad3[0] |= 1u << 31;
     if (g_res >= 2 && scene0 && !nofix('r')) S.pad3[2] |= 1u << 16;   // the scene copy: see RESOLVE_SRC
     S.nodiff = !(g_reg[0x1FF4 / 4] & 1) && getenv("GT5P_NODIFF");   // experiment: COL0 = 1 when the VP does not output front diffuse (no visible effect, off)
+    if (sl) T1 = ms_now();
     put(g_cbs, &S, sizeof S);
     { static float K[2048 * 4]; int n = nfp < 2048 ? nfp : 2048; for (int i = 0; i < n; i++) memcpy(K + i * 4, fp[i].k, 16);
       static float last[2048 * 4]; static int ln; if (n > ln || memcmp(last, K, n * 16)) { put(g_cbk, K, n * 16); memcpy(last, K, n * 16); ln = n; } }
@@ -1310,7 +1319,9 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     bool so = false; if (ds && zt && (((sfmt >> 12) & 0xF) == 3 || menu3d)) {   // the ray-traced world: solid triangles seen by the main camera
         float vsx, vsy; memcpy(&vsx, &g_reg[0xA30 / 4], 4); memcpy(&vsy, &g_reg[0xA34 / 4], 4);
         if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0); }
+    if (sl) T2 = ms_now();
     rctx->DrawIndexed(ntris * 3, g_mib ? 0 : g_ib_pos / 4, (g_mvb ? 0 : (INT)(g_vb_pos / vst)) + g_mbase); if (so) { dxr_end(); g_bound = false; }
+    if (sl) { double T3 = ms_now(); static int nl_; if (T3 - T0 > 2 && nl_++ < 3000) logf_("[SLOW] frame %llu draw %.1f ms: textures %.1f (%u decoded) buffers and state %.1f DrawIndexed %.1f  ps %016llx vs %p tris %u\n", (unsigned long long)g_frame, T3 - T0, T1 - T0, g_prof.decodes - tex0, T2 - T1, T3 - T2, (unsigned long long)ps->key, (void*)g_drawvs, ntris); }
     if (!g_mvb) g_vb_pos += (vbytes + 15) & ~15u; if (!g_mib) g_ib_pos += (ibytes + 15) & ~15u;
     if (cw && ch) { rt->dirty = true; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
     for (int i = 0; i < ntmp; i++) { tmpv[i]->Release(); tmp[i]->Release(); }

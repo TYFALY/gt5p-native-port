@@ -88,7 +88,8 @@ float3 radiance(float3 h, uint tri, float3 from) {
   RWTexture2D<float4> G = ResourceDescriptorHeap[i1], O = ResourceDescriptorHeap[o0]; RWTexture2D<uint> M = ResourceDescriptorHeap[i2]; RWTexture2D<float> H = ResourceDescriptorHeap[o1];
   float2 uv = (px + 0.5) * c.inv; float4 g = G[px]; O[px] = 0; H[px] = 0; uint m = M[px]; if (!m || skip(g.w, uv) || g.w > 150) return;
   bool paint = D[m - 1].y & 1; float3 P = at(uv, g.w), N = g.xyz, E = normalize(P); float cosv = saturate(-dot(E, N)), f5 = pow(1 - cosv, 5), w, rough;
-  if (paint) { w = c.gnd.w + 0.75 * f5; rough = 0.004; } else { Texture2D<float4> S = ResourceDescriptorHeap[i0]; float3 own = S[px].rgb; float up = smoothstep(0.90, 0.99, dot(N, c.up)) * (1 - smoothstep(0.25, 0.5, (own.g - own.b) / (lum(own) + 0.03)));   // not on grass and sand
+  if (paint) { w = min(c.gnd.w + 0.75 * f5, 0.4); rough = 0.004; }   // limit: shop windows share the flag, at a flat angle the mirror image wiped out what is behind the glass
+   else { Texture2D<float4> S = ResourceDescriptorHeap[i0]; float3 own = S[px].rgb; float up = smoothstep(0.90, 0.99, dot(N, c.up)) * (1 - smoothstep(0.25, 0.5, (own.g - own.b) / (lum(own) + 0.03)));   // not on grass and sand
     w = up * (c.gnd.x + c.gnd.y * f5); rough = c.gnd.z; }
   if (!paint && dot(N, c.up) > 0.9 && w > 0.004) H[px] = 2.5;   // ground: blur everywhere, also where this ray finds nothing
   if (w < (paint ? 0.02 : 0.004)) return;
