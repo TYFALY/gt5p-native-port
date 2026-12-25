@@ -290,7 +290,7 @@ static bool touched(uint32_t ea, uint32_t bytes, uint32_t since) {
 }
 static void mark_written(uint32_t ea, uint32_t bytes) { uint32_t g = __atomic_add_fetch(&g_gen, 1, __ATOMIC_RELAXED); for (uint32_t p = ea >> 12, e = (ea + bytes - 1) >> 12; p <= e; p++) g_pagegen[p] = g; }
 struct Tex { uint32_t ea, fmt, w, h, pitch, bytes, checked, gen, up, decoded;   // up: bytes of the enlarged copy (texup.inc), 0 = original size; decoded: frame of the last decode
-    uint64_t hash; ID3D11Texture2D* t; ID3D11ShaderResourceView* srv; uint64_t hq[4]; uint32_t still; };   // hq: hash of each quarter; still: frames without a change
+    uint64_t hash; ID3D11Texture2D* t; ID3D11ShaderResourceView* srv; uint64_t hq[4]; uint32_t still; uint64_t tp; };   // tp: replacement asked for (texpack.inc); hq: hash of each quarter; still: frames without a change
 static Tex g_tc[4096];
 #include "texup.inc"
 #include "padicons.inc"
@@ -398,6 +398,7 @@ static inline void decode_px(uint32_t ft, const uint8_t* p, uint8_t* q) {   // o
     }
 }
 #include "texdec.inc"
+#include "texpack.inc"
 static Tex* g_mt;   // entry behind the last mem_texture result (NULL = placeholder)
 static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, uint32_t w, uint32_t h) {
     Timer tm(g_prof.tex); g_mt = NULL;
@@ -441,9 +442,11 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
     padicons_apply((int)(e - g_tc), base, bytes, w, h, f, buf);
     // swizzled and DXT textures are material textures: give them a mip chain so anisotropic filtering has something to use
     bool mips = ((ft >= 6 && ft <= 8) || !lin) && w >= 16 && h >= 16;
+    if (TP.exp[0] && mips && !g_noup && w >= 32 && h >= 32) tp_export(hs, w, h, f, u, buf);
     bool fresh = !e->decoded || g_frame - e->decoded > 120; e->decoded = g_frame;   // not one the game rewrites all the time
     if (e->srv && (e->up || (mips && fresh && texup_want(w, h)))) tex_drop(e);
-    if (!e->srv && mips && fresh && texup_want(w, h) && texup_make(buf, w, h, &e->t, &e->srv)) {
+    e->fmt = f; e->w = w; e->h = h; bool rep = mips && fresh && !g_iconent[e - g_tc] && tp_ask(e, hs); if (!rep) e->tp = 0;
+    if (!e->srv && !rep && mips && fresh && texup_want(w, h) && texup_make(buf, w, h, &e->t, &e->srv)) {
         e->up = w * h * 4 / 3 * 16; TU.bytes += e->up; e->ea = ea; e->fmt = f; e->w = w; e->h = h; e->pitch = pitch;
     }
     else if (e->srv) { ctx->UpdateSubresource(e->t, 0, NULL, buf, w * 4, 0); if (mips) ctx->GenerateMips(e->srv); }
@@ -1417,7 +1420,7 @@ static void r_flip(uint32_t off) {
         if (P.sc && (quiet() || nodump)) {} else if (g_async) surf_readback_async(s); else surf_readback(s);   // direct present: guest memory is only needed for debug dumps (gpu_sync fetches it on demand)
          pres_flip(s, g_dispw, g_disph, surf_vs(s), surf_hs(s)); } break; }
     { static const char* fd = getenv("GT5P_FULLDUMP"); if (fd) for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { pres_dump(s.t, fd); break; } }   // debug: full-resolution picture as .bmp
-    g_frame++; vram_tick();
+    g_frame++; tp_tick(); vram_tick();
     g_prof.frames++;
     static uint64_t last; uint64_t now = qpc(); LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
     if (now - last > (uint64_t)fq.QuadPart * 2) {

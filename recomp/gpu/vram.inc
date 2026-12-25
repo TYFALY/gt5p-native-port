@@ -4,8 +4,8 @@
 #include <dxgi1_4.h>
 // Speed guard (off with --speedguard=0): when the card itself holds the game under 50 pictures a second for 2 s (each picture waits > 3 ms for it), the scene goes
 // first loses the hardware ray tracing (--dxr), then goes from 4x to 2x height, then (res=2) from 5120 to 2560 columns, each time half the pixels. F8 still saves the values the user chose (vr_want).
-static struct { int on = -1; int sp = -1, slow; uint32_t f0; uint64_t t0; int ssy0, ssx0, rt0; bool tu0; IDXGIAdapter3* a; uint64_t next, use, share; int over, steps; } VR;
-static double vr_want(const char* n, double v) { if (VR.rt0 && !strcmp(n, "dxr") && v == 0) return VR.rt0; if (VR.ssy0 && !strcmp(n, "ssy") && v == 2) return VR.ssy0; if (VR.ssx0 && !strcmp(n, "ssx") && v == 1) return VR.ssx0; if (VR.tu0 && !strcmp(n, "texup")) return 1; return v; }
+static struct { int on = -1; int sp = -1, slow; uint32_t f0; uint64_t t0; int ssy0, ssx0, rt0; bool tu0, tp0; IDXGIAdapter3* a; uint64_t next, use, share; int over, steps; } VR;
+static double vr_want(const char* n, double v) { if (VR.rt0 && !strcmp(n, "dxr") && v == 0) return VR.rt0; if (VR.ssy0 && !strcmp(n, "ssy") && v == 2) return VR.ssy0; if (VR.ssx0 && !strcmp(n, "ssx") && v == 1) return VR.ssx0; if (VR.tu0 && !strcmp(n, "texup")) return 1; if (VR.tp0 && !strcmp(n, "texpack")) return 1; return v; }
 static void speed_tick() {
     if (VR.sp < 0) VR.sp = !strstr(opts(), "--speedguard=0") && !strstr(opts(), "--nospeedguard") && !strstr(opts(), "--replay=");
     if (!VR.sp || (x_quality() == 0 && g_ssy <= 2 && (g_ssx <= 1 || g_res < 2))) { g_rowwait = 0; return; }
@@ -29,11 +29,11 @@ static void vram_tick() {   // end of gpu_flip, renderer thread
     DXGI_QUERY_VIDEO_MEMORY_INFO i; if (FAILED(VR.a->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &i)) || !i.Budget) return;
     if (!VR.share) logf_("[VRAM] in use %u MB, share %u MB\n", (unsigned)(i.CurrentUsage >> 20), (unsigned)(i.Budget >> 20));
     VR.use = i.CurrentUsage; VR.share = i.Budget;
-    if (i.CurrentUsage + (300ull << 20) > i.Budget && g_tu_budget > TU.bytes) g_tu_budget = TU.bytes;   // nearly full: enlarge no more textures
+    if (i.CurrentUsage + (300ull << 20) > i.Budget && g_tu_budget > TU.bytes) g_tu_budget = g_tp_budget = TU.bytes;   // nearly full: enlarge no more textures
     if (i.CurrentUsage <= i.Budget) { VR.over = 0; return; }
     if (++VR.over < 4) return;
     const char* what = NULL; VR.over = -12;   // give a step 5 s to show
-    if (TU.on > 0 && TU.bytes > (100ull << 20)) { VR.tu0 = true; g_tu_budget = 0; d_drop_textures(); TU.bytes = 0; what = "textures at their own size"; }
+    if ((TU.on > 0 || TP.on > 0) && TU.bytes > (100ull << 20)) { VR.tu0 = TU.on > 0; VR.tp0 = TP.on > 0; g_tu_budget = g_tp_budget = 0; d_drop_textures(); TU.bytes = 0; what = "textures at their own size"; }
     else if (g_ssy > 2) { VR.ssy0 = g_ssy; g_ssy = 2; d_drop_surfaces(); what = "3D scene at half the height"; }
     else if (g_ssx > 1) { VR.ssx0 = g_ssx; g_ssx = 1; d_drop_surfaces(); what = "3D scene at half the width"; }
     if (what && VR.steps++ < 8) logf_("[VRAM] %u MB in use, share %u MB: %s\n", (unsigned)(i.CurrentUsage >> 20), (unsigned)(i.Budget >> 20), what);

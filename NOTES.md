@@ -815,3 +815,11 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - Baked lightmaps are not possible: the tracks come with their lighting already baked in, and there are no editable scenes.
 - Open: one null call in the menu script engine (lr 00848F88) when tools/spawn.py called getCarCodeList 3 s after the main menu appeared; 6 of 6 repeats fine on this and the old build.
 - 15-minute races on this build with everything on (dxr=1, grade=1, framegen=1), two games at once: Daytona 0 bad lines, median 40 fps; Fuji 0 bad lines, median 39. Both dropped to 6-19 fps in the same seconds around minute 10, so the PC was busy; not a speed figure. A first [FPS] line of 0.0 is the start of the program.
+
+## (as) Replacement textures (2026-12-25 evening)
+- recomp/gpu/texpack.inc: `texpack.pak` next to the exe, BC7 with all mip levels, found by a hash of the guest texels (so it also works when the game loads the texture elsewhere). Read through a file mapping and created by two background threads; the
+  game's own version shows until then. `texpack=0` = off, live option `texpack`. The video memory guard drops the pack together with the enlarged copies.
+- `gt5.py texexport <folder>` during a race writes every texture in use + index.txt. "gamma 7" = colour picture (309 of 507 at High Speed Ring, 64x64 and up); "gamma 0" = normal maps, masks, light data: never through a picture upscaler.
+- tools/texpackc.cpp = packer (own BC7 mode 6 encoder; the PSNR it prints comes from decoding again). 309 textures, 202 MB in 7 s.
+- Proof: a pack with green tint turned road, grass, cars and stands green in a moving race.
+- Pitfall: the pause menu of a race (rtlab.py with a track) keeps showing a finished picture of the scene; textures and geometry changes do not show there. Use the debug channel's `pause` + `step`.
