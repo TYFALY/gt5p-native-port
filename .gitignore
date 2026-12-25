@@ -66,3 +66,4 @@ recomp/difftest/bin/
 recomp/difftest/oldsrc/
 launch_test/
 launcher/build/
+recomp/optest/bin/
