@@ -34,7 +34,7 @@ PCREL = {'op_lqr', 'op_stqr'}
 RRR = {'op_selb', 'op_shufb', 'op_mpya', 'op_fnms', 'op_fma', 'op_fms'}
 NOWRITE = {'op_stqd', 'op_stqa', 'op_stqr', 'op_stqx', 'op_br', 'op_bra', 'op_brz', 'op_brnz', 'op_brhz', 'op_brhnz', 'op_bi',
            'op_biz', 'op_binz', 'op_bihz', 'op_bihnz', 'op_iret', 'op_hint', 'op_nop', 'op_wrch', 'op_stop', 'op_stopd'} | HALT
-INLINE = set(re.findall(r'(?:SPUOP void|(?:[WHBFD]|FC|DC)_(?:IMM|RR|RRT|RI7)\()\s*(op_\w+)', open(os.path.join(root, 'runtime', 'spu_ops.inc')).read()))
+INLINE = set(re.findall(r'(?:SPUOP void|(?:[WHBFD]|FC|DC)_(?:IMM|RR|RRT|RI7|LANES|LANES_T)\()\s*(op_\w+)', open(os.path.join(root, 'runtime', 'spu_ops.inc')).read()))
 # Registers live in a local array rf for the whole block (and its loop), so the compiler keeps them in host registers.
 # Loads: every field that may name a register (unused ones are dead and vanish). Written back on exit: rt (rt4 for RRR) of
 # every instruction that may write one. Ops not defined inline (channels, stop) go through g_ops on t.gpr: synced around them.

@@ -560,7 +560,7 @@ uint32_t spu_run(SPUThread& t) {
                 if (g_ss[0] >= 100000000u) { static uint8_t lk; if (!__atomic_exchange_n(&lk, 1, __ATOMIC_ACQUIRE)) { if (g_ss[0] >= 100000000u) ss_print(); __atomic_store_n(&lk, 0, __ATOMIC_RELEASE); } }
 #endif
                 t.insn_count += def->fn(t);
-                if (t.ie && t.event_mask && pending_events(t)) { t.srr0 = t.pc; t.ie = false; t.pc = 0; }
+                if (t.ie && t.event_mask && (t.event_mask == 2 ? t.event_stat & 2 : pending_events(t))) { t.srr0 = t.pc; t.ie = false; t.pc = 0; }   // 2 = DMA list stalled, set by our own dma_list: the only one the jobs use
                 continue;
             }
             if (mode & 2) spu_record(t, pc);

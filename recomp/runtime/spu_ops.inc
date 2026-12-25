@@ -69,8 +69,18 @@ SPUOP void op_shufb(SPUThread& t SPU_RFA, uint32_t w) {
     r = _mm_or_si128(r, _mm_and_si128(_mm_cmpeq_epi8(top, _mm_set1_epi8((char)0xE0)), _mm_set1_epi8((char)0x80)));
     _mm_store_si128((__m128i*)&R(RT4(w)), r);
 }
-SPUOP void op_mpya(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)), c = R(RC(w)); SPUReg& d = R(RT4(w));
-    for (int i = 0; i < 4; i++) d.sw[i] = (int32_t)(int16_t)a.w[i] * (int16_t)b.w[i] + c.sw[i]; }
+// Written with intrinsics on purpose: the same as loops over the lanes came out of the compiler as one lane after the other, compares and conversions above all.
+static inline __m128i v32(int32_t x) { return _mm_set1_epi32(x); }
+static inline __m128i v16(int32_t x) { return _mm_set1_epi16((int16_t)x); }
+static inline __m128i v8(int32_t x) { return _mm_set1_epi8((int8_t)x); }
+static inline __m128i lo16(__m128i x) { return _mm_and_si128(x, _mm_set1_epi32(0xFFFF)); }
+static inline __m128i muls16(__m128i x, __m128i y) { return _mm_madd_epi16(lo16(x), lo16(y)); }        // signed low halves
+static inline __m128i mulu16(__m128i x, __m128i y) { return _mm_mullo_epi32(lo16(x), lo16(y)); }        // unsigned low halves
+static inline __m128i gtu32(__m128i x, __m128i y) { const __m128i s = v32((int32_t)0x80000000); return _mm_cmpgt_epi32(_mm_xor_si128(x, s), _mm_xor_si128(y, s)); }
+static inline __m128i gtu16(__m128i x, __m128i y) { const __m128i s = v16(0x8000); return _mm_cmpgt_epi16(_mm_xor_si128(x, s), _mm_xor_si128(y, s)); }
+static inline __m128i gtu8(__m128i x, __m128i y) { const __m128i s = v8(0x80); return _mm_cmpgt_epi8(_mm_xor_si128(x, s), _mm_xor_si128(y, s)); }
+static inline __m128i in_pref(uint32_t v) { return _mm_slli_si128(_mm_cvtsi32_si128((int)v), 12); }     // v in the preferred slot, the rest 0
+SPUOP void op_mpya(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT4(w)), _mm_add_epi32(muls16(VI(R(RA(w))), VI(R(RB(w)))), VI(R(RC(w))))); }
 SPUOP void op_fma(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)), c = R(RC(w)); SPUReg& d = R(RT4(w));
     SVF(d, _mm_fmadd_ps(VF(a), VF(b), VF(c))); }
 SPUOP void op_fms(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)), c = R(RC(w)); SPUReg& d = R(RT4(w));
@@ -79,28 +89,24 @@ SPUOP void op_fnms(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = 
     SVF(d, _mm_fnmadd_ps(VF(a), VF(b), VF(c))); }
 
 // ================= RI18
-SPUOP void op_ila(SPUThread& t SPU_RFA, uint32_t w) { SPUReg& d = R(RT(w)); for (int i = 0; i < 4; i++) d.w[i] = I18(w); }
+SPUOP void op_ila(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), v32((int32_t)I18(w))); }
 SPUOP void op_hint(SPUThread& t SPU_RFA, uint32_t) {}
 
 // ================= RI10
 SPUOP void op_lqd(SPUThread& t SPU_RFA, uint32_t w) { ls_load(t, R(RT(w)), pref(R(RA(w))) + (I10(w) << 4)); }
 SPUOP void op_stqd(SPUThread& t SPU_RFA, uint32_t w) { ls_store(t, R(RT(w)), pref(R(RA(w))) + (I10(w) << 4)); }
-#define W_IMM(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); int32_t imm = I10(w); \
-    for (int i = 0; i < 4; i++) { uint32_t x = a.w[i]; d.w[i] = (expr); } }
-#define H_IMM(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); int32_t imm = I10(w); \
-    for (int i = 0; i < 8; i++) { uint16_t x = a.h[i]; d.h[i] = (uint16_t)(expr); } }
-#define B_IMM(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); uint8_t imm = (uint8_t)I10(w); \
-    for (int i = 0; i < 16; i++) { uint8_t x = a.b[i]; d.b[i] = (uint8_t)(expr); } }
-W_IMM(op_ai, x + imm) H_IMM(op_ahi, x + imm)
-W_IMM(op_sfi, imm - x) H_IMM(op_sfhi, imm - x)
-W_IMM(op_andi, x & imm) H_IMM(op_andhi, x & imm) B_IMM(op_andbi, x & imm)
-W_IMM(op_ori, x | imm) H_IMM(op_orhi, x | imm) B_IMM(op_orbi, x | imm)
-W_IMM(op_xori, x ^ imm) H_IMM(op_xorhi, x ^ imm) B_IMM(op_xorbi, x ^ imm)
-W_IMM(op_ceqi, x == (uint32_t)imm ? ~0u : 0) H_IMM(op_ceqhi, x == (uint16_t)imm ? 0xFFFF : 0) B_IMM(op_ceqbi, x == imm ? 0xFF : 0)
-W_IMM(op_cgti, (int32_t)x > imm ? ~0u : 0) H_IMM(op_cgthi, (int16_t)x > (int16_t)imm ? 0xFFFF : 0)
-B_IMM(op_cgtbi, (int8_t)x > (int8_t)imm ? 0xFF : 0)
-W_IMM(op_clgti, x > (uint32_t)imm ? ~0u : 0) H_IMM(op_clgthi, x > (uint16_t)imm ? 0xFFFF : 0) B_IMM(op_clgtbi, x > imm ? 0xFF : 0)
-W_IMM(op_mpyi, (uint32_t)((int32_t)(int16_t)x * imm)) W_IMM(op_mpyui, (uint32_t)(x & 0xFFFF) * (uint32_t)(imm & 0xFFFF))
+#define W_IMM(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { const __m128i x = VI(R(RA(w))), m = v32(I10(w)); SVI(R(RT(w)), (expr)); }
+#define H_IMM(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { const __m128i x = VI(R(RA(w))), m = v16(I10(w)); SVI(R(RT(w)), (expr)); }
+#define B_IMM(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { const __m128i x = VI(R(RA(w))), m = v8(I10(w)); SVI(R(RT(w)), (expr)); }
+W_IMM(op_ai, _mm_add_epi32(x, m)) H_IMM(op_ahi, _mm_add_epi16(x, m))
+W_IMM(op_sfi, _mm_sub_epi32(m, x)) H_IMM(op_sfhi, _mm_sub_epi16(m, x))
+W_IMM(op_andi, _mm_and_si128(x, m)) H_IMM(op_andhi, _mm_and_si128(x, m)) B_IMM(op_andbi, _mm_and_si128(x, m))
+W_IMM(op_ori, _mm_or_si128(x, m)) H_IMM(op_orhi, _mm_or_si128(x, m)) B_IMM(op_orbi, _mm_or_si128(x, m))
+W_IMM(op_xori, _mm_xor_si128(x, m)) H_IMM(op_xorhi, _mm_xor_si128(x, m)) B_IMM(op_xorbi, _mm_xor_si128(x, m))
+W_IMM(op_ceqi, _mm_cmpeq_epi32(x, m)) H_IMM(op_ceqhi, _mm_cmpeq_epi16(x, m)) B_IMM(op_ceqbi, _mm_cmpeq_epi8(x, m))
+W_IMM(op_cgti, _mm_cmpgt_epi32(x, m)) H_IMM(op_cgthi, _mm_cmpgt_epi16(x, m)) B_IMM(op_cgtbi, _mm_cmpgt_epi8(x, m))
+W_IMM(op_clgti, gtu32(x, m)) H_IMM(op_clgthi, gtu16(x, m)) B_IMM(op_clgtbi, gtu8(x, m))
+W_IMM(op_mpyi, muls16(x, m)) W_IMM(op_mpyui, mulu16(x, m))
 SPUOP void op_heqi(SPUThread& t SPU_RFA, uint32_t w) { if ((int32_t)pref(R(RA(w))) == I10(w)) halt(t, "heqi", w); }
 SPUOP void op_hgti(SPUThread& t SPU_RFA, uint32_t w) { if ((int32_t)pref(R(RA(w))) > I10(w)) halt(t, "hgti", w); }
 SPUOP void op_hlgti(SPUThread& t SPU_RFA, uint32_t w) { if (pref(R(RA(w))) > (uint32_t)I10(w)) halt(t, "hlgti", w); }
@@ -108,17 +114,17 @@ SPUOP void op_hlgti(SPUThread& t SPU_RFA, uint32_t w) { if (pref(R(RA(w))) > (ui
 // ================= RI16
 SPUOP void op_br(SPUThread& t SPU_RFA, uint32_t w) { t.npc = (t.pc + (I16(w) << 2)) & 0x3FFFC; }
 SPUOP void op_bra(SPUThread& t SPU_RFA, uint32_t w) { t.npc = (I16(w) << 2) & 0x3FFFC; }
-SPUOP void set_link(SPUThread& t SPU_RFA, uint32_t r) { SPUReg& d = R(r); d.w[0] = d.w[1] = d.w[2] = 0; d.w[3] = (t.pc + 4) & 0x3FFFC; }
+SPUOP void set_link(SPUThread& t SPU_RFA, uint32_t r) { SVI(R(r), _mm_set_epi32((int)((t.pc + 4) & 0x3FFFC), 0, 0, 0)); }
 SPUOP void op_brsl(SPUThread& t SPU_RFA, uint32_t w) { uint32_t tg = (t.pc + (I16(w) << 2)) & 0x3FFFC; set_link(t SPU_RFP, RT(w)); t.npc = tg; }
 SPUOP void op_brasl(SPUThread& t SPU_RFA, uint32_t w) { uint32_t tg = (I16(w) << 2) & 0x3FFFC; set_link(t SPU_RFP, RT(w)); t.npc = tg; }
 SPUOP void op_brnz(SPUThread& t SPU_RFA, uint32_t w) { if (pref(R(RT(w))) != 0) t.npc = (t.pc + (I16(w) << 2)) & 0x3FFFC; }
 SPUOP void op_brz(SPUThread& t SPU_RFA, uint32_t w) { if (pref(R(RT(w))) == 0) t.npc = (t.pc + (I16(w) << 2)) & 0x3FFFC; }
 SPUOP void op_brhnz(SPUThread& t SPU_RFA, uint32_t w) { if (R(RT(w)).h[6] != 0) t.npc = (t.pc + (I16(w) << 2)) & 0x3FFFC; }
 SPUOP void op_brhz(SPUThread& t SPU_RFA, uint32_t w) { if (R(RT(w)).h[6] == 0) t.npc = (t.pc + (I16(w) << 2)) & 0x3FFFC; }
-SPUOP void op_il(SPUThread& t SPU_RFA, uint32_t w) { SPUReg& d = R(RT(w)); for (int i = 0; i < 4; i++) d.sw[i] = I16(w); }
-SPUOP void op_ilh(SPUThread& t SPU_RFA, uint32_t w) { SPUReg& d = R(RT(w)); for (int i = 0; i < 8; i++) d.h[i] = (uint16_t)U16(w); }
-SPUOP void op_ilhu(SPUThread& t SPU_RFA, uint32_t w) { SPUReg& d = R(RT(w)); for (int i = 0; i < 4; i++) d.w[i] = U16(w) << 16; }
-SPUOP void op_iohl(SPUThread& t SPU_RFA, uint32_t w) { SPUReg& d = R(RT(w)); for (int i = 0; i < 4; i++) d.w[i] |= U16(w); }
+SPUOP void op_il(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), v32(I16(w))); }
+SPUOP void op_ilh(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), v16((int32_t)U16(w))); }
+SPUOP void op_ilhu(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), v32((int32_t)(U16(w) << 16))); }
+SPUOP void op_iohl(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), _mm_or_si128(VI(R(RT(w))), v32((int32_t)U16(w)))); }
 SPUOP void op_fsmbi(SPUThread& t SPU_RFA, uint32_t w) { SPUReg& d = R(RT(w)); uint32_t m = U16(w);
     for (int i = 0; i < 16; i++) BB(d, i) = (m >> (15 - i)) & 1 ? 0xFF : 0; }
 SPUOP void op_lqa(SPUThread& t SPU_RFA, uint32_t w) { ls_load(t, R(RT(w)), I16(w) << 2); }
@@ -128,80 +134,92 @@ SPUOP void op_stqr(SPUThread& t SPU_RFA, uint32_t w) { ls_store(t, R(RT(w)), t.p
 
 // ================= RI8 (float <-> int with scale)
 static inline double pow2(int n) { uint64_t u = (uint64_t)(1023 + n) << 52; double d; __builtin_memcpy(&d, &u, 8); return d; }
-SPUOP void op_cflts(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(173 - (int)((w >> 14) & 0xFF));
+// Scaling by a power of two is exact in single precision as long as the factor and the result are normal numbers; the odd scales go through double.
+static inline __m128 pow2f(int n) { return _mm_castsi128_ps(v32((127 + n) << 23)); }
+SPUOP void op_cflts(SPUThread& t SPU_RFA, uint32_t w) { const int n = 173 - (int)((w >> 14) & 0xFF);
+    if (n <= 127) { const __m128 v = _mm_mul_ps(VF(R(RA(w))), pow2f(n)), big = _mm_cmpge_ps(v, _mm_set1_ps(2147483648.0f));   // too large: 7FFFFFFF, cvttps gives 80000000
+        SVI(R(RT(w)), _mm_and_si128(_mm_xor_si128(_mm_cvttps_epi32(v), _mm_castps_si128(big)), _mm_castps_si128(_mm_cmpord_ps(v, v)))); return; }
+    SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(n);
     for (int i = 0; i < 4; i++) { double v = (double)a.f[i] * s;
         d.sw[i] = v != v ? 0 : v >= 2147483648.0 ? 0x7FFFFFFF : v < -2147483648.0 ? (int32_t)0x80000000 : (int32_t)v; } }
-SPUOP void op_cfltu(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(173 - (int)((w >> 14) & 0xFF));
+SPUOP void op_cfltu(SPUThread& t SPU_RFA, uint32_t w) { const int n = 173 - (int)((w >> 14) & 0xFF);
+    if (n <= 127) { const __m128 v = _mm_max_ps(_mm_mul_ps(VF(R(RA(w))), pow2f(n)), _mm_setzero_ps());   // negative and not-a-number: 0
+#ifdef __AVX512VL__
+        SVI(R(RT(w)), _mm_cvttps_epu32(v)); return; }   // too large: FFFFFFFF
+#else
+        const __m128 half = _mm_set1_ps(2147483648.0f), hi = _mm_cmpge_ps(v, half), big = _mm_cmpge_ps(v, _mm_set1_ps(4294967296.0f));
+        const __m128i r = _mm_xor_si128(_mm_cvttps_epi32(_mm_sub_ps(v, _mm_and_ps(hi, half))), _mm_slli_epi32(_mm_castps_si128(hi), 31));
+        SVI(R(RT(w)), _mm_or_si128(r, _mm_castps_si128(big))); return; }
+#endif
+    SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(n);
     for (int i = 0; i < 4; i++) { double v = (double)a.f[i] * s;
         d.w[i] = !(v > 0) ? 0 : v >= 4294967296.0 ? 0xFFFFFFFF : (uint32_t)v; } }
-SPUOP void op_csflt(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(-(155 - (int)((w >> 14) & 0xFF)));
+SPUOP void op_csflt(SPUThread& t SPU_RFA, uint32_t w) { const int n = (int)((w >> 14) & 0xFF) - 155;
+    if (n >= -95 && n <= 95) { SVF(R(RT(w)), _mm_mul_ps(_mm_cvtepi32_ps(VI(R(RA(w)))), pow2f(n))); return; }
+    SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(n);
     for (int i = 0; i < 4; i++) d.f[i] = (float)((double)a.sw[i] * s); }
-SPUOP void op_cuflt(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(-(155 - (int)((w >> 14) & 0xFF)));
+SPUOP void op_cuflt(SPUThread& t SPU_RFA, uint32_t w) { const int n = (int)((w >> 14) & 0xFF) - 155;
+#ifdef __AVX512VL__
+    if (n >= -95 && n <= 95) { SVF(R(RT(w)), _mm_mul_ps(_mm_cvtepu32_ps(VI(R(RA(w)))), pow2f(n))); return; }
+#endif
+    SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); double s = pow2(n);
     for (int i = 0; i < 4; i++) d.f[i] = (float)((double)a.w[i] * s); }
 
 // ================= RR
-#define W_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
-    for (int i = 0; i < 4; i++) { uint32_t x = a.w[i], y = b.w[i]; (void)x; (void)y; d.w[i] = (uint32_t)(expr); } }
-#define H_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
-    for (int i = 0; i < 8; i++) { uint16_t x = a.h[i], y = b.h[i]; (void)x; (void)y; d.h[i] = (uint16_t)(expr); } }
-#define B_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
-    for (int i = 0; i < 16; i++) { uint8_t x = a.b[i], y = b.b[i]; (void)x; (void)y; d.b[i] = (uint8_t)(expr); } }
-#define W_RRT(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
-    for (int i = 0; i < 4; i++) { uint32_t x = a.w[i], y = b.w[i], z = d.w[i]; (void)z; d.w[i] = (uint32_t)(expr); } }
-#define W_RI7(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); int32_t imm = I7(w); \
-    for (int i = 0; i < 4; i++) { uint32_t x = a.w[i]; d.w[i] = (uint32_t)(expr); } }
-#define H_RI7(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); int32_t imm = I7(w); \
-    for (int i = 0; i < 8; i++) { uint16_t x = a.h[i]; d.h[i] = (uint16_t)(expr); } }
+#define W_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { const __m128i x = VI(R(RA(w))), y = VI(R(RB(w))); (void)x; (void)y; SVI(R(RT(w)), (expr)); }
+#define H_RR W_RR
+#define B_RR W_RR
+#define W_RRT(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { const __m128i x = VI(R(RA(w))), y = VI(R(RB(w))), z = VI(R(RT(w))); SVI(R(RT(w)), (expr)); }
+#define W_RI7(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { const __m128i x = VI(R(RA(w))); const int32_t imm = I7(w); SVI(R(RT(w)), (expr)); }
+#define H_RI7 W_RI7
+// variable halfword shifts: no such instruction before AVX-512, one lane after the other
+#define H_LANES(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
+    for (int i = 0; i < 8; i++) { uint16_t x = a.h[i], y = b.h[i]; d.h[i] = (uint16_t)(expr); } }
+#define W_LANES_T(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
+    for (int i = 0; i < 4; i++) { uint32_t x = a.w[i], y = b.w[i], z = d.w[i]; d.w[i] = (uint32_t)(expr); } }
 
-W_RR(op_a, x + y) H_RR(op_ah, x + y) W_RR(op_sf, y - x) H_RR(op_sfh, y - x)
-W_RR(op_cg, ((uint64_t)x + y) >> 32) W_RR(op_bg, y >= x ? 1 : 0)
-W_RRT(op_addx, x + y + (z & 1)) W_RRT(op_sfx, y + ~x + (z & 1))
-W_RRT(op_cgx, ((uint64_t)x + y + (z & 1)) >> 32) W_RRT(op_bgx, ((uint64_t)y + (uint32_t)~x + (z & 1)) >> 32)
-W_RR(op_mpy, (int32_t)(int16_t)x * (int16_t)y) W_RR(op_mpyu, (x & 0xFFFF) * (y & 0xFFFF))
-W_RR(op_mpyh, ((x >> 16) * (y & 0xFFFF)) << 16) W_RR(op_mpys, ((int32_t)(int16_t)x * (int16_t)y) >> 16)
-W_RR(op_mpyhh, (int32_t)(int16_t)(x >> 16) * (int16_t)(y >> 16)) W_RR(op_mpyhhu, (x >> 16) * (y >> 16))
-W_RRT(op_mpyhha, z + (int32_t)(int16_t)(x >> 16) * (int16_t)(y >> 16)) W_RRT(op_mpyhhau, z + (x >> 16) * (y >> 16))
-W_RR(op_clz, x ? __builtin_clz(x) : 32)
-B_RR(op_cntb, __builtin_popcount(x)) B_RR(op_avgb, ((uint32_t)x + y + 1) >> 1) B_RR(op_absdb, x > y ? x - y : y - x)
-W_RR(op_and, x & y) W_RR(op_andc, x & ~y) W_RR(op_or, x | y) W_RR(op_orc, x | ~y) W_RR(op_xor, x ^ y)
-W_RR(op_nand, ~(x & y)) W_RR(op_nor, ~(x | y)) W_RR(op_eqv, ~(x ^ y))
-H_RR(op_shlh, (y & 0x1F) > 15 ? 0 : x << (y & 0x1F)) H_RI7(op_shlhi, (imm & 0x1F) > 15 ? 0 : x << (imm & 0x1F))
-SPUOP void op_shl(SPUThread& t SPU_RFA, uint32_t w) { __m128i x = VI(R(RA(w))), y = _mm_and_si128(VI(R(RB(w))), _mm_set1_epi32(63)); SVI(R(RT(w)), _mm_sllv_epi32(x, y)); }   // counts above 31 give 0 (or the sign)
- W_RI7(op_shli, (imm & 0x3F) > 31 ? 0 : x << (imm & 0x3F))
-H_RR(op_roth, (uint16_t)((x << (y & 15)) | (x >> ((16 - (y & 15)) & 15)))) H_RI7(op_rothi, (uint16_t)((x << (imm & 15)) | (x >> ((16 - (imm & 15)) & 15))))
-W_RR(op_rot, (x << (y & 31)) | (x >> ((32 - (y & 31)) & 31))) W_RI7(op_roti, (x << (imm & 31)) | (x >> ((32 - (imm & 31)) & 31)))
-H_RR(op_rothm, ((0 - y) & 0x1F) > 15 ? 0 : x >> ((0 - y) & 0x1F)) H_RI7(op_rothmi, ((0 - imm) & 0x1F) > 15 ? 0 : x >> ((0 - imm) & 0x1F))
-SPUOP void op_rotm(SPUThread& t SPU_RFA, uint32_t w) { __m128i x = VI(R(RA(w))), y = _mm_and_si128(_mm_sub_epi32(_mm_setzero_si128(), VI(R(RB(w)))), _mm_set1_epi32(63)); SVI(R(RT(w)), _mm_srlv_epi32(x, y)); }   // counts above 31 give 0 (or the sign)
- W_RI7(op_rotmi, ((0 - imm) & 0x3F) > 31 ? 0 : x >> ((0 - imm) & 0x3F))
-H_RR(op_rotmah, (int16_t)x >> (((0 - y) & 0x1F) > 15 ? 15 : ((0 - y) & 0x1F)))
-H_RI7(op_rotmahi, (int16_t)x >> (((0 - imm) & 0x1F) > 15 ? 15 : ((0 - imm) & 0x1F)))
-SPUOP void op_rotma(SPUThread& t SPU_RFA, uint32_t w) { __m128i x = VI(R(RA(w))), y = _mm_and_si128(_mm_sub_epi32(_mm_setzero_si128(), VI(R(RB(w)))), _mm_set1_epi32(63)); SVI(R(RT(w)), _mm_srav_epi32(x, y)); }   // counts above 31 give 0 (or the sign)
-W_RI7(op_rotmai, (int32_t)x >> (((0 - imm) & 0x3F) > 31 ? 31 : ((0 - imm) & 0x3F)))
-B_RR(op_ceqb, x == y ? 0xFF : 0) H_RR(op_ceqh, x == y ? 0xFFFF : 0) W_RR(op_ceq, x == y ? ~0u : 0)
-B_RR(op_cgtb, (int8_t)x > (int8_t)y ? 0xFF : 0) H_RR(op_cgth, (int16_t)x > (int16_t)y ? 0xFFFF : 0) W_RR(op_cgt, (int32_t)x > (int32_t)y ? ~0u : 0)
-B_RR(op_clgtb, x > y ? 0xFF : 0) H_RR(op_clgth, x > y ? 0xFFFF : 0) W_RR(op_clgt, x > y ? ~0u : 0)
-SPUOP void op_xsbh(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); for (int i = 0; i < 8; i++) d.sh[i] = (int8_t)a.h[i]; }
-SPUOP void op_xshw(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); for (int i = 0; i < 4; i++) d.sw[i] = (int16_t)a.w[i]; }
-SPUOP void op_xswd(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); for (int i = 0; i < 2; i++) d.sd[i] = (int32_t)a.d[i]; }
-SPUOP void op_sumb(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w));
-    for (int i = 0; i < 4; i++) {
-        uint32_t sa = a.b[4*i] + a.b[4*i+1] + a.b[4*i+2] + a.b[4*i+3], sb = b.b[4*i] + b.b[4*i+1] + b.b[4*i+2] + b.b[4*i+3];
-        d.w[i] = (sb << 16) | (sa & 0xFFFF);
-    } }
-SPUOP void op_orx(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w));
-    uint32_t v = a.w[0] | a.w[1] | a.w[2] | a.w[3]; d.w[0] = d.w[1] = d.w[2] = 0; d.w[3] = v; }
-SPUOP void op_fsmb(SPUThread& t SPU_RFA, uint32_t w) { uint32_t m = pref(R(RA(w))) & 0xFFFF; SPUReg& d = R(RT(w));
-    for (int i = 0; i < 16; i++) BB(d, i) = (m >> (15 - i)) & 1 ? 0xFF : 0; }
-SPUOP void op_fsmh(SPUThread& t SPU_RFA, uint32_t w) { uint32_t m = pref(R(RA(w))) & 0xFF; SPUReg& d = R(RT(w));
-    for (int i = 0; i < 8; i++) d.h[7 - i] = (m >> (7 - i)) & 1 ? 0xFFFF : 0; }
-SPUOP void op_fsm(SPUThread& t SPU_RFA, uint32_t w) { uint32_t m = pref(R(RA(w))) & 0xF; SPUReg& d = R(RT(w));
-    for (int i = 0; i < 4; i++) d.w[3 - i] = (m >> (3 - i)) & 1 ? ~0u : 0; }
-SPUOP void op_gbb(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); uint32_t v = 0;
-    for (int i = 0; i < 16; i++) v = (v << 1) | (BB(a, i) & 1); d.w[0] = d.w[1] = d.w[2] = 0; d.w[3] = v; }
-SPUOP void op_gbh(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); uint32_t v = 0;
-    for (int i = 0; i < 8; i++) v = (v << 1) | (a.h[7 - i] & 1); d.w[0] = d.w[1] = d.w[2] = 0; d.w[3] = v; }
-SPUOP void op_gb(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); uint32_t v = 0;
-    for (int i = 0; i < 4; i++) v = (v << 1) | (a.w[3 - i] & 1); d.w[0] = d.w[1] = d.w[2] = 0; d.w[3] = v; }
+W_RR(op_a, _mm_add_epi32(x, y)) H_RR(op_ah, _mm_add_epi16(x, y)) W_RR(op_sf, _mm_sub_epi32(y, x)) H_RR(op_sfh, _mm_sub_epi16(y, x))
+W_RR(op_cg, _mm_srli_epi32(gtu32(x, _mm_add_epi32(x, y)), 31)) W_RR(op_bg, _mm_add_epi32(gtu32(x, y), v32(1)))
+W_RRT(op_addx, _mm_add_epi32(_mm_add_epi32(x, y), _mm_and_si128(z, v32(1)))) W_RRT(op_sfx, _mm_add_epi32(_mm_sub_epi32(y, x), _mm_sub_epi32(_mm_and_si128(z, v32(1)), v32(1))))
+W_LANES_T(op_cgx, ((uint64_t)x + y + (z & 1)) >> 32) W_LANES_T(op_bgx, ((uint64_t)y + (uint32_t)~x + (z & 1)) >> 32)
+W_RR(op_mpy, muls16(x, y)) W_RR(op_mpyu, mulu16(x, y))
+W_RR(op_mpyh, _mm_slli_epi32(_mm_mullo_epi16(_mm_srli_epi32(x, 16), y), 16)) W_RR(op_mpys, _mm_srai_epi32(muls16(x, y), 16))
+W_RR(op_mpyhh, _mm_madd_epi16(_mm_srli_epi32(x, 16), _mm_srli_epi32(y, 16))) W_RR(op_mpyhhu, _mm_mullo_epi32(_mm_srli_epi32(x, 16), _mm_srli_epi32(y, 16)))
+W_RRT(op_mpyhha, _mm_add_epi32(z, _mm_madd_epi16(_mm_srli_epi32(x, 16), _mm_srli_epi32(y, 16)))) W_RRT(op_mpyhhau, _mm_add_epi32(z, _mm_mullo_epi32(_mm_srli_epi32(x, 16), _mm_srli_epi32(y, 16))))
+#ifdef __AVX512CD__
+W_RR(op_clz, _mm_lzcnt_epi32(x))
+#else
+SPUOP void op_clz(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); for (int i = 0; i < 4; i++) d.w[i] = a.w[i] ? __builtin_clz(a.w[i]) : 32; }
+#endif
+static inline __m128i popcnt8(__m128i x) { const __m128i n = _mm_setr_epi8(0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4), m = v8(15); return _mm_add_epi8(_mm_shuffle_epi8(n, _mm_and_si128(x, m)), _mm_shuffle_epi8(n, _mm_and_si128(_mm_srli_epi16(x, 4), m))); }
+B_RR(op_cntb, popcnt8(x)) B_RR(op_avgb, _mm_avg_epu8(x, y)) B_RR(op_absdb, _mm_or_si128(_mm_subs_epu8(x, y), _mm_subs_epu8(y, x)))
+W_RR(op_and, _mm_and_si128(x, y)) W_RR(op_andc, _mm_andnot_si128(y, x)) W_RR(op_or, _mm_or_si128(x, y)) W_RR(op_orc, _mm_or_si128(x, _mm_xor_si128(y, v32(-1)))) W_RR(op_xor, _mm_xor_si128(x, y))
+W_RR(op_nand, _mm_xor_si128(_mm_and_si128(x, y), v32(-1))) W_RR(op_nor, _mm_xor_si128(_mm_or_si128(x, y), v32(-1))) W_RR(op_eqv, _mm_xor_si128(_mm_xor_si128(x, y), v32(-1)))
+// shift counts above the lane width give 0 (or the sign), as on the SPU
+H_LANES(op_shlh, (y & 0x1F) > 15 ? 0 : x << (y & 0x1F)) H_RI7(op_shlhi, _mm_slli_epi16(x, imm & 0x1F))
+W_RR(op_shl, _mm_sllv_epi32(x, _mm_and_si128(y, v32(63)))) W_RI7(op_shli, _mm_slli_epi32(x, imm & 0x3F))
+H_LANES(op_roth, (uint16_t)((x << (y & 15)) | (x >> ((16 - (y & 15)) & 15)))) H_RI7(op_rothi, _mm_or_si128(_mm_slli_epi16(x, imm & 15), _mm_srli_epi16(x, 16 - (imm & 15))))
+SPUOP void op_rot(SPUThread& t SPU_RFA, uint32_t w) { const __m128i x = VI(R(RA(w))), n = _mm_and_si128(VI(R(RB(w))), v32(31)); SVI(R(RT(w)), _mm_or_si128(_mm_sllv_epi32(x, n), _mm_srlv_epi32(x, _mm_sub_epi32(v32(32), n)))); }
+W_RI7(op_roti, _mm_or_si128(_mm_slli_epi32(x, imm & 31), _mm_srli_epi32(x, 32 - (imm & 31))))
+H_LANES(op_rothm, ((0 - y) & 0x1F) > 15 ? 0 : x >> ((0 - y) & 0x1F)) H_RI7(op_rothmi, _mm_srli_epi16(x, (0 - imm) & 0x1F))
+W_RR(op_rotm, _mm_srlv_epi32(x, _mm_and_si128(_mm_sub_epi32(_mm_setzero_si128(), y), v32(63)))) W_RI7(op_rotmi, _mm_srli_epi32(x, (0 - imm) & 0x3F))
+H_LANES(op_rotmah, (int16_t)x >> (((0 - y) & 0x1F) > 15 ? 15 : ((0 - y) & 0x1F))) H_RI7(op_rotmahi, _mm_srai_epi16(x, (0 - imm) & 0x1F))
+W_RR(op_rotma, _mm_srav_epi32(x, _mm_and_si128(_mm_sub_epi32(_mm_setzero_si128(), y), v32(63)))) W_RI7(op_rotmai, _mm_srai_epi32(x, (0 - imm) & 0x3F))
+B_RR(op_ceqb, _mm_cmpeq_epi8(x, y)) H_RR(op_ceqh, _mm_cmpeq_epi16(x, y)) W_RR(op_ceq, _mm_cmpeq_epi32(x, y))
+B_RR(op_cgtb, _mm_cmpgt_epi8(x, y)) H_RR(op_cgth, _mm_cmpgt_epi16(x, y)) W_RR(op_cgt, _mm_cmpgt_epi32(x, y))
+B_RR(op_clgtb, gtu8(x, y)) H_RR(op_clgth, gtu16(x, y)) W_RR(op_clgt, gtu32(x, y))
+W_RR(op_xsbh, _mm_srai_epi16(_mm_slli_epi16(x, 8), 8)) W_RR(op_xshw, _mm_srai_epi32(_mm_slli_epi32(x, 16), 16)) W_RR(op_xswd, _mm_cvtepi32_epi64(_mm_shuffle_epi32(x, 0x08)))
+static inline __m128i sum4(__m128i x) { return _mm_madd_epi16(_mm_maddubs_epi16(x, v8(1)), v16(1)); }   // the 4 bytes of every word added up
+W_RR(op_sumb, _mm_or_si128(sum4(x), _mm_slli_epi32(sum4(y), 16)))
+SPUOP void op_orx(SPUThread& t SPU_RFA, uint32_t w) { __m128i x = VI(R(RA(w))); x = _mm_or_si128(x, _mm_srli_si128(x, 8)); x = _mm_or_si128(x, _mm_srli_si128(x, 4)); SVI(R(RT(w)), _mm_slli_si128(x, 12)); }
+// masks from the bits of the preferred slot, and back
+SPUOP void op_fsmb(SPUThread& t SPU_RFA, uint32_t w) { const __m128i b = _mm_set1_epi64x((long long)0x8040201008040201ull);
+    SVI(R(RT(w)), _mm_cmpeq_epi8(_mm_and_si128(_mm_shuffle_epi8(VI(R(RA(w))), _mm_setr_epi8(12, 12, 12, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 13, 13, 13)), b), b)); }
+SPUOP void op_fsmh(SPUThread& t SPU_RFA, uint32_t w) { const __m128i b = _mm_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128); SVI(R(RT(w)), _mm_cmpeq_epi16(_mm_and_si128(_mm_shuffle_epi8(VI(R(RA(w))), v16(0x0D0C)), b), b)); }
+SPUOP void op_fsm(SPUThread& t SPU_RFA, uint32_t w) { const __m128i b = _mm_setr_epi32(1, 2, 4, 8); SVI(R(RT(w)), _mm_cmpeq_epi32(_mm_and_si128(_mm_shuffle_epi32(VI(R(RA(w))), 0xFF), b), b)); }
+SPUOP void op_gbb(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), in_pref((uint32_t)_mm_movemask_epi8(_mm_slli_epi16(VI(R(RA(w))), 7)))); }
+SPUOP void op_gbh(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), in_pref((uint32_t)_mm_movemask_epi8(_mm_packs_epi16(_mm_srai_epi16(_mm_slli_epi16(VI(R(RA(w))), 15), 15), _mm_setzero_si128())))); }
+SPUOP void op_gb(SPUThread& t SPU_RFA, uint32_t w) { SVI(R(RT(w)), in_pref((uint32_t)_mm_movemask_ps(_mm_castsi128_ps(_mm_slli_epi32(VI(R(RA(w))), 31))))); }
 
 // quadword shifts/rotates, all in BE byte terms: a 128-bit integer whose MSB is BE byte 0.
 alignas(64) static const uint8_t QSH[80] = {128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
@@ -267,10 +285,6 @@ SPUOP void op_cwx(SPUThread& t SPU_RFA, uint32_t w) { gen_ctrl(t SPU_RFP, w, pre
 SPUOP void op_cdx(SPUThread& t SPU_RFA, uint32_t w) { gen_ctrl(t SPU_RFP, w, pref(R(RA(w))) + pref(R(RB(w))), 8); }
 
 // ---- floating point
-#define F_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
-    for (int i = 0; i < 4; i++) { float x = a.f[i], y = b.f[i]; d.f[i] = (expr); } }
-#define FC_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
-    for (int i = 0; i < 4; i++) { float x = a.f[i], y = b.f[i]; d.w[i] = (expr) ? ~0u : 0; } }
 #define D_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
     for (int i = 0; i < 2; i++) { double x = a.df[i], y = b.df[i], z = d.df[i]; (void)z; d.df[i] = (expr); } }
 #define DC_RR(name, expr) SPUOP void name(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)), b = R(RB(w)); SPUReg& d = R(RT(w)); \
@@ -284,9 +298,8 @@ VF_RR(op_fceq, _mm_cmpeq_ps(x, y)) VF_RR(op_fcmeq, _mm_cmpeq_ps(vabs(x), vabs(y)
 D_RR(op_dfa, x + y) D_RR(op_dfs, x - y) D_RR(op_dfm, x * y)
 D_RR(op_dfma, x * y + z) D_RR(op_dfms, x * y - z) D_RR(op_dfnms, z - x * y) D_RR(op_dfnma, -(x * y + z))
 DC_RR(op_dfceq, x == y) DC_RR(op_dfcmeq, fabs_(x) == fabs_(y)) DC_RR(op_dfcgt, x > y) DC_RR(op_dfcmgt, fabs_(x) > fabs_(y))
-SPUOP void op_frest(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w)); for (int i = 0; i < 4; i++) d.f[i] = 1.0f / a.f[i]; }
-SPUOP void op_frsqest(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w));
-    for (int i = 0; i < 4; i++) d.f[i] = (float)(1.0 / __builtin_sqrt((double)fabsf_(a.f[i]))); }
+SPUOP void op_frest(SPUThread& t SPU_RFA, uint32_t w) { SVF(R(RT(w)), _mm_div_ps(_mm_set1_ps(1.0f), VF(R(RA(w))))); }
+SPUOP void op_frsqest(SPUThread& t SPU_RFA, uint32_t w) { SVF(R(RT(w)), _mm256_cvtpd_ps(_mm256_div_pd(_mm256_set1_pd(1.0), _mm256_sqrt_pd(_mm256_cvtps_pd(vabs(VF(R(RA(w))))))))); }
 SPUOP void op_fi(SPUThread& t SPU_RFA, uint32_t w) { R(RT(w)) = R(RB(w)); }
 SPUOP void op_frds(SPUThread& t SPU_RFA, uint32_t w) { SPUReg a = R(RA(w)); SPUReg& d = R(RT(w));
     for (int i = 0; i < 2; i++) { float f = (float)a.df[i]; uint32_t u; __builtin_memcpy(&u, &f, 4); d.d[i] = (uint64_t)u << 32; } }
