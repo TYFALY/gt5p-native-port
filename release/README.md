@@ -18,7 +18,11 @@ Anywhere else, set `iso=` and `elf=` in `gt5p.ini`.
 
 ## Starting
 
-Double-click `play.bat`. Close the window to quit; save from the game's own Save menu.
+**With the launcher:** start `PrologueLauncher.exe` (built by `launcher/build.sh`, placed in this folder). It asks for your disc
+image or disc folder and your `EMAIN.elf`, checks them, writes their places to `gt5p.ini` and has a Play button. See
+[launcher/README.md](../launcher/README.md).
+
+**By hand:** double-click `play.bat`. Close the window to quit; save from the game's own Save menu.
 Saves go to `data\` in this folder. To keep progress from another copy, copy its `data\` folder here.
 
 Shaders are kept in one file, `shadercache.pak`, next to the exe. If it is missing, the first races build it again (a few seconds of missing objects

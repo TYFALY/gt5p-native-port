@@ -61,3 +61,8 @@ PERF_LOCK
 /*.bak
 /rp_*
 /shots_readme
+recomp/genl/
+recomp/difftest/bin/
+recomp/difftest/oldsrc/
+launch_test/
+launcher/build/
