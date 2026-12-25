@@ -319,7 +319,11 @@ static uint32_t rchcnt(SPUThread& t, uint32_t ch) {
 }
 static void wrch(SPUThread& t, uint32_t ch, uint32_t v) {
     switch (ch) {
-    case 1: t.event_mask = v; break;
+    case 1: t.event_mask = v;
+#ifdef SPU_EDGE
+        { static uint32_t seen[32][2]; static volatile int ns; int k = 0; while (k < ns && !(seen[k][0] == v && seen[k][1] == t.id >> 3)) k++; if (k == ns && ns < 32) { seen[k][0] = v; seen[k][1] = t.id >> 3; ns++; rt_print("[EVMASK] "); rt_print_hex(v, 8); rt_print(" id "); rt_print_hex(t.id, 4); rt_print(" pc "); rt_print_hex(t.pc, 5); rt_print("\n"); } }
+#endif
+        break;
     case 2: t.event_stat &= ~v; break;
     case 7: t.dec_value = v; t.dec_start_tb = tb_now(); break;
     case 9: break;
@@ -504,13 +508,25 @@ static inline bool code_matches(const uint8_t* ls, const uint32_t* code, uint32_
 // SPU single precision has no denormals (inputs and results are flushed to zero). x86 keeps them and takes a ~100x slow path,
 // which starves the audio job chain when a filter's state decays towards zero.
 struct SpuFtz { unsigned old; SpuFtz() : old(_mm_getcsr()) { _mm_setcsr(old | 0x8040); } ~SpuFtz() { _mm_setcsr(old); } };
+#ifdef SPU_EDGE
+struct SpuEdge { const SpuBlockDef *a, *b; uint64_t n; }; static SpuEdge* g_edge[1024]; static const SpuBlockDef* g_eprev[1024];   // one table per worker: a shared one stops the game
+void spu_edge(SPUThread& t, const SpuBlockDef* d) {
+    const uint32_t M = 65535; static volatile uint32_t done; uint32_t st = g_dbg.knob[15], id = t.id & 1023; const SpuBlockDef*& p = g_eprev[id]; const SpuBlockDef* a = p; p = d; if (st == 0 || t.id < 0x100) return;
+    if (st == 2) { if (done || __atomic_exchange_n(&done, 1, __ATOMIC_SEQ_CST)) return; HANDLE f = CreateFileA("spuedge.bin", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w; static uint32_t r[65536][6];
+        for (uint32_t k = 0; k < 1024; k++) if (SpuEdge* e = g_edge[k]) { uint32_t n = 0; for (uint32_t i = 0; i <= M; i++) if (e[i].n) { uint32_t* q = r[n++]; q[0] = e[i].a ? e[i].a->pc : 0; q[1] = e[i].a ? e[i].a->len : 0; q[2] = e[i].b->pc; q[3] = e[i].b->len; q[4] = (uint32_t)e[i].n; q[5] = k; } WriteFile(f, r, n * 24, &w, nullptr); }
+        CloseHandle(f); rt_print("[EDGE] written\n"); return; }
+    SpuEdge*& T = g_edge[id]; if (!T) T = (SpuEdge*)VirtualAlloc(nullptr, sizeof(SpuEdge) * (M + 1), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    uint32_t h = (uint32_t)(((uint64_t)a * 0x9E3779B97F4A7C15ull ^ (uint64_t)d * 0xC2B2AE3D27D4EB4Full) >> 48);
+    for (int k = 0; k < 256; k++, h = (h + 1) & M) { SpuEdge& e = T[h]; if (e.a == a && e.b == d) { e.n++; return; } if (!e.b) { e.a = a; e.b = d; e.n = 1; return; } }
+}
+#endif
 uint32_t spu_run(SPUThread& t) {
     SpuFtz ftz;
     if (g_spu_mode < 0) spu_blocks_init();
     if (!t.bcache) { t.bcache = (SpuBlockCache*)VirtualAlloc(nullptr, (sizeof(SpuBlockCache) << 16) + 16384, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); t.code_map = (uint8_t*)(t.bcache + 65536); }
     if (!t.code_epoch) spu_code_dirty(t);
     const int mode = g_spu_mode;
-    t.stop_request = false;
+    t.stop_request = false; t.noloop = g_dbg.knob[7];
     bool head = true;   // at the start of a basic block
     uint32_t run = 0;   // instructions interpreted since the last block head
     while (!t.stop_request) {
@@ -537,6 +553,9 @@ uint32_t spu_run(SPUThread& t) {
                 }
             }
             if (def) { SSTAT(0, 1);
+#ifdef SPU_EDGE   // DBG=-DSPU_EDGE: which block follows which, written to spuedge.bin after `knob 15 1` (from pc, from def, to def, count, instructions)
+                extern void spu_edge(SPUThread& t, const SpuBlockDef* d); spu_edge(t, def);
+#endif
 #ifdef SPU_STAT
                 if (g_ss[0] >= 100000000u) { static uint8_t lk; if (!__atomic_exchange_n(&lk, 1, __ATOMIC_ACQUIRE)) { if (g_ss[0] >= 100000000u) ss_print(); __atomic_store_n(&lk, 0, __ATOMIC_RELEASE); } }
 #endif

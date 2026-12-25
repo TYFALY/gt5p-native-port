@@ -62,7 +62,7 @@ def emit(k, pc, code):
             rel = None
             if name in ('op_br', 'op_brz', 'op_brnz', 'op_brhz', 'op_brhnz'):
                 v = (w >> 7) & 0xFFFF; v -= 0x10000 if v & 0x8000 else 0; rel = (a + 4 * v) & 0x3FFFC
-            loop = f'if (t.npc == 0x{pc:X} && n < 200000 && !t.stop_request && !t.ie) goto top; ' if rel == pc else ''
+            loop = f'if (t.npc == 0x{pc:X} && n < 200000 && spu_may_loop(t)) goto top; ' if rel == pc or rel is None and name != 'op_iret' else ''   # rel None: branch to a register, often the block's own start
             if name in COND:
                 out.append(f'    if (t.npc != 0x{a + 4:X}) {{ n += {i + 1}; {loop}t.pc = t.npc & 0x3FFFC; goto out; }}')
             else:

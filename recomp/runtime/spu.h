@@ -45,12 +45,16 @@ struct SPUThread {
     // [code_lo, code_hi) = quick test around all of it: jobs keep data between their code, which must not throw the checks away.
     uint32_t code_epoch, code_lo, code_hi;
     struct SpuBlockCache* bcache;   // 64K entries, kept across spu_init_thread
+    uint32_t noloop;                // test switch (knob 7): with interrupts on, loops go through the dispatcher at every pass, as before
     uint8_t* code_map;              // one byte per 16 bytes of local store: bit k = word k there belongs to checked code
 };
 struct SpuBlockCache { const struct SpuBlockDef* def; uint32_t epoch; };
 void spu_code_dirty(SPUThread& t);
 void spu_code_written(SPUThread& t, uint32_t a, uint32_t size);
 void spu_code_store(SPUThread& t, uint32_t a, __m128i v);   // a 16-byte store v is about to go to address a, which shares its piece with code
+// May a block that jumps to its own start go round inside the block? An SPU interrupt has to be taken between two blocks, but the jobs run with interrupts
+// enabled only for "DMA list stalled" (event 2), which nothing but the program's own DMA commands can raise, and a block with a loop in it has none.
+static inline bool spu_may_loop(const SPUThread& t) { return !t.stop_request && (!t.ie || !(t.event_mask & ~2u) && !t.noloop); }
 static inline void spu_ls_written(SPUThread& t, uint32_t a, uint32_t size) { if (a < t.code_hi && a + size > t.code_lo) spu_code_written(t, a, size); }
 
 void spu_init_thread(SPUThread& t);
