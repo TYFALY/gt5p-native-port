@@ -82,6 +82,7 @@ The file explains every setting. The picture ones:
 | `texpack` | 1 | sharper textures from `texpack.pak`, if you have made one |
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |
 | `cuberes` | 4 | sharpness of the reflections in car paint, glass and chrome (1 = PS3) |
+| `carpaint` | 1 | glossy lacquer on car bodies, fine flakes in metallic colours; 0 = PS3 paint, up to 2 |
 | `grade` | 1 | colour, soft glow and light distance haze; 0 = original look, up to 2 |
 | `motionblur` | 1 | road and scenery streak with speed in races, instruments stay sharp; 0 = off, up to 2. NVIDIA RTX cards only |
 | `fogfix` | 1 | coloured, shaded grandstand crowds (the fog factor the PS3 hands to shader programs) |

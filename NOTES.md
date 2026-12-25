@@ -860,3 +860,26 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - Belong to another engine or machine: Lumen, MegaLights, Nanite, Virtual Shadow Maps, Substrate, Runtime Virtual Texturing, PCG, World Partition, Niagara, TSR, Chaos (Unreal), VFX Graph (Unity), PSSR (PS5 Pro), Metal (Apple).
 - Tools for artists making new content: Houdini, Substance, Megascans, photogrammetry, LiDAR, Gaussian splatting, AxF, EmberGen. New tyre or body physics (PhysX, Jolt, Pacejka, soft bodies) would replace the game's own driving feel.
 - No gain here: DirectX 12 Ultimate, Vulkan, mesh shaders, variable rate shading, DirectStorage. They help a busy graphics card or loading; the limit is the game's main thread.
+
+## (at) Clear-coat paint, one-command test, online research (2026-12-25)
+
+- **Clear-coat car paint** (`--carpaint[=0..2]`, ini, F1, launcher; paint.inc, paint.hlsl): every program that samples the live cube map (unit 14) gets an extra step on its final colour. Kinds: 2 = paint (colour comes from a table read by viewing angle, unit 0
+  with coordinates from a register), 1 = livery picture, 0 = glass, lamps, chrome (left alone). Adds a lacquer layer (6.5 % reflection straight on, more at the edges, bright surroundings expanded), a small sharp highlight from the sun or lamp behind the shadow
+  mask, and metal flakes of 0.5 mm that fade out with distance. Metallic is recognised by itself: the paint table changes with the angle. Main body program 96BC2A58.
+- The place on the car comes through the unused `.w` of three vertex outputs (vscl.w = -12345 switches it on). The strength sits in bits 24-30 of pad3.x; bit 31 is fogfix. It first used bit 31 too, which left a weak grain with the paint switched off.
+- See-through draws are left out: a sticker on a window (BLITZ ER34, "SHAFT") became a white rectangle.
+- **Open: the bottom 2 to 4 of 1080 lines show the top of the picture** in live races (London, High Speed Ring, Suzuka; also in pictures from before this session, with every picture option off as well). Clamping unit 0 of the scene copy (scene0) did not change it.
+  Hardly visible in heat.cap, not in race.cap. Next: `gt5.py draws` + `skip draw` in a paused London race. Test: brightness of the last 12 rows against the rows above.
+- **`python tools/go.py [track]`** = build, saved frames, race, photo, fps with a note when other programs were busy, errors from the log. `python tools/paintlab.py OUT.png "-,+" a.cap b.cap` = paint off / built in / any .hlsl file, about 4 s per picture, no build.
+- Two commands to one game at the same time: the second one fails with "does not answer". That is the pipe, not a hang.
+
+### Online play between two PCs: what the program contains
+- Official service: closed in 2011, no private replacement found. The program asks a web server ("Grim") for events and rankings; none of that can be reached any more.
+- The race part does not need that server in principle: MOrganizer has buildRace (004230f8), joinRace (00429ec0), requestEntry, setNetworkStartSync, startSession, is_host; race parameters have online_on, is_lan, entry_max, disable_collision. Real code, not empty stubs.
+  It talks over plain sockets (sendto 00715290.., recvfrom 00714f00..) and brings its own NAT detection. It imports neither sceNpMatching2 nor sceNpSignaling.
+- Today the port says "offline" everywhere and its sockets do nothing.
+- Way A, the game's own netcode: real sockets behind the socket calls, a made-up player name, buildRace / joinRace called through the debug channel instead of the lost lobby. Smallest useful experiment: two games on one PC. Gives the game's own lag handling, collisions and results.
+  Not known: what the race code wants from the server first (session keys, entry list), and whether is_lan skips it.
+- Way B, own netcode: each game sends its car's position, speed and wheels, and the other shows it in place of a computer car. Independent of the old server. Not known: where a car's state lives in memory; collisions would only be rough.
+- Finding each other over the internet, both ways: a code to copy and paste or a very small meeting server, then hole punching (libjuice, MPL-2.0, does this and relays). About one home connection in five needs a relay (measured in 2006, probably different today). A virtual LAN program would do for a first test.
+- Order: A with two games on one PC, decide after that. Every player needs their own copy of the game.

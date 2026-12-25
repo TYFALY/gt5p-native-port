@@ -52,6 +52,7 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 - **Sharp sun shadows.** The shadow map has 16 times the detail of the original.
 - **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
 - **Richer picture:** gentle colour grading, a soft glow around bright spots and light haze in the distance. One switch brings back the original look.
+- **Clear-coat car paint:** bodywork gets a glossy lacquer layer, and metallic colours get fine flakes up close. `carpaint=0` brings back the PS3 paint.
 - **Motion blur** on NVIDIA RTX cards: the road streaks past at speed while the gauges and your own car stay sharp. `motionblur=0` turns it off.
 - **Crowds in colour.** The people in the grandstands were grey cut-outs in earlier versions of this port. Now you can see their clothes.
 - **Your controller, your buttons.** The confirm prompt changes to match what you hold: PlayStation, Xbox or Switch pad, or the keyboard. (Brand new: so far only the keyboard symbol has been seen in the game itself.)

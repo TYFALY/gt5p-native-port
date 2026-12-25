@@ -29,6 +29,7 @@ static const DOpt D_OPT[] = {
     {"shadows", "Sun shadows", 0, 1, 1, [] { return (double)g_shadowcmp; }, [](double v) { g_shadowcmp = v > 0; }},
     {"shadowres", "  shadow sharpness (1 = PS3)", 1, 4, 1, [] { return (double)shadowres(); }, [](double v) { g_shres = (int)v; d_drop_surfaces(); }},
     {"cuberes", "Car reflection sharpness (1 = PS3)", 1, 4, 1, [] { return (double)cuberes(); }, [](double v) { g_cuberes = (int)v; d_drop_surfaces(); }},
+    {"carpaint", "Clear-coat car paint", 0, 2, 0.25, [] { return (double)paint_str(); }, [](double v) { g_paint = (float)v; }},
     {"grade", "Colour, glow and haze", 0, 2, 0.25, [] { return (double)grade_str(); }, [](double v) { GR.parsed = true; GR.str = (float)v; }},
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
     {"crowdres", "Crowd sharpness (1-4)", 1, 4, 1, [] { return (double)crowdres(); }, [](double v) { g_crowdres = (int)v; d_drop_surfaces(); }},
@@ -48,7 +49,7 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"grade", "grade"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
         char v[64]; snprintf(v, sizeof v, "%s=%g", k[1], vr_want(o.name, o.get())); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }
@@ -219,7 +220,7 @@ static void dbg_keys() {
 // RSX thread, once per flip and ~60 times a second while paused
 static void dbg_tick(bool flip) {
     if (!g_dbg) return;
-    static bool first; if (!first) { first = true; rt_parse(); ssao_parse(); texup_parse(); tp_on(); shadowcmp_on(); fogfix_on(); crowdres(); shadowres(); cuberes(); grade_str(); if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL; }   // options that are otherwise read at first use: the menu shows and saves them
+    static bool first; if (!first) { first = true; rt_parse(); ssao_parse(); texup_parse(); tp_on(); shadowcmp_on(); fogfix_on(); crowdres(); shadowres(); cuberes(); paint_str(); grade_str(); if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL; }   // options that are otherwise read at first use: the menu shows and saves them
     if (flip) { static uint64_t t0; static uint32_t n; uint64_t t = qpc(); LARGE_INTEGER f; QueryPerformanceFrequency(&f); n++; if (t - t0 > (uint64_t)f.QuadPart / 2) { if (t0) D.fps = (float)(n * (double)f.QuadPart / (t - t0)); t0 = t; n = 0; }
         if (g_dbgr.n) { g_dbgr.last = g_dbgr.n; g_dbgr.n = 0; if (g_dbgr.rec) g_dbgr.rec--; } }   // some screens flip twice per drawn frame
     dbg_keys(); std::vector<std::shared_ptr<DJob>> j; EnterCriticalSection(&D.cs); j.swap(D.jobs); for (auto& l : D.locks) d_wr(l.ea, l.v.data(), l.v.size()); LeaveCriticalSection(&D.cs);

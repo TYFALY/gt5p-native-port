@@ -652,7 +652,7 @@ static ID3D11ShaderResourceView* volume_texture(uint32_t ea, uint32_t fmt, uint3
 
 // ---- fragment program -> HLSL
 struct FPIns { uint32_t w[4]; float k[4]; uint32_t has_k; };
-struct PSEntry { uint64_t key; ID3D11PixelShader* ps; uint32_t texmask; };
+struct PSEntry { uint64_t key; ID3D11PixelShader* ps; uint32_t texmask; bool paint; };
 enum { PS_MAX = 16384, VS_MAX = 8192 };   // a full table means surfaces are not drawn (black roads in the fifth race of one game: about 400 new programs per track)
 static PSEntry g_ps[PS_MAX]; static int g_nps;
 static const char* PS_HEAD =
@@ -716,6 +716,7 @@ enum { HAZE_KEY = 0xB69B6EF8 };
 static const char* HAZE_SRC = "float4 hznoise(Texture2D t, SamplerState sm, float2 uv) { float2 p = uv * 128 - 0.5, i = floor(p), f = p - i, g = 1 - f;\n"
 "  float2 w0 = g * g * g / 6, w1 = 2.0 / 3 - 0.5 * f * f * (2 - f), w3 = f * f * f / 6, w2 = 1 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3, x = (i - 0.5 + w1 / a) / 128, y = (i + 1.5 + w3 / b) / 128;\n"
 "  float v = (t.SampleLevel(sm, x, 0).g * a.x + t.SampleLevel(sm, float2(y.x, x.y), 0).g * b.x) * a.y + (t.SampleLevel(sm, float2(x.x, y.y), 0).g * a.x + t.SampleLevel(sm, y, 0).g * b.x) * b.y; return (0.5 + (v - 0.72) * 1.5).xxxx; }\n";
+#include "paint.inc"
 static bool g_resolve_src;   // the program being built has a floor: its unit 0 taps can be the scene copy
 static void tex_expr(char* o, uint32_t u, const char* c, bool ex) {
     if (g_pskey == HAZE_KEY && u == 1) { sprintf(o, "hznoise(T[1], SM[1], (%s).xy)", c); return; }
@@ -730,9 +731,9 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
     { static char* longhead; if (np > 512 && !longhead) { size_t n = strlen(PS_HEAD); const char* q = strstr(PS_HEAD, "K[512]"); longhead = (char*)malloc(n + 2); size_t a = (size_t)(q - PS_HEAD);   // short programs keep their old text: the shader cache stays valid
         memcpy(longhead, PS_HEAD, a); memcpy(longhead + a, "K[2048]", 7); memcpy(longhead + a + 7, q + 6, n - a - 6 + 1); }
       s.f("// fp %08x key %08X\n%s", g_reg[0x8E4 / 4], g_pskey, np > 512 ? longhead : PS_HEAD); }   // first line: not part of the cache key
-    if (has_floor(prog, np)) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC);
+    if (has_floor(prog, np)) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC); const bool paint = paint_prog(prog, np); if (paint) { int k = paint_sun(prog, np); s.f("#define KEY 0x%08X\n#define KIND %d\n", g_pskey, paint_kind(prog, np)); if (k >= 0) s.f("#define SUN K[%d].xyz\n", k); else s.f("#define SUN float3(0, 0, 0)\n"); s.f("%s", paint_src()); }
     bool wpos = false; for (int pc = 0; pc < np; pc++) { const FPIns& I = prog[pc]; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 1 && ((I.w[0] >> 13) & 0xF) == 0) wpos = true; if (I.w[0] & 1) break; }
-    s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / float2(pad3.z & 255, pad3.z >> 8)" : "");   // pad3.z: render scale, so the program sees guest pixels
+    s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / float2(pad3.z & 255, pad3.z >> 8)" : ""); if (paint) s.f(" p_init(f);\n");   // pad3.z: render scale, so the program sees guest pixels
     if (reads_fog(prog, np)) s.f("%s", FOG_SRC);
     bool used[128]; memset(used, 0, sizeof used); used[0] = used[64] = true;
     for (int pc = 0; pc < np; pc++) {
@@ -809,9 +810,9 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
         case 61: case 62: wr = false; break;                                // FENCT / FENCB: scheduling hints
         case 54: e = "float4(reflect(a.xyz, b.xyz), a.w)"; break;
         case 23: case 25: case 47: case 49:
-            *texmask |= 1u << u; tex_expr(tb, u, "a.xyz", *x0 != 0); e = tb; break;
+            *texmask |= 1u << u; if (paint && u == 14 && !*x0) { s.f(" P_R = a.xyz;\n"); sprintf(tb, "p_cube(a.xyz, txc(14, T[14], SM[14], TZ[14], TC[14], TV[14], a.xyz, tscale[14], remap[3][2]))"); } else if (paint && u == 0 && !*x0 && (I.w[1] & 3) == 0) sprintf(tb, "p_albedo(txc(0, T[0], SM[0], TZ[0], TC[0], TV[0], a.xyz, tscale[0], remap[0][0]))"); else tex_expr(tb, u, "a.xyz", *x0 != 0); e = tb; break;
         case 24:
-            *texmask |= 1u << u; tex_expr(tb, u, "a.xyz / a.w", *x0 != 0); e = tb; break;
+            *texmask |= 1u << u; tex_expr(tb, u, "a.xyz / a.w", *x0 != 0); if (paint && u == 13) { s.f(" P_sh = %s.x;\n", tb); e = "P_sh.xxxx"; break; } e = tb; break;
         case 26: e = "(1.0 / a.x).xxxx"; break;
         case 27: e = "rsqrt(abs(a.x)).xxxx"; break;
         case 28: e = "exp2(a.x).xxxx"; break;
@@ -851,7 +852,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
         if (w0 & 1) break;
     }
     while (nb--) s.f(" }\n");
-    s.f(" float4 o = saturate(out32 ? r0 : r64);\n if (srgb) o.rgb = float3(l2s(o.r), l2s(o.g), l2s(o.b));\n");   // SHADER_PACKER (0x1FEC): sRGB output
+    s.f(" float4 o = saturate(out32 ? r0 : r64);\n%s if (srgb) o.rgb = float3(l2s(o.r), l2s(o.g), l2s(o.b));\n", paint ? " o.rgb = carpaint(o.rgb, f, IN.pos.xy);\n" : "");   // SHADER_PACKER (0x1FEC): sRGB output
     s.f(" if (afunc != 7) { bool p = afunc == 1 ? o.a < aref : afunc == 2 ? o.a == aref : afunc == 3 ? o.a <= aref : afunc == 4 ? o.a > aref : afunc == 5 ? o.a != aref : afunc == 6 ? o.a >= aref : afunc == 8 ? o.a * 4 >= (float)((uint(IN.pos.x) & 1) + (uint(IN.pos.y) & 1) * 2) + 0.5 : false; if (!p) discard; }\n");
     s.f(" return o;\n}\n");
     ID3DBlob* code = compile(src, s.n, "ps_5_0", slot); if (!code) return NULL;
@@ -864,7 +865,7 @@ static PSEntry* get_ps(const FPIns* prog, int np) {
     static PSEntry* last; if (last && last->key == h) return last;
     static uint16_t tab[PS_MAX * 4]; const uint32_t M = PS_MAX * 4 - 1; uint32_t t = (uint32_t)(h >> 40) & M; for (; tab[t]; t = (t + 1) & M) if (g_ps[tab[t] - 1].key == h) return last = &g_ps[tab[t] - 1];
     if (g_nps == PS_MAX) { static bool said; if (!said) { said = true; logf_("[GPU] pixel shader table full (%d)\n", PS_MAX); } return NULL; }
-    tab[t] = (uint16_t)(g_nps + 1); PSEntry& e = g_ps[g_nps++]; e.key = h; e.ps = NULL; g_pskey = (uint32_t)(h ^ h >> 32); { ID3D11PixelShader* p = build_ps(prog, np, &e.texmask, (void* volatile*)&e.ps); if (p) e.ps = p; }
+    tab[t] = (uint16_t)(g_nps + 1); PSEntry& e = g_ps[g_nps++]; e.key = h; e.ps = NULL; e.paint = paint_prog(prog, np); g_pskey = (uint32_t)(h ^ h >> 32); { ID3D11PixelShader* p = build_ps(prog, np, &e.texmask, (void* volatile*)&e.ps); if (p) e.ps = p; }
     return last = &e;
 }
 
@@ -954,7 +955,7 @@ static ID3D11VertexShader* build_vs(uint32_t start, uint32_t* attrmask, void* vo
         " O.pos.x = 2 * (voff.x * p.w + vscl.x * p.x) * rt.z / rt.x - p.w;\n"
         " O.pos.y = -(2 * (voff.y * p.w + vscl.y * p.y) * rt.w / rt.y - p.w);\n"
         " O.pos.z = voff.z * p.w + vscl.z * p.z; O.pos.w = p.w;\n"
-        " O.f1 = o1; O.f2 = o2; O.f3 = o5; O.f4 = o7; O.f5 = o8; O.f6 = o9; O.f7 = o10; O.f8 = o11; O.f9 = o12; O.f10 = o13; O.f11 = o14; O.f12 = o15; O.f13 = o6;\n return O;\n}\n");
+        " O.f1 = o1; O.f2 = o2; O.f3 = o5; O.f4 = o7; O.f5 = o8; O.f6 = o9; O.f7 = o10; O.f8 = o11; O.f9 = o12; O.f10 = o13; O.f11 = o14; O.f12 = o15; O.f13 = o6;\n%s return O;\n}\n", paint_vs(src) ? " if (vscl.w == -12345) { O.f7.w = IN.i0.x; O.f8.w = IN.i0.y; O.f9.w = IN.i0.z; }\n" : "");
     ID3DBlob* code = compile(src, s.n, "vs_5_0", g_vs_sig ? slot : NULL); if (!code) return NULL;
     ID3D11VertexShader* vs = NULL; dev->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, &vs);
     if (!g_vs_sig) g_vs_sig = code; else code->Release();
@@ -1290,6 +1291,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
             if (un) { S.tscale[u * 4] = 1.f / w; S.tscale[u * 4 + 1] = 1.f / h; }
         }
     }
+    if (ps->paint && paint_on()) S.pad3[0] |= (uint32_t)(paint_str() * 63) << 24;   // bits 24-30; 31 = fogfix
     S.afunc = (g_reg[0x304 / 4] & 1) ? (g_reg[0x308 / 4] & 7) : 7; S.aref = (g_reg[0x30C / 4] & 0xFF) / 255.f; S.out32 = (g_reg[0x1D60 / 4] & 0x40) != 0; S.pad = g_reg[0x1FEC / 4] != 0;
     // alpha-to-coverage (AA control 0x1D7C bit 4) on a multisampled target: we render without MSAA, so approximate it with an ordered 2x2 alpha threshold
     if (S.afunc == 7 && (g_reg[0x1D7C / 4] & 0x11) == 0x11 && (g_reg[0x208 / 4] & 0xF000) && !(g_reg[0x310 / 4] & 1) && !getenv("GT5P_NOA2C")) S.afunc = 8;
@@ -1306,7 +1308,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
       static float last[2048 * 4]; static int ln; if (n > ln || memcmp(last, K, n * 16)) { put(g_cbk, K, n * 16); memcpy(last, K, n * 16); ln = n; } }
     { static const char* want = getenv("GT5P_KDUMP"); static int nk;   // debug: GT5P_KDUMP=05731581 logs that program's constants
       if (want && strtoul(want, NULL, 16) == g_reg[0x8E4 / 4] && nk++ < 8) for (int i = 0; i < nfp; i++) if (fp[i].has_k) logf_("[KDUMP] %08x K[%d] = %g %g %g %g\n", g_reg[0x8E4 / 4], i, fp[i].k[0], fp[i].k[1], fp[i].k[2], fp[i].k[3]); }
-    float V[12]; memcpy(V, &g_reg[0xA20 / 4], 16); memcpy(V + 4, &g_reg[0xA30 / 4], 16); V[8] = (float)rt->w; V[9] = (float)rt->h; V[10] = (float)ax; V[11] = (float)ay;
+    float V[12]; memcpy(V, &g_reg[0xA20 / 4], 16); memcpy(V + 4, &g_reg[0xA30 / 4], 16); if (ps->paint && paint_on()) V[7] = -12345; V[8] = (float)rt->w; V[9] = (float)rt->h; V[10] = (float)ax; V[11] = (float)ay;
     put(g_cbv, V, sizeof V);
 
     const uint32_t vst = vstride_of(g_drawvs->attrmask); uint32_t vbytes = nv * vst, ibytes = ntris * 12;

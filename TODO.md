@@ -43,5 +43,9 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 25. Black surfaces after several races, and most likely the blue spectators: old menu pictures were written back over newly loaded data (NOTES as).
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).
 - [x] 26. Motion blur (NOTES as).
-- [ ] 27. Next picture effects, in this order: clear-coat paint with metal flakes, smoothing over time (TAA), sun rays and flare (list of what fits: end of NOTES as).
+- [x] 27. Clear-coat car paint with metal flakes (NOTES at).
+- [ ] 29. DLSS / DLAA, Reflex, Ray Reconstruction: needs NVIDIA's kit (Streamline, 276 MB) and exact motion vectors from the vertex programs. TAA as the fallback for other cards.
+- [ ] 30. Depth of field in replays, sun rays, lens flare.
+- [ ] 31. Online between two PCs: first experiment = two games on one PC with the game's own host / join code (NOTES at).
 - [ ] 28. One driver crash while saving a test frame after a long pause (NOTES as); not reproduced.
+- [ ] 32. The bottom 2 to 4 lines of the picture show the top of the picture in races (NOTES at).
