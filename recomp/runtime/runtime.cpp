@@ -248,11 +248,16 @@ void rt_dump(const char* path, uint32_t ea, uint32_t size) {
     DWORD n; WriteFile(h, g_mem + ea, size, &n, nullptr); CloseHandle(h);
 }
 #include "script.inc"
+// Functions already found, by address: the search through the 40,000 functions of the game took 3 % of the main thread. Filled as the calls come (a pointer is written in one go,
+// two threads can only write the same one), so only the pages of functions that are really called take memory.
+static PPUFunc* g_fast_fn; static const uint32_t FAST_LO = 0x10000, FAST_N = (0x00F40000u - FAST_LO) >> 2;
 void ppu_call_indirect(PPUContext& c, uint8_t* m, uint32_t addr) {
     if (__builtin_expect(g_script_on, 0) && c.thread_id == g_sctid) sc_frame(c, m, addr);
     if (__builtin_expect(g_script_on, 0) && ((uint32_t)c.lr == 0x007E7370u || (uint32_t)c.lr == 0x007E6B68u)) sc_event(c, m, addr);
+    const uint32_t slot = (addr - FAST_LO) >> 2; const bool in = !(addr & 3) && slot < FAST_N && g_fast_fn && !g_dbg.knob[9];
+    if (in) if (PPUFunc q = __atomic_load_n(&g_fast_fn[slot], __ATOMIC_RELAXED)) { q(c, m); return; }
     if (hle_dispatch(c, m, addr)) return;
-    PPUFunc f = rt_lookup(addr);
+    PPUFunc f = rt_lookup(addr); if (f && in) __atomic_store_n(&g_fast_fn[slot], f, __ATOMIC_RELAXED);
     if (!f) { if (g_abort_hook) g_abort_hook(RT_ABORT_INDIRECT, addr); rt_print("unresolved indirect call to "); rt_print_hex(addr, 8); rt_print(" from lr "); rt_print_hex(c.lr, 8); rt_print(" r11 "); rt_print_hex(c.r[11], 8); rt_print(" r31 "); rt_print_hex(c.r[31], 8); rt_print(" r12 "); rt_print_hex(c.r[12], 8); rt_print(" thread "); rt_print_hex(GetCurrentThreadId(), 4); for (int k = 6; k <= 12; k++) { rt_print(" r"); rt_print_dec(k); rt_print("="); rt_print_hex(c.r[k], 16); } rt_print(" cr7 "); rt_print_dec(c.cr[28]); rt_print_dec(c.cr[29]); rt_print_dec(c.cr[30]); rt_print("\n"); { uint32_t sp = (uint32_t)c.r[1]; rt_print("backtrace:"); for (int k = 0; k < 12 && sp; k++) { rt_print(" "); rt_print_hex(ld32(m, sp + 0x14) , 8); sp = ld32(m, sp + 4); } rt_print("\n"); } rt_dump("build/text_crash.bin", 0x00010000, 0x00FF0000); ExitProcess(3); }
     f(c, m);
 }
@@ -304,6 +309,7 @@ static int dbg_threads(char* o, int cap) {   // one line per guest thread: call 
 extern "C" void rt_hits_start();
 GtDbg g_dbg;
 void dbg_init() {
+    g_fast_fn = (PPUFunc*)VirtualAlloc(nullptr, (size_t)FAST_N * 8, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     for (const char* p = rt_cmdline(); *p; p++) { const char* k = "--debug"; int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) g_dbg.on = 1; }
     g_dbg.size = sizeof g_dbg; g_dbg.speed = 100; g_dbg.mem = g_mem; g_dbg.hits = &g_hits; g_dbg.hits_start = rt_hits_start; g_dbg.threads = dbg_threads; g_dbg.script = sc_cmd; g_script_on = g_dbg.on;
 }
