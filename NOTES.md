@@ -849,6 +849,9 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - Reading a texture out of a capture by hand: the low two bits of the format say where it lives, 1 = video memory, 2 = main memory, at the same offset.
 - Open: one crash inside the NVIDIA driver (nvwgf2umx.dll +6746A3) when a capture was started after a minute of pause; not seen in the next two captures.
 
+- Release build at Fuji, own settings, real fps: free PC 110 readings mean 57.9, 5% low 47.9, min 24.7 (25-40 in the first 10 s with the full grid, then 60). Two 5-minute drives before it gave means of 50.0 and 48.2 with drops to 6-8 fps;
+  other programs were busy before both (a compiler in the first, 3.6 cores of something not identified in the second), so the cause of those drops is likely but not proven. Record other programs' load next to the fps.
+
 ### Which modern graphics techniques fit this port
 - Here already: hardware ray tracing and ray-traced reflections (dxr), ambient occlusion (dxr, rtgi, ssao), the game's own live cube maps at 4x, its baked shadows (upscaled), bloom, colour grading, distance haze, frame generation, motion blur, stored shaders.
 - Can be written here without anything new: clear-coat paint with metal flakes, sun rays and lens flare (needs the sun's direction: the shadow map matrix of a draw gives it), smoothing over time (TAA, motion from the optical flow), depth of field for replays,
