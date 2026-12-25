@@ -38,5 +38,6 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 20. Fresh install: a car seen for the first time fills in over some seconds while its shaders compile.
 - [x] 21. `dxr=1`: crash fixed, roads dry, on by default (NOTES aq, ar).
 - [ ] 22. Controllers: test real DualShock 4 / DualSense / Switch Pro; button symbols other than Cross.
-- [ ] 23. 15-minute runs on the build with PPU_FAST, sleeping workers and the new SPU code and the mesh cache (NOTES ao, ap; 5 minutes in London and Suzuka were clean).
+- [ ] 23. 15-minute runs on the newest build: Daytona and Fuji done with everything on (NOTES ar), Suzuka and London on the build before the new picture options; High Speed Ring and Eiger open.
+- [ ] 24. One null call in the menu script engine (lr 00848F88) when spawn.py asked for the car list right after the main menu; not reproduced in 6 runs (NOTES ar).
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).

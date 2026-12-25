@@ -814,3 +814,4 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - **Speed guard** did not count the wait for ray tracing and never fired; it now switches dxr off first.
 - Baked lightmaps are not possible: the tracks come with their lighting already baked in, and there are no editable scenes.
 - Open: one null call in the menu script engine (lr 00848F88) when tools/spawn.py called getCarCodeList 3 s after the main menu appeared; 6 of 6 repeats fine on this and the old build.
+- 15-minute races on this build with everything on (dxr=1, grade=1, framegen=1), two games at once: Daytona 0 bad lines, median 40 fps; Fuji 0 bad lines, median 39. Both dropped to 6-19 fps in the same seconds around minute 10, so the PC was busy; not a speed figure. A first [FPS] line of 0.0 is the start of the program.
