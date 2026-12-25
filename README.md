@@ -47,9 +47,19 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 
 - **4K picture** with sharper textures and smoother edges.
 - **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds a picture between every two, so a 60 fps race shows about 120 on a fast screen.
-- **Softer, more natural light** from ray-traced ambient light.
+- **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
+- **Sharp sun shadows.** The shadow map has 16 times the detail of the original.
+- **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
+- **Richer picture:** gentle colour grading, a soft glow around bright spots and light haze in the distance. One switch brings back the original look.
+- **Crowds in colour.** The people in the grandstands were grey cut-outs in earlier versions of this port. Now you can see their clothes.
 - **Your controller, your buttons.** The confirm prompt changes to match what you hold: PlayStation, Xbox or Switch pad, or the keyboard. (Brand new: so far only the keyboard symbol has been seen in the game itself.)
 - **Change it while you play.** Press **F1** for a live settings menu.
+
+<img src="docs/img/crowd.jpg" width="100%" alt="The same grandstand before and after: grey cut-outs, then people in coloured clothes">
+
+<div align="center"><sub>The same grandstand, before and after the crowd fix</sub></div>
+
+<br>
 
 <img src="docs/img/menu.jpg" width="100%" alt="The F1 menu over a race in London">
 
@@ -60,13 +70,22 @@ Measured on a Ryzen 5 7500F and an RTX 5060 Ti at the full 4K settings:
 | | Game speed | On screen with frame generation |
 |---|:---:|:---:|
 | Open road, a few cars in view | 60 fps | about 120 |
-| London, all 12 cars close together | about 54 fps, with short dips to the thirties | about 108 |
+| London, all 12 cars close together at the start | about 58 fps on average, with short dips | about 116 |
 
-The game itself tops out at 60, just as it did on the console. In a crowd the processor is the limit, so lowering the picture settings hardly helps there. Frame generation adds a little delay; turn it off with `framegen=0`.
+The game itself tops out at 60, just as it did on the console. With that cap lifted for a test, the crowded London scene runs at 82 with the new picture, or 68 with ray tracing on top.
+If your card cannot keep up, the game turns ray tracing off by itself.
+Frame generation adds a little delay; turn it off with `framegen=0`.
 
 ## Play it
 
 There is no ready-made download, because the program is built from your own copy of the game.
+
+Once it is built, the launcher does the rest. Show it your disc image or disc folder and your `EMAIN.elf`. It checks both, remembers them, and gives you
+picture presets and a Play button.
+
+<img src="docs/img/launcher.png" width="70%" alt="The launcher, ready to play">
+
+### Build it
 
 You supply two things from your own copy of the game:
 
@@ -81,6 +100,7 @@ cd recomp
 python -I ppurecomp.py ../elf/EMAIN.elf ../functions.csv gen --units 256   # generate C++ (once)
 sh build.sh                    # full build, ~35 s on 12 cores
 sh build.sh --skip-gen         # runtime-only rebuild
+sh ../launcher/build.sh        # the launcher; put it next to gt5p.exe
 ```
 
 **Toolchain:** LLVM `clang` and `lld-link`, plus MinGW-w64 `g++` (MSYS2) for the renderer DLL. No MSVC and no Windows SDK are needed. Controls, `gt5p.ini` settings and run
@@ -119,6 +139,7 @@ SPU images ──► spustatic/spugen ──► SPU blocks ───┘        �
 | `recomp/ppurecomp.py` | The PowerPC to C++ recompiler |
 | `recomp/runtime/` | The PS3 OS and library replacement (kernel, lv2, SPU, SPURS, GCM, pad, audio, filesystem, saves) |
 | `recomp/gpu/gpu.cpp` | The Direct3D 11 renderer and RSX shader translator |
+| `launcher/` | Setup, file check, picture presets and Play |
 | `tools/` | Ghidra scripts, NID resolver, SPU lifter, capture/replay and regression tools, automated race driver |
 | `NOTES.md` | Reverse-engineering notes: register maps, pitfalls, every bug hunt |
 
@@ -137,7 +158,7 @@ a constant colour that the renderer ignored. Four lines of code fixed every lamp
 | Runtime and syscalls | **Done.** Threads, mutex/cond/semaphore/event queue/timer, 4 GB guest address space |
 | Library HLE | **Done** for the offline game: 433 imports, filesystem from the ISO, saves, sysutil, pad, audio |
 | SPU | **Done.** All 21 SPU images lifted statically, 0 interpreted blocks in a race |
-| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 4K picture, enlarged textures, screen-space ray-traced ambient light, frame generation. Hardware ray tracing is experimental |
+| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 4K picture, enlarged textures, hardware ray tracing (screen-space version for other cards), 4096 shadow map, colour stage, frame generation |
 | Audio | **Done.** WASAPI, under 1% silent blocks in a race |
 | Input | Xbox pads and keyboard work. PlayStation and Switch Pro support is new and still needs testing on real pads |
 | Online / PSN | Stubbed. The game reports "not signed in" and returns to the menu |
@@ -155,8 +176,8 @@ You don't need to write code to help:
 
 If you do write code:
 
-- **Hardware ray tracing.** `dxr=1` adds real reflections on cars and road, but it has crashed once and only sees what the camera sees.
-- **Crowded scenes.** A steady 60 with the whole grid in view needs the main game thread and the SPU jobs to get a few milliseconds faster.
+- **Hardware ray tracing.** It only knows the objects the game draws for the current picture, so things behind the camera are missing from reflections.
+- **Other releases of the game.** `tools/portversion.py` finds most of what differs. The rest is in [docs/VERSIONS.md](docs/VERSIONS.md).
 - **The other button symbols.** Only the confirm button changes so far.
 - **Linux and Steam Deck.** This needs a Vulkan renderer and a new system layer.
 
@@ -167,6 +188,9 @@ If you do write code:
 **Is this an emulator?** No. The game's code is translated to native PC code before you run it. A small library stands in for the PS3's system software.
 
 **Can you send me the game?** No, and please don't ask in the issues. You need your own disc.
+
+**Does it work with the US or Japanese disc?** Not yet. The program is translated from one exact release, the European disc v01.00. The launcher recognises other
+releases and tells you. [docs/VERSIONS.md](docs/VERSIONS.md) lists what a second release needs; if you own one, that is a great way to help.
 
 **Will other games work?** This project is only about GT5 Prologue. For the full GT5, see [gt5-recomp](https://github.com/MormonFTP-hub/gt5-recomp).
 

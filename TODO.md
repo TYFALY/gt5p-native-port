@@ -36,7 +36,7 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 17. Rare freeze: solved, a store by the main code could be undone by a worker (NOTES am).
 - [x] 18. Car check: all 72 complete with tinted glass. Open: Mustang wheels look very dark, no console picture to compare.
 - [ ] 20. Fresh install: a car seen for the first time fills in over some seconds while its shaders compile.
-- [ ] 21. `dxr=1`: find the crash, check live menus, then make it the default.
+- [x] 21. `dxr=1`: crash fixed, roads dry, on by default (NOTES aq, ar).
 - [ ] 22. Controllers: test real DualShock 4 / DualSense / Switch Pro; button symbols other than Cross.
 - [ ] 23. 15-minute runs on the build with PPU_FAST, sleeping workers and the new SPU code and the mesh cache (NOTES ao, ap; 5 minutes in London and Suzuka were clean).
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).

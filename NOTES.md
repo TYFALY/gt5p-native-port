@@ -782,7 +782,7 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 
 ## (aq) Steady race starts: workers, registers, shaders, textures; ray tracing works; launcher (2026-12-25)
 London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.py): release of 2026-12-24 about 62-65 fps, now about 90. Live start with the cap: mean 56-57 with single seconds at 30-48 -> 59.4, lowest second 55
-(one run on an otherwise nearly free PC, Chrome used 23 % of the graphics card).
+(one run on an otherwise nearly free PC, Chrome used 23 % of the graphics card). Repeated, alternating: release 53.9 and 56.4, new 58.5 and 56.4, new with dxr=1 57.8 and 59.2; first second still 32-54.
 - **SPU loops left their block at every pass.** `loop` in spugen.py required interrupts to be off, but the jobs run with them on, only for event 2 (DMA list stalled), which only the program's own DMA commands raise. spu_may_loop() lets
   a block without DMA go round inside; branches through a register to the block's own start count as loops too. knob 7 1 = as before. 62 -> 78 fps.
 - **SPU compares, conversions and integer operations as intrinsics** (spu_ops.inc): the lane loops came out of the compiler one lane after the other. Proof: `sh recomp/optest/build.sh OLDREV [NEWREV]`, every one of 181 instructions, 300,000 random and
@@ -801,3 +801,16 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
   live switch in F1. Shop windows carry the car paint flag: at a flat angle the reflection wiped out what is behind the glass, so its share is limited to 0.4. dxr.hlsl -> dxr_shaders.h with tools/dxilc.py.
 - **Grey crowds** were a missing input: FOGC.y is the fog factor the hardware computes (1 with fog off), not a vertex output (fogfix.inc). crowdres=4 draws the figures larger.
 - **Launcher** (launcher/), profiles of other game releases (tools/portversion.py, docs/VERSIONS.md).
+
+## (ar) Remaster look: shadows, reflections, colour, honest ray tracing (2026-12-25 evening)
+- **Roads looked wet with dxr=1** (user report). Asphalt was given a mirror term (0.65 at flat angles) and the bounced light was made more colourful on purpose: barriers and red cars smeared onto the road. Ground no longer mirrors, in both versions;
+  the bounce keeps 20 % of its tint (it is added to a display-encoded picture, where a full tint is far too strong). Paint: 5 % straight on, at most 12 %, so decals stay readable. No effect closer than 0.9 m (lit cockpit displays went dark).
+- **shadowres=4**: the sun shadow pass (1024x1024, no colour target) is drawn at 4096. The compare code takes its size from the texture, so no shader changes. Costs about 1 fps of 88.
+- **cuberes=4**: the 6 faces of the car's surroundings (local 0x03B80000, 256x256) at 1024. First version ran at 20 fps: the game samples parts of the faces as plain textures, and the copy-from-surface path refused scaled surfaces, so each one went through
+  main memory (42 readbacks per picture). Now about 2 fps.
+- **grade=1** (grade.inc): bloom, haze from the real depth, contrast, colour. Runs on the finished scene before the HUD. Menus keep neutral greys and get no haze. About 4 fps of 86.
+- London crowd without the cap: 89 (all off), 82 (all on), 68 (all on + dxr=1).
+- **ini values of 1** arrive as "--key" without "=1": dxr=1, crowdres=1 were ignored. New numeric options must accept both.
+- **Speed guard** did not count the wait for ray tracing and never fired; it now switches dxr off first.
+- Baked lightmaps are not possible: the tracks come with their lighting already baked in, and there are no editable scenes.
+- Open: one null call in the menu script engine (lr 00848F88) when tools/spawn.py called getCarCodeList 3 s after the main menu appeared; 6 of 6 repeats fine on this and the old build.
