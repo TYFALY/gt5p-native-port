@@ -79,6 +79,8 @@ The file explains every setting. The picture ones:
 | `dxr` | 0 | experimental hardware ray tracing for `rtgi`; has crashed once in a race |
 | `framegen` | 1 | 1 to 3 generated pictures between two real ones (1 = up to ~120 per second); needs a screen above 60 Hz, adds a little delay |
 | `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
+| `fogfix` | 1 | coloured, shaded grandstand crowds (the fog factor the PS3 hands to shader programs) |
+| `crowdres` | 4 | size of the picture the crowd figures are drawn from (1 = PS3 size, up to 4) |
 | `debug` | 1 | F1 menu and the local pipe for `tools/gt5.py`; 0 turns both off |
 
 On a weak graphics card, start with `ssx=1`, `res=1`, `texup=0` and `rtgi=0`.

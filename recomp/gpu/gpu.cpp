@@ -670,6 +670,8 @@ static bool nofix(char c) { static const char* e = getenv("GT5P_NOFIX"); return 
 // RSX depth-format textures (the shadow map) do a depth compare with 2x2 PCF. On by default; --shadowcmp=0 (ini shadowcmp=0) turns it off.
 // The black guardrails it used to cause were negative light terms the shaders clamp with a source saturate modifier, not a bad projection.
 static int g_shadowcmp = -1;
+static bool shadowcmp_on();
+#include "fogfix.inc"
 static bool shadowcmp_on() { int& v = g_shadowcmp; if (v < 0) v = strstr(opts(), "--shadowcmp=0") || (strstr(opts(), "--noshadowcmp") && !strstr(opts(), "--shadowcmp")) ? 0 : 1; return v == 1; }
 struct Str { char* p; size_t n, cap;
     void f(const char* fmt, ...) { va_list ap; va_start(ap, fmt); int k = vsnprintf(p + n, cap - n, fmt, ap); va_end(ap); if (k > 0) n += (size_t)k < cap - n ? (size_t)k : cap - n - 1; } };
@@ -699,6 +701,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
     if (has_floor(prog, np)) s.f("%s", RESOLVE_SRC);
     bool wpos = false; for (int pc = 0; pc < np; pc++) { const FPIns& I = prog[pc]; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 1 && ((I.w[0] >> 13) & 0xF) == 0) wpos = true; if (I.w[0] & 1) break; }
     s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / float2(pad3.z & 255, pad3.z >> 8)" : "");   // pad3.z: render scale, so the program sees guest pixels
+    if (reads_fog(prog, np)) s.f("%s", FOG_SRC);
     bool used[128]; memset(used, 0, sizeof used); used[0] = used[64] = true;
     for (int pc = 0; pc < np; pc++) {
         const FPIns& I = prog[pc];
@@ -1118,6 +1121,7 @@ static void find_camera() {
 static void scale_of(uint32_t* hs, uint32_t* vs) {
     uint32_t f = g_reg[0x208 / 4], a = (f >> 12) & 0xF; *hs = *vs = 1;
     if (a == 3) { *hs = g_ssx; *vs = g_ssy; return; }
+    if (!a && (f & 0x1F) == 8 && (*hs = *vs = crowd_scale(g_reg[0x200 / 4] >> 16, g_reg[0x204 / 4] >> 16)) > 1) return;
     if (g_res < 2 || a || ((f >> 8) & 0xF) == 2 || (f & 0x1F) == 3 || !g_dispw) return;
     uint32_t cw = g_reg[0x200 / 4] >> 16, ch = g_reg[0x204 / 4] >> 16, pitch = g_reg[0x20C / 4] & 0xFFFFFF, off = g_reg[0x210 / 4] & 0x0FFFFFFF;
     if (cw == g_dispw && ch == g_disph) { *hs = *vs = off == 0x01980000 && g_ssx > 1 ? 2 * g_res : g_res; return; }   // the 3D scene of the menus (showroom, garage) has no anti-aliasing of its own: draw it at twice the picture's size, its copy to the screen averages 2x2
@@ -1247,6 +1251,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     // coverage is alpha >= 0.5. Without this the cards' transparent texels (rgb premultiplied to 0) wrote opaque black panels over the sky.
     else if (S.afunc == 7 && (g_reg[0x1D7C / 4] & 0x10) && !(g_reg[0x310 / 4] & 1) && !getenv("GT5P_NOA2C")) { S.afunc = 6; S.aref = 0.5f; }
     S.pad3[2] = hs | vs << 8;
+    if (fogfix_on()) S.pad3[0] |= 1u << 31;
     if (g_res >= 2 && scene0 && !nofix('r')) S.pad3[2] |= 1u << 16;   // the scene copy: see RESOLVE_SRC
     S.nodiff = !(g_reg[0x1FF4 / 4] & 1) && getenv("GT5P_NODIFF");   // experiment: COL0 = 1 when the VP does not output front diffuse (no visible effect, off)
     put(g_cbs, &S, sizeof S);
