@@ -61,6 +61,7 @@ def prof(L, names, sec, exe):   # -p gt-main,gt-rsx : exe source lines (build wi
                 via = m[2]; c = next((v for v in st[:r.value // 8] if (q := mod(v)) and q[2] in ('gt5p.exe', 'gt5p_gpu.dll') and v > q[0] + 0x1000), 0); rip = c or rip; m = mod(rip) if c else m
             S[d][(rip - m[0] if m else rip, m[2] if m else '?', via if m and via != m[2] else '')] += 1
         time.sleep(.0007)
+    if os.environ.get('ADDR'): import pickle; pickle.dump({d: {a: c for (a, m, v_), c in v.items() if m == 'gt5p.exe' and not v_} for d, v in S.items()} | {'total': {d: sum(v.values()) for d, v in S.items()}}, open(os.environ['ADDR'], 'wb'))   # ADDR=file: raw addresses for tools/insprof.py
     A = sorted({a for v in S.values() for a, m, _ in v if m == 'gt5p.exe'}); o = subprocess.run([r'C:\Program Files\LLVM\bin\llvm-symbolizer.exe', '--obj=' + exe, '--output-style=JSON', '--no-demangle', '--no-inlines', '--relative-address'], input='\n'.join(hex(a) for a in A), capture_output=True, text=True).stdout.splitlines()
     import json; N = {}
     for l in o:

@@ -99,6 +99,8 @@ static inline void ppu_fcmp(PPUContext& c, int f, double a, double b) {
 static inline uint64_t ppu_get_cr(PPUContext& c) {
     uint32_t v = 0; for (int i = 0; i < 32; i++) v |= (uint32_t)c.cr[i] << (31 - i); return v;
 }
+static inline uint64_t ppu_get_cr24(PPUContext& c) { uint32_t v = 0; for (int i = 8; i < 20; i++) v |= (uint32_t)c.cr[i] << (31 - i); return v; }   // only the preserved fields
+static inline void ppu_crcopy(PPUContext& a, const PPUContext& b, int f) { a.cr[f * 4] = b.cr[f * 4]; a.cr[f * 4 + 1] = b.cr[f * 4 + 1]; a.cr[f * 4 + 2] = b.cr[f * 4 + 2]; a.cr[f * 4 + 3] = b.cr[f * 4 + 3]; }
 static inline void ppu_set_cr(PPUContext& c, uint32_t v, uint32_t fxm) {
     for (int f = 0; f < 8; f++) if (fxm & (0x80 >> f)) for (int i = 0; i < 4; i++) c.cr[f * 4 + i] = (v >> (31 - (f * 4 + i))) & 1;
 }
@@ -188,6 +190,9 @@ static inline void ppu_stdcx(PPUContext& c, uint8_t* m, uint32_t a, uint64_t v) 
     }
     c.res_valid = false; ppu_setcr(c, 0, false, false, ok);
 }
+// For code with the registers in local variables (ppulocal.py): the reservation stays in the thread's context C, the result goes to the local cr0.
+static inline void ppu_stwcx_l(PPUContext& C, PPUContext& c, uint8_t* m, uint32_t a, uint32_t v) { ppu_stwcx(C, m, a, v); __builtin_memcpy(&c.cr[0], &C.cr[0], 4); }
+static inline void ppu_stdcx_l(PPUContext& C, PPUContext& c, uint8_t* m, uint32_t a, uint64_t v) { ppu_stdcx(C, m, a, v); __builtin_memcpy(&c.cr[0], &C.cr[0], 4); }
 static inline void ppu_fence() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 static inline void ppu_dcbz(uint8_t* m, uint32_t a) { __builtin_memset(m + (a & ~127u), 0, 128); }  // Cell PPU cache line = 128 bytes
 static inline void ppu_lswi(PPUContext& c, uint8_t* m, int rt, uint32_t ea, int nb) {

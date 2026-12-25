@@ -20,32 +20,35 @@ printf "LIBRARY gdi32.dll\nEXPORTS\nStretchDIBits\nSetStretchBltMode\nPatBlt\n" 
 f=gen/ppu_183.cpp
 if ! grep -q ppu_spin_wait $f; then
   sed -i '/^PPU_FUNC(009798A8)/,/^L_00979984:/s|^  goto L_00979928;|  { extern void ppu_spin_wait(); ppu_spin_wait(); } goto L_00979928;|' $f
-  "$CXX" $GFL -c $f -o obj/$f.obj
+  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
 fi
 # 0012D3F0 is the menu event loop's per-frame update on the script thread: the one safe place to run requests from the debug channel (runtime/script.inc)
 f=$(grep -l '^PPU_FUNC(0012D3F0)' gen/*.cpp)
 if ! grep -q rt_script_frame $f; then
   sed -i 's|^PPU_FUNC(0012D3F0) {.*|&\n  { extern volatile uint32_t g_script_on; extern void rt_script_frame(PPUContext\&, uint8_t*); if (__builtin_expect(g_script_on, 0)) rt_script_frame(c, m); }|' $f
-  "$CXX" $GFL -c $f -o obj/$f.obj
+  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
 fi
 # 0099B240 is the renderer's per-frame setup: larger SPU vertex rings (runtime/gcm.cpp rt_vring)
 f=$(grep -l '^PPU_FUNC(0099B240)' gen/*.cpp)
 if ! grep -q rt_vring $f; then
   sed -i 's|^PPU_FUNC(0099B240) {.*|&\n  { extern void rt_vring(uint8_t*); rt_vring(m); }|' $f
-  "$CXX" $GFL -c $f -o obj/$f.obj
+  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
 fi
 # 006722A0 paces the main loop: it asks for 2 vblanks per picture in show scenes, and 009605C0 makes the next four pictures as slow as the slowest one (runtime/gcm.cpp rt_pace)
 f=$(grep -l '^PPU_FUNC(006722A0)' gen/*.cpp)
 if ! grep -q rt_pace $f; then
   sed -i 's|^PPU_FUNC(006722A0) {.*|&\n  { extern void rt_pace(uint8_t*, uint32_t); rt_pace(m, (uint32_t)c.r[3]); }|' $f
-  "$CXX" $GFL -c $f -o obj/$f.obj
+  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
 fi
 f=$(grep -l '^PPU_FUNC(009605C0)' gen/*.cpp)
 if ! grep -q g_free_pace $f; then
   sed -i 's|^PPU_FUNC(009605C0) {.*|&\n  { extern volatile uint32_t g_free_pace; if (g_free_pace) return; }|' $f
-  "$CXX" $GFL -c $f -o obj/$f.obj
+  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
 fi
-if [ "$1" != "--skip-gen" ]; then
+# The game code that is really built is gen/ after a second pass that keeps the guest registers in local variables (ppulocal.py -> genl/, NOTES aq); only changed files are
+# compiled. OLDGEN=1 = without that pass (to compare; difftest/ proves both do the same).
+G=obj/genl; [ -z "$OLDGEN" ] || G=obj/gen
+if [ "$1" != "--skip-gen" ] && [ -z "$OLDGEN" ]; then sh gfl.sh; elif [ "$1" != "--skip-gen" ]; then
   ls gen/*.cpp | xargs -P 12 -I{} "$CXX" $GFL -c {} -o obj/{}.obj
 fi
 "$CXX" $FL -O3 -c runtime/gcm.cpp -o build/gcm.obj
@@ -61,7 +64,7 @@ printf "%s\n" runtime hle hle_names lv2 fs kernel spurs savedata pad audio windo
 "$CXX" $FL -fno-builtin -c runtime/crt.cpp -o build/crt.obj
 "$CXX" $FL -c tests/find_libc.cpp -o build/find_libc.obj
 [ ! -f build/leaf_list.cpp ] || "$CXX" $FL -c build/leaf_list.cpp -o build/leaf_list.obj   # list for the optional libc finder (tests/find_libc.cpp)
-COMMON="build/runtime.obj build/gcm.obj build/fs.obj build/kernel.obj build/spurs.obj build/spu.obj build/savedata.obj build/pad.obj build/audio.obj build/window.obj build/hle.obj build/hle_names.obj build/lv2.obj build/crt.obj obj/gen/*.obj obj/gen_spu/*.obj obj/gen_spu4/*.obj build/kernel32.lib build/user32.lib build/gdi32.lib"
+COMMON="build/runtime.obj build/gcm.obj build/fs.obj build/kernel.obj build/spurs.obj build/spu.obj build/savedata.obj build/pad.obj build/audio.obj build/window.obj build/hle.obj build/hle_names.obj build/lv2.obj build/crt.obj $G/*.obj obj/gen_spu/*.obj obj/gen_spu4/*.obj build/kernel32.lib build/user32.lib build/gdi32.lib"
 [ -f build/gt5p.exe ] && mv build/gt5p.exe "build/gt5p.exe.old$$" || true; [ -f build/gt5p_gpu.dll ] && mv build/gt5p_gpu.dll "build/gt5p_gpu.dll.old$$" || true   # a running game keeps its (renamed) files, so a build never waits for it
 "$LLD" $LDF -map:build/gt5p.map -out:build/gt5p.exe build/boot.obj $COMMON
 [ ! -f build/leaf_list.obj ] || "$LLD" $LDF -out:build/find_libc.exe build/find_libc.obj build/leaf_list.obj $COMMON
