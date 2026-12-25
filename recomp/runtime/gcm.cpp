@@ -162,7 +162,7 @@ extern "C" void window_present(uint32_t, uint32_t, uint32_t, uint32_t); extern "
 // memory and every IO-mapped MB of main memory at the end of the frame. --replay feeds it back through rsx_method.
 struct CapState { uint32_t magic, flip, buf, nmeth; uint32_t reg[0x2000]; uint32_t tex[16][8]; uint32_t vconst[512 * 4], vc_cur, vpmem[512 * 4], vp_cur, prim; uint32_t display[8][5]; uint32_t io2ea[512]; };
 static CapState* g_cap; static uint32_t* g_cap_stream; static uint32_t g_cap_n, g_cap_flip = 0xFFFFFFFFu; static volatile int g_cap_on;
-static const uint32_t CAP_MAX = 16u << 20;   // methods
+static const uint32_t CAP_MAX = 64u << 20;   // methods and recorded memory, 8 bytes each (a full race grid needs more than 16M)
 static void cap_state(CapState& st) {
     __builtin_memcpy(st.reg, g_reg, sizeof st.reg); __builtin_memcpy(st.tex, g_tex, sizeof st.tex);
     __builtin_memcpy(st.vconst, g_vconst, sizeof st.vconst); st.vc_cur = g_vc_cur; __builtin_memcpy(st.vpmem, g_vpmem, sizeof st.vpmem); st.vp_cur = g_vp_cur; st.prim = g_prim;

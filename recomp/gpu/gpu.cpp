@@ -709,20 +709,28 @@ static const char* RESOLVE_SRC =
 "  [loop] for (int y = a.y; y <= b.y; y++) [loop] for (int x = a.x; x <= b.x; x++) { float2 k = saturate(1 - abs(float2(x, y) - p) / r); float q = k.x * k.y; s += q * T[0].Load(int3(clamp(int2(x, y), 0, int2(sz) - 1), 0)); ws += q; }\n"
 "  return rmap(s / max(ws, 1e-5), rm); }\n";
 static bool has_floor(const FPIns* prog, int np) { for (int pc = 0; pc < np; pc++) { if (((prog[pc].w[0] >> 24) & 0x3F) == 17) return true; if (prog[pc].w[0] & 1) break; } return false; }
+static uint32_t g_pskey;   // key of the program being built, as shown by "draws"
+// Heat haze of the long-lens cameras (race start, replays): the game bends the finished scene with a 128x128 texture of raw noise. On a television that shimmered softly, at 4K it cuts every edge
+// into steps and drags in what lies beyond the border. Here the noise is read with a smooth curve (cubic B-spline), centred on "no shift", and the scene is never read past its last pixel.
+enum { HAZE_KEY = 0xB69B6EF8 };
+static const char* HAZE_SRC = "float4 hznoise(Texture2D t, SamplerState sm, float2 uv) { float2 p = uv * 128 - 0.5, i = floor(p), f = p - i, g = 1 - f;\n"
+"  float2 w0 = g * g * g / 6, w1 = 2.0 / 3 - 0.5 * f * f * (2 - f), w3 = f * f * f / 6, w2 = 1 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3, x = (i - 0.5 + w1 / a) / 128, y = (i + 1.5 + w3 / b) / 128;\n"
+"  float v = (t.SampleLevel(sm, x, 0).g * a.x + t.SampleLevel(sm, float2(y.x, x.y), 0).g * b.x) * a.y + (t.SampleLevel(sm, float2(x.x, y.y), 0).g * a.x + t.SampleLevel(sm, y, 0).g * b.x) * b.y; return (0.5 + (v - 0.72) * 1.5).xxxx; }\n";
 static bool g_resolve_src;   // the program being built has a floor: its unit 0 taps can be the scene copy
 static void tex_expr(char* o, uint32_t u, const char* c, bool ex) {
+    if (g_pskey == HAZE_KEY && u == 1) { sprintf(o, "hznoise(T[1], SM[1], (%s).xy)", c); return; }
+    char lim[700]; if (g_pskey == HAZE_KEY && u == 2) { snprintf(lim, sizeof lim, "float3(clamp((%s).xy, 0.0012, 0.9988), 0)", c); c = lim; }
     if (u == 0 && g_resolve_src && !ex) { sprintf(o, "((pad3.z >> 16) ? rsamp((%s).xy * tscale[0].xy, remap[0][0]) : txc(0, T[0], SM[0], TZ[0], TC[0], TV[0], %s, tscale[0], remap[0][0]))", c, c); return; }
     o += sprintf(o, "%stxc(%u, T[%u], SM[%u], TZ[%u], TC[%u], TV[%u], %s, tscale[%u], remap[%u][%u])", ex ? "bx2(" : "", u, u, u, u, u, u, c, u, u >> 2, u & 3);
     if (ex) sprintf(o, ", remap[%u][%u])", u >> 2, u & 3);
 }
-static uint32_t g_pskey;   // key of the program being built, as shown by "draws"
 static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask, void* volatile* slot) {
     Timer tm(g_prof.compile); g_prof.compiles++;
     static char src[1 << 20]; Str s = {src, 0, sizeof src};
     { static char* longhead; if (np > 512 && !longhead) { size_t n = strlen(PS_HEAD); const char* q = strstr(PS_HEAD, "K[512]"); longhead = (char*)malloc(n + 2); size_t a = (size_t)(q - PS_HEAD);   // short programs keep their old text: the shader cache stays valid
         memcpy(longhead, PS_HEAD, a); memcpy(longhead + a, "K[2048]", 7); memcpy(longhead + a + 7, q + 6, n - a - 6 + 1); }
       s.f("// fp %08x key %08X\n%s", g_reg[0x8E4 / 4], g_pskey, np > 512 ? longhead : PS_HEAD); }   // first line: not part of the cache key
-    if (has_floor(prog, np)) s.f("%s", RESOLVE_SRC);
+    if (has_floor(prog, np)) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC);
     bool wpos = false; for (int pc = 0; pc < np; pc++) { const FPIns& I = prog[pc]; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 1 && ((I.w[0] >> 13) & 0xF) == 0) wpos = true; if (I.w[0] & 1) break; }
     s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / float2(pad3.z & 255, pad3.z >> 8)" : "");   // pad3.z: render scale, so the program sees guest pixels
     if (reads_fog(prog, np)) s.f("%s", FOG_SRC);

@@ -83,6 +83,7 @@ The file explains every setting. The picture ones:
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |
 | `cuberes` | 4 | sharpness of the reflections in car paint, glass and chrome (1 = PS3) |
 | `grade` | 1 | colour, soft glow and light distance haze; 0 = original look, up to 2 |
+| `motionblur` | 1 | road and scenery streak with speed in races, instruments stay sharp; 0 = off, up to 2. NVIDIA RTX cards only |
 | `fogfix` | 1 | coloured, shaded grandstand crowds (the fog factor the PS3 hands to shader programs) |
 | `crowdres` | 4 | size of the picture the crowd figures are drawn from (1 = PS3 size, up to 4) |
 | `debug` | 1 | F1 menu and the local pipe for `tools/gt5.py`; 0 turns both off |

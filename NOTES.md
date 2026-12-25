@@ -836,3 +836,24 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - `gt5.py tex N` on a replaced (BC7) texture crashed the game: pres_dump now skips block-compressed formats.
 - **Black roads after several races in one game**: the pixel shader table held 2048 programs; a full table made r_draw return without drawing, so only the depth pass was left. Seen in the fifth and sixth race of a tour (Fuji, Daytona), never in the first four.
   Tables are now 16384 / 8192 (gpu.cpp PS_MAX, VS_MAX), a full one is logged, `gt5.py status` prints both counts. The vertex program lookup was a linear search and is a hash table now.
+
+- Tour with everything fixed (one game, six tracks, pack on, 4K): 58.0 to 58.9 fps on every track; Fuji and Daytona look right as the fifth and sixth race.
+- **Motion blur** (`--motionblur[=0..2]`, ini, F1, launcher; present.inc ps_mblur): every pixel averaged over 12 points along its own way since the last picture, half a frame long. The motion comes from the card's optical flow engine (nvof.inc), the same data
+  frame generation uses, so NVIDIA RTX only. Pixels that did not change between two pictures (instruments, map, own car) stay sharp and are left out of the average. Races only (g_race_frame). Generated pictures are made from the blurred ones.
+  No measurable cost with frame generation on: Suzuka, 24 one-second readings each, 58.5 fps with and 57.3 without.
+
+- **Wavy edges and a ragged strip at the border in the first seconds of a race (and in replays):** the game's own heat haze for long lenses, program key B69B6EF8. It bends the finished scene with the 128x128 texture "noise" (raw white noise, 1.3 repeats across
+  the picture, up to about 7 of 1920 pixels) where the depth is large. Decoded correctly, but at 4K every edge got steps. gpu.cpp HAZE_SRC now reads the noise with a cubic B-spline, centred on no shift, and never past the scene's last pixel.
+- Distance haze of `--grade` stopped at 2500 m with a hard line across the hills behind Fuji's main straight; it now fades out from 900 m.
+- Frame captures were cut off at 16M entries, too few for a full race grid (replays then showed the stored picture, whatever the settings: check that two settings give different pictures). Limit is 64M now. racetest/heat.cap = Fuji start with heat haze.
+- Reading a texture out of a capture by hand: the low two bits of the format say where it lives, 1 = video memory, 2 = main memory, at the same offset.
+- Open: one crash inside the NVIDIA driver (nvwgf2umx.dll +6746A3) when a capture was started after a minute of pause; not seen in the next two captures.
+
+### Which modern graphics techniques fit this port
+- Here already: hardware ray tracing and ray-traced reflections (dxr), ambient occlusion (dxr, rtgi, ssao), the game's own live cube maps at 4x, its baked shadows (upscaled), bloom, colour grading, distance haze, frame generation, motion blur, stored shaders.
+- Can be written here without anything new: clear-coat paint with metal flakes, sun rays and lens flare (needs the sun's direction: the shadow map matrix of a draw gives it), smoothing over time (TAA, motion from the optical flow), depth of field for replays,
+  lower input delay, HDR output (needs an HDR screen), more light bounces / ReSTIR (heavy for a mid-range card).
+- Need a vendor's kit, and exact motion vectors from the game: DLSS, DLAA, Ray Reconstruction, Reflex, FSR, XeSS. They relieve the graphics card; in crowds the processor is the limit here.
+- Belong to another engine or machine: Lumen, MegaLights, Nanite, Virtual Shadow Maps, Substrate, Runtime Virtual Texturing, PCG, World Partition, Niagara, TSR, Chaos (Unreal), VFX Graph (Unity), PSSR (PS5 Pro), Metal (Apple).
+- Tools for artists making new content: Houdini, Substance, Megascans, photogrammetry, LiDAR, Gaussian splatting, AxF, EmberGen. New tyre or body physics (PhysX, Jolt, Pacejka, soft bodies) would replace the game's own driving feel.
+- No gain here: DirectX 12 Ultimate, Vulkan, mesh shaders, variable rate shading, DirectStorage. They help a busy graphics card or loading; the limit is the game's main thread.

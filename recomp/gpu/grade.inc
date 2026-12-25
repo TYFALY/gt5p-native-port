@@ -15,7 +15,7 @@ float3 glow(float3 c) { float l = max(c.r, max(c.g, c.b)); return c * saturate((
 float4 ps_app(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
   float3 c = S.Load(int3(sp.xy, 0)).rgb; float s = zp.z; bool inm = uv.x > mir.x && uv.y > mir.y && uv.x < mir.z && uv.y < mir.w;
   if (cam.z > 0 && !inm) { float z = cam.y / min(Z.Load(int3(sp.xy, 0)) - cam.x, -1e-7);
-    if (z > 80 && z < 2500) { float3 air = lum(B.SampleLevel(ln, float2(0.5, 0.4), 8).rgb) * float3(1.16, 1.26, 1.40) + 0.04; c = lerp(c, air, (1 - exp(-(z - 80) / 1100)) * 0.38 * min(s, 1.5)); } }
+    if (z > 80 && z < 2500) { float3 air = lum(B.SampleLevel(ln, float2(0.5, 0.4), 8).rgb) * float3(1.16, 1.26, 1.40) + 0.04; c = lerp(c, air, (1 - exp(-(z - 80) / 1100)) * 0.38 * min(s, 1.5) * (1 - smoothstep(900, 2500, z))); } }
   float3 b = glow(soft(uv, 1)) * 0.30 + glow(soft(uv, 3)) * 0.35 + glow(soft(uv, 4.5)) * 0.35; if (!inm) c = 1 - (1 - c) * (1 - saturate(b * 0.30 * s));
   float l = lum(c), t = l * l * (3 - 2 * l), nl = lerp(l, t, 0.30 * s); nl = lerp(nl, pow(max(nl, 1e-4), 0.92), s * 0.8);   // contrast, then open the shades again
   c *= nl / max(l, 1e-4); float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), sat = (mx - mn) / max(mx, 1e-3);
