@@ -46,7 +46,7 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 27. Clear-coat car paint with metal flakes (NOTES at).
 - [x] 29. DLSS / DLAA, Reflex, 1440p picture (NOTES au).
 - [ ] 33. Ray Reconstruction (needs the noisy ray tracing signal, normals and roughness per pixel); TAA as the fallback for cards without DLSS.
-- [ ] 30. Depth of field in replays, sun rays, lens flare.
+- [ ] 30. Depth of field in replays (sun rays, lens flare, fog and dust: done, NOTES av).
 - [ ] 31. Online between two PCs: first experiment = two games on one PC with the game's own host / join code (NOTES at).
 - [ ] 28. One driver crash while saving a test frame after a long pause (NOTES as); not reproduced.
 - [ ] 32. The bottom 2 to 4 lines of the picture show the top of the picture in races (NOTES at).

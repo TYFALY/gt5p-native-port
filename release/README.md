@@ -70,8 +70,8 @@ The file explains every setting. The picture ones:
 | Setting | Default | What it does |
 |---|---|---|
 | `res` | 1440 | size of the picture, best the size of your screen: 1 = 1920x1080, 1440 = 2560x1440, 2 = 3840x2160 (4K) |
-| `dlss` | 1 | NVIDIA DLSS for the race scene: 1 = DLAA (best picture), 2 = quality, 3 = balanced, 4 = performance, 0 = off. RTX cards, needs the files below; replaces `ssx`, `ssy` and `fxaa` in races while it is on |
-| `reflex` | 1 | NVIDIA Reflex, less delay between controller and picture: 1 = on, 2 = boost, 0 = off. Needs the same files |
+| `dlss` | 2 | NVIDIA DLSS for the race scene: 1 = DLAA (best picture), 2 = quality, 3 = balanced, 4 = performance, 0 = off. RTX cards, needs the files below; replaces `ssx`, `ssy` and `fxaa` in races while it is on |
+| `reflex` | 0 | NVIDIA Reflex, less delay between controller and picture, but slower in crowded races: 1 = on, 2 = boost, 0 = off. Needs the same files |
 | `ssx` | 2 | width of the 3D scene: 2 = 5120 columns, 1 = 2560 columns (faster) |
 | `ssy` | 2 | height of the 3D scene: 4 = twice as many lines, smoothest, needs a fast card |
 | `speedguard`, `vramguard` | 1, 1 | the game turns dxr off and lowers ssy, ssx and texup by itself when the graphics card is too slow or its memory is full |
@@ -79,13 +79,16 @@ The file explains every setting. The picture ones:
 | `rtgi` | 1 | screen-space ray-traced ambient light, 0 to 3 |
 | `fxaa` | 1 | edge smoothing |
 | `dxr` | 1 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
-| `framegen` | 1 | 1 to 3 generated pictures between two real ones (1 = up to ~120 per second); needs a screen above 60 Hz, adds a little delay |
+| `framegen` | 2 | 1 to 3 generated pictures between two real ones (1 = up to 120 per second, 2 = 180, 3 = 240; never more than your screen shows). The counter shows both: green = on the screen, yellow = the game itself, 60 at most. Needs a screen above 60 Hz, adds a little delay |
 | `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
 | `texpack` | 1 | sharper textures from `texpack.pak`, if you have made one |
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |
 | `cuberes` | 4 | sharpness of the reflections in car paint, glass and chrome (1 = PS3) |
 | `carpaint` | 1 | glossy lacquer on car bodies, fine flakes in metallic colours; 0 = PS3 paint, up to 2 |
 | `grade` | 1 | colour, soft glow and light distance haze; 0 = original look, up to 2 |
+| `fog` | 1 | fog over the ground, lit by the sun, with sun rays; 0 = off, up to 2 |
+| `flare` | 1 | lens flare while the sun is in view; 0 = off, up to 2 |
+| `dust` | 1 | dust behind cars beside the asphalt; 0 = off, up to 2. Works while `dlss` is on |
 | `motionblur` | 1 | road and scenery streak with speed in races, instruments stay sharp; 0 = off, up to 2. NVIDIA RTX cards only |
 | `fogfix` | 1 | coloured, shaded grandstand crowds (the fog factor the PS3 hands to shader programs) |
 | `crowdres` | 4 | size of the picture the crowd figures are drawn from (1 = PS3 size, up to 4) |

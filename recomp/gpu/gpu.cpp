@@ -657,7 +657,7 @@ static ID3D11ShaderResourceView* volume_texture(uint32_t ea, uint32_t fmt, uint3
 
 // ---- fragment program -> HLSL
 struct FPIns { uint32_t w[4]; float k[4]; uint32_t has_k; };
-struct PSEntry { uint64_t key; ID3D11PixelShader* ps; uint32_t texmask; bool paint; };
+struct PSEntry { uint64_t key; ID3D11PixelShader* ps; uint32_t texmask; bool paint; short sun; };   // sun: instruction whose constant is the direction to the light
 enum { PS_MAX = 16384, VS_MAX = 8192 };   // a full table means surfaces are not drawn (black roads in the fifth race of one game: about 400 new programs per track)
 static PSEntry g_ps[PS_MAX]; static int g_nps;
 static const char* PS_HEAD =
@@ -870,12 +870,13 @@ static PSEntry* get_ps(const FPIns* prog, int np) {
     static PSEntry* last; if (last && last->key == h) return last;
     static uint16_t tab[PS_MAX * 4]; const uint32_t M = PS_MAX * 4 - 1; uint32_t t = (uint32_t)(h >> 40) & M; for (; tab[t]; t = (t + 1) & M) if (g_ps[tab[t] - 1].key == h) return last = &g_ps[tab[t] - 1];
     if (g_nps == PS_MAX) { static bool said; if (!said) { said = true; logf_("[GPU] pixel shader table full (%d)\n", PS_MAX); } return NULL; }
-    tab[t] = (uint16_t)(g_nps + 1); PSEntry& e = g_ps[g_nps++]; e.key = h; e.ps = NULL; e.paint = paint_prog(prog, np); g_pskey = (uint32_t)(h ^ h >> 32); { ID3D11PixelShader* p = build_ps(prog, np, &e.texmask, (void* volatile*)&e.ps); if (p) e.ps = p; }
+    tab[t] = (uint16_t)(g_nps + 1); PSEntry& e = g_ps[g_nps++]; e.key = h; e.ps = NULL; e.paint = paint_prog(prog, np); e.sun = e.paint ? (short)paint_sun(prog, np) : -1; g_pskey = (uint32_t)(h ^ h >> 32); { ID3D11PixelShader* p = build_ps(prog, np, &e.texmask, (void* volatile*)&e.ps); if (p) e.ps = p; }
     return last = &e;
 }
 
 // ---- vertex program -> HLSL
-struct VSEntry { uint64_t key; ID3D11VertexShader* vs; uint32_t attrmask; };
+struct VSEntry { uint64_t key; ID3D11VertexShader* vs; uint32_t attrmask; bool car; };   // car: a car body
+static bool g_vscar;
 static VSEntry g_vse[VS_MAX]; static int g_nvse; static VSEntry* g_curvs;
 static ID3DBlob* g_vs_sig;
 static uint64_t g_vkey;
@@ -960,7 +961,7 @@ static ID3D11VertexShader* build_vs(uint32_t start, uint32_t* attrmask, void* vo
         " O.pos.x = 2 * (voff.x * p.w + vscl.x * p.x) * rt.z / rt.x - p.w;\n"
         " O.pos.y = -(2 * (voff.y * p.w + vscl.y * p.y) * rt.w / rt.y - p.w);\n"
         " O.pos.z = voff.z * p.w + vscl.z * p.z; O.pos.w = p.w;\n"
-        " O.f1 = o1; O.f2 = o2; O.f3 = o5; O.f4 = o7; O.f5 = o8; O.f6 = o9; O.f7 = o10; O.f8 = o11; O.f9 = o12; O.f10 = o13; O.f11 = o14; O.f12 = o15; O.f13 = o6;\n%s return O;\n}\n", paint_vs(src) ? " if (vscl.w == -12345) { O.f7.w = IN.i0.x; O.f8.w = IN.i0.y; O.f9.w = IN.i0.z; }\n" : "");
+        " O.f1 = o1; O.f2 = o2; O.f3 = o5; O.f4 = o7; O.f5 = o8; O.f6 = o9; O.f7 = o10; O.f8 = o11; O.f9 = o12; O.f10 = o13; O.f11 = o14; O.f12 = o15; O.f13 = o6;\n%s return O;\n}\n", (g_vscar = paint_vs(src)) ? " if (vscl.w == -12345) { O.f7.w = IN.i0.x; O.f8.w = IN.i0.y; O.f9.w = IN.i0.z; }\n" : "");
     ID3DBlob* code = compile(src, s.n, "vs_5_0", g_vs_sig ? slot : NULL); if (!code) return NULL;
     ID3D11VertexShader* vs = NULL; dev->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, &vs);
     if (!g_vs_sig) g_vs_sig = code; else code->Release();
@@ -980,7 +981,7 @@ extern "C" __declspec(dllexport) uint32_t gpu_vp() {
     static uint16_t tab[VS_MAX * 4]; const uint32_t M = VS_MAX * 4 - 1; uint32_t t = (uint32_t)(h >> 40) & M; for (; tab[t]; t = (t + 1) & M) if (g_vse[tab[t] - 1].key == h) { g_curvs = &g_vse[tab[t] - 1]; return g_curvs->attrmask; }
     if (g_nvse == VS_MAX) { static bool said; if (!said) { said = true; logf_("[GPU] vertex shader table full (%d)\n", VS_MAX); } g_curvs = NULL; return 0; }
     q_drain();   // the shader cache is shared with the renderer thread
-    tab[t] = (uint16_t)(g_nvse + 1); VSEntry& e = g_vse[g_nvse++]; e.key = h; g_vkey = h; e.vs = NULL; { ID3D11VertexShader* v = build_vs(start, &e.attrmask, (void* volatile*)&e.vs); if (v) e.vs = v; }
+    tab[t] = (uint16_t)(g_nvse + 1); VSEntry& e = g_vse[g_nvse++]; e.key = h; g_vkey = h; e.vs = NULL; { ID3D11VertexShader* v = build_vs(start, &e.attrmask, (void* volatile*)&e.vs); if (v) e.vs = v; } e.car = g_vscar;
     g_curvs = &e; return e.attrmask;
 }
 
@@ -1142,6 +1143,7 @@ static struct { float tx, ty, A, B, zo, zs; uint64_t frame; uint32_t at; } g_cam
 #include "rtgi.inc"
 #include "dxr.inc"
 #include "grade.inc"
+#include "air.inc"
 static bool d_drop_later;   // new picture sizes from the next picture on
 #include "dlss.inc"
 static void find_camera() {
@@ -1201,7 +1203,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     bool zt = zbuf && (g_reg[0xA74 / 4] & 1), zw = g_reg[0xA70 / 4] & 1, st = zbuf && (g_reg[0x328 / 4] & 1);
     Surf* ds = (zt || st) ? depth_surface(zoff, rt->w, rt->h, surf_vs(*rt), surf_hs(*rt)) : NULL;
     const bool menu3d = off == 0x01980000 && !((sfmt >> 12) & 0xF) && gw == g_dispw && gh == g_disph;   // the 3D scene of the menus (My Page, showroom, garage): no anti-aliasing of its own
-    if (ds && zw && (uint64_t)surf_wi(*ds) * surf_hi(*ds) >= 1500000 && ds->w != ds->h) { g_scene_ds = ds; g_scene_ds_frame = g_frame; if (ntris > 20 && (((sfmt >> 12) & 0xF) == 3 || menu3d)) find_camera(); else g_cam.at = ~0u; }
+    if (ds && zw && (uint64_t)surf_wi(*ds) * surf_hi(*ds) >= 1500000 && ds->w != ds->h) { g_scene_ds = ds; g_scene_ds_frame = g_frame; if (ntris > 20 && (((sfmt >> 12) & 0xF) == 3 || menu3d)) { find_camera(); if (g_drawvs && !g_drawvs->car) air_axes(ntris); } else g_cam.at = ~0u; }
 
     PSEntry* ps = get_ps(fp, nfp); if (!ps || !ps->ps || !g_drawvs || !g_drawvs->vs) return;
     if (g_dbg) {
@@ -1269,7 +1271,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         }
         if (ts && !((ft == 5 && surf_bpp(*ts) == 4) || (ft == 4 && surf_bpp(*ts) == 2))) { surf_readback(*ts); ts = NULL; }
         if (ts) {
-            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
+            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); air_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
             if (ts == rt) {   // feedback: sample a copy
                 D3D11_TEXTURE2D_DESC d; ts->t->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
@@ -1304,6 +1306,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
             if (un) { S.tscale[u * 4] = 1.f / w; S.tscale[u * 4 + 1] = 1.f / h; }
         }
     }
+    if (ps->sun >= 0 && ps->sun < nfp) air_sun((const float*)fp[ps->sun].k);
     if (ps->paint && paint_on()) S.pad3[0] |= (uint32_t)(paint_str() * 63) << 24;   // bits 24-30; 31 = fogfix
     S.afunc = (g_reg[0x304 / 4] & 1) ? (g_reg[0x308 / 4] & 7) : 7; S.aref = (g_reg[0x30C / 4] & 0xFF) / 255.f; S.out32 = (g_reg[0x1D60 / 4] & 0x40) != 0; S.pad = g_reg[0x1FEC / 4] != 0;
     // alpha-to-coverage (AA control 0x1D7C bit 4) on a multisampled target: we render without MSAA, so approximate it with an ordered 2x2 alpha threshold
@@ -1372,7 +1375,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     g_bound = true;
     bool so = false; if (ds && zt && (((sfmt >> 12) & 0xF) == 3 || menu3d)) {   // the ray-traced world: solid triangles seen by the main camera
         float vsx, vsy; memcpy(&vsx, &g_reg[0xA30 / 4], 4); memcpy(&vsy, &g_reg[0xA34 / 4], 4);
-        if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0); }
+        if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0 && g_drawvs && g_drawvs->car); }   // shop windows and facades have environment maps too: only cars mirror
     if (sl) T2 = ms_now();
     rctx->DrawIndexed(ntris * 3, g_mib ? 0 : g_ib_pos / 4, (g_mvb ? 0 : (INT)(g_vb_pos / vst)) + g_mbase); if (so) { dxr_end(); g_bound = false; }
     if (sl) { double T3 = ms_now(); static int nl_; if (T3 - T0 > 2 && nl_++ < 3000) logf_("[SLOW] frame %llu draw %.1f ms: textures %.1f (%u decoded) buffers and state %.1f DrawIndexed %.1f  ps %016llx vs %p tris %u\n", (unsigned long long)g_frame, T3 - T0, T1 - T0, g_prof.decodes - tex0, T2 - T1, T3 - T2, (unsigned long long)ps->key, (void*)g_drawvs, ntris); }

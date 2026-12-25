@@ -898,3 +898,14 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - The DLLs are under NVIDIA's own licence and stay out of the repository.
 - London start, release settings (1440p, DLAA, Reflex, ray tracing), another program using about a core: 60 on the open road, 44 to 56 with all cars close together, worst second 34. Frozen crowd: DLSS on 43.8, off 46.1, single readings 35 to 48, so no clear difference.
 - An ini line `key=1` arrives as plain `--key`. dlss and reflex first accepted only `--key=1`, so they worked in every test and stayed off in the release. Always finish with one run on the release folder's own ini and read the log.
+
+## (av) 2026-12-25: fog, sun rays, flare, dust; ghosting in the mirror; mirror-like facades; the counter shows both rates
+- "Locked to 60 / frame generation does nothing": it worked (frames 854, generated 850), but the counter only showed the game's own rate, which is capped at 60 by the game logic. Now two numbers: green = pictures handed to the
+  screen, counted in pres_present_tex, yellow = the game. framegen=2 is the default (180 on a 200 Hz screen); pres_ngen() never makes more than the screen can show.
+- Reflex cost 9 fps in the frozen London crowd (70.8 against 80.0; processor-limited, so its waiting only hurts): off by default. London start afterwards: mean 56, lowest second 48 (before: mean 52, lowest 34).
+- Glassy buildings: the "car paint" flag of dxr.hlsl was set for every surface with an environment map, which shop windows and facades have too. Now only for the vertex programs of car bodies (VSEntry.car = paint_vs).
+- DLSS ghosting: scenery and traffic line up exactly (measured at the shift of each picture; the dump used to pair the wrong pictures, fixed). What was wrong: the rear-view mirror got the motion of the main camera (up to 9 px), and new
+  objects without a partner in the last picture kept old pixels. Both now carry a mask (kBufferTypeBiasCurrentColorHint) that tells DLSS to prefer the new picture; the mirror has no motion.
+- recomp/gpu/air.inc: `--fog`, `--flare`, `--dust` (0..2). Height fog and screen-space sun rays from the depth buffer; sun = the light constant of the car paint programs, by majority vote (some materials have their own lamp); world axes from
+  the track pieces' matrices. Dust = soft particles carried along with DL.cam, raised by moving objects of dlss.inc where the ground is coloured like soil or grass (so it needs DLSS on). `GT5P_SUNTEST=1` puts the sun ahead, for tests.
+- Not done: Ray Reconstruction (needs noise-free guide pictures from the ray tracer), depth of field in replays.

@@ -51,13 +51,13 @@ static void dl_start() { if (InterlockedCompareExchange(&DL.state, 1, 0) == 0) {
 static void dl_start() { DL.state = -1; }
 #endif
 static const char* DL_SRC = R"HLSL(
-cbuffer C : register(b0) { float4 z; float4 s; float4 R[768]; };   // z: w = z.y / (depth - z.x), zw = shift of this picture in uv
+cbuffer C : register(b0) { float4 z; float4 s; float4 R[768]; float4 mir; float4 fr[64]; };   // z: w = z.y / (depth - z.x), zw = shift of this picture in uv
 Texture2D<float> Z : register(t0); Texture2D<uint2> S : register(t1);
 float4 vs(uint id : SV_VertexID, out float2 uv : TEXCOORD0) : SV_Position { uv = float2((id << 1) & 2, id & 2); return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }
-struct O { float2 mv : SV_Target0; float d : SV_Target1; };
+struct O { float2 mv : SV_Target0; float d : SV_Target1; float b : SV_Target2; };   // b: 1 = take this pixel from the new picture, not from the past
 float2 move(int2 p, float2 uv, float d, uint id) { float w = z.y / (abs(d - z.x) < 1e-9 ? 1e-9 : d - z.x); if (w <= 0 || w > 1e5) w = 1e5; uv -= z.zw; float4 q = float4(uv * w, w, 1);
   float3 o = float3(dot(R[id * 3], q), dot(R[id * 3 + 1], q), dot(R[id * 3 + 2], q)); return o.z > 1e-3 ? o.xy / o.z - uv : 0; }
-O ps(float4 sp : SV_Position, float2 uv : TEXCOORD0) { O o; o.d = Z.Load(int3(sp.xy, 0)); o.mv = move(int2(sp.xy), uv, o.d, S.Load(int3(sp.xy, 0)).g); return o; }
+O ps(float4 sp : SV_Position, float2 uv : TEXCOORD0) { O o; o.d = Z.Load(int3(sp.xy, 0)); uint id = S.Load(int3(sp.xy, 0)).g; o.mv = move(int2(sp.xy), uv, o.d, id); o.b = fr[id >> 2][id & 3]; if (all(uv > mir.xy) && all(uv < mir.zw)) { o.mv = 0; o.b = 0.8; } return o; }
 float4 psv(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target { int2 p = int2(uv * s.xy); float d = Z.Load(int3(p, 0)); uint id = S.Load(int3(p, 0)).g; float2 m = move(p, uv, d, id) * 8;
   return float4(0.5 + m.x, 0.5 + m.y, id ? 0.35 + 0.65 * frac(id * 0.618) : 0, 1); }
 )HLSL";
@@ -89,6 +89,7 @@ static double dl_diff(const double* a, const double* b) {   // largest distance 
     for (auto& p : P) { double q[4] = {p[0] * p[2], p[1] * p[2], p[2], 1}, u[2][3]; for (int k = 0; k < 2; k++) { const double* R = k ? b : a; for (int r = 0; r < 3; r++) u[k][r] = R[r * 4] * q[0] + R[r * 4 + 1] * q[1] + R[r * 4 + 2] * q[2] + R[r * 4 + 3]; if (u[k][2] < 1e-3) return 9; }
         double e = fmax(fabs(u[0][0] / u[0][2] - u[1][0] / u[1][2]), fabs(u[0][1] / u[0][2] - u[1][1] / u[1][2])); if (e > m) m = e; } return m;
 }
+static void DL_fresh(int id);
 static void dl_match(float (*R)[4]) {
     DObj *C = DL.obj[DL.cur], *Q = DL.obj[DL.cur ^ 1]; int nc = DL.n[DL.cur], np = DL.seq > 1 && DL.last + 1 == g_frame ? DL.n[DL.cur ^ 1] : 0; DL.matched = DL.fresh = 0;
     static struct { uint64_t key; int obj, next; } E[1100]; static int head[1024]; memset(head, -1, sizeof head); int ne = 0; for (int i = 1; i <= np; i++) for (int k = 0; k < Q[i].nkey; k++) { bool dup = false; for (int j = 0; j < k; j++) dup |= Q[i].key[j] == Q[i].key[k]; if (dup) continue; int h = (int)(Q[i].key[k] >> 20 & 1023); E[ne] = {Q[i].key[k], i, head[h]}; head[h] = ne++; }
@@ -101,33 +102,42 @@ static void dl_match(float (*R)[4]) {
     auto store = [&](int id, const double* s) { for (int k = 0; k < 12; k++) R[id * 3 + k / 4][k & 3] = (float)s[k]; }; for (int i = 0; i < 256; i++) store(i, DL.cam[0]);
     for (int i = 1, r = 0; i <= nc; i++) { const double* cam = DL.cam[C[i].mir]; double best = 1e9, bv[3] = {}; int br = -1; double t[4] = {C[i].m[3], C[i].m[7], C[i].m[11], 1}, w[3]; for (int k = 0; k < 3; k++) w[k] = cam[k * 4] * t[0] + cam[k * 4 + 1] * t[1] + cam[k * 4 + 2] * t[2] + cam[k * 4 + 3];
         for (; r < nr && cp[r].c == i; r++) { const DObj& q = Q[cp[r].p]; double dw = w[2] - q.m[11], d[3] = {(w[0] - q.m[3] - 0.5 * dw) * tx, (w[1] - q.m[7] - 0.5 * dw) * ty, dw}, e = 0; for (int k = 0; k < 3; k++) e += (d[k] - q.vel[k]) * (d[k] - q.vel[k]); if (dl_diff(cr[r], cam) < 4e-4) e = -1; if (e < best) { best = e; br = r; memcpy(bv, d, 24); } }   // how far the object went on its own since the picture before, in the game's metres
-        if (br >= 0 && best < 64) { store(i, cr[br]); memcpy(C[i].vel, bv, 24); C[i].link = cp[br].p; DL.matched++; } else { store(i, cam); DL.fresh++; } }
+        if (br >= 0 && best < 64) { store(i, cr[br]); memcpy(C[i].vel, bv, 24); C[i].link = cp[br].p; DL.matched++; } else { store(i, cam); DL.fresh++; if (np) DL_fresh(i); } }
 }
 static void dl_dump(ID3D11Texture2D* t, const char* name, uint32_t bpp) { D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; ID3D11Texture2D* s = NULL; if (FAILED(dev->CreateTexture2D(&d, NULL, &s))) return; rctx->CopyResource(s, t); D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(rctx->Map(s, 0, D3D11_MAP_READ, 0, &m))) { char b[64]; snprintf(b, sizeof b, "%s_%ux%u.raw", name, d.Width, d.Height); if (FILE* f = fopen(b, "wb")) { for (uint32_t y = 0; y < d.Height; y++) fwrite((uint8_t*)m.pData + (size_t)y * m.RowPitch, bpp, d.Width, f); fclose(f); } rctx->Unmap(s, 0); } s->Release(); }
+static ID3D11Texture2D* DL_bias; static ID3D11RenderTargetView* DL_brtv;
 static bool dl_make(Surf& scene) {
     uint32_t w = rnd(1920 * g_res), h = rnd(1080 * g_res); if (DL.out && DL.outw == w && DL.outh == h) { D3D11_TEXTURE2D_DESC d; DL.mv->GetDesc(&d); if (d.Width == scene.w && d.Height == scene.h) return true; }
-    IUnknown** all[] = {(IUnknown**)&DL.out, (IUnknown**)&DL.mv, (IUnknown**)&DL.z, (IUnknown**)&DL.osrv, (IUnknown**)&DL.msrv, (IUnknown**)&DL.ortv, (IUnknown**)&DL.mrtv, (IUnknown**)&DL.zrtv}; for (auto q : all) if (*q) { (*q)->Release(); *q = NULL; } DL.outw = w; DL.outh = h; DL.last = 0;
+    IUnknown** all[] = {(IUnknown**)&DL.out, (IUnknown**)&DL.mv, (IUnknown**)&DL.z, (IUnknown**)&DL.osrv, (IUnknown**)&DL.msrv, (IUnknown**)&DL.ortv, (IUnknown**)&DL.mrtv, (IUnknown**)&DL.zrtv, (IUnknown**)&DL_bias, (IUnknown**)&DL_brtv}; for (auto q : all) if (*q) { (*q)->Release(); *q = NULL; } DL.outw = w; DL.outh = h; DL.last = 0;
     auto mk = [&](uint32_t W, uint32_t H, DXGI_FORMAT f, UINT b, ID3D11Texture2D** t, ID3D11RenderTargetView** r, ID3D11ShaderResourceView** s) { D3D11_TEXTURE2D_DESC d; memset(&d, 0, sizeof d); d.Width = W; d.Height = H; d.MipLevels = d.ArraySize = 1; d.Format = f; d.SampleDesc.Count = 1; d.BindFlags = b | D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; return SUCCEEDED(dev->CreateTexture2D(&d, NULL, t)) && SUCCEEDED(dev->CreateRenderTargetView(*t, NULL, r)) && (!s || SUCCEEDED(dev->CreateShaderResourceView(*t, NULL, s))); };
-    if (!mk(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_UNORDERED_ACCESS, &DL.out, &DL.ortv, &DL.osrv) || !mk(scene.w, scene.h, DXGI_FORMAT_R16G16_FLOAT, 0, &DL.mv, &DL.mrtv, &DL.msrv) || !mk(scene.w, scene.h, DXGI_FORMAT_R32_FLOAT, 0, &DL.z, &DL.zrtv, NULL)) return false;
+    if (!mk(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_UNORDERED_ACCESS, &DL.out, &DL.ortv, &DL.osrv) || !mk(scene.w, scene.h, DXGI_FORMAT_R16G16_FLOAT, 0, &DL.mv, &DL.mrtv, &DL.msrv) || !mk(scene.w, scene.h, DXGI_FORMAT_R32_FLOAT, 0, &DL.z, &DL.zrtv, NULL) || !mk(scene.w, scene.h, DXGI_FORMAT_R8_UNORM, 0, &DL_bias, &DL_brtv, NULL)) return false;
     if (!DL.tried) { DL.tried = true; for (int i = 0; i < 3; i++) { ID3DBlob *b = NULL, *e = NULL; if (FAILED(D3DCompile(DL_SRC, strlen(DL_SRC), "dlss", NULL, NULL, i > 1 ? "vs" : i ? "psv" : "ps", i > 1 ? "vs_5_0" : "ps_5_0", 0, 0, &b, &e))) { if (e) logf_("[DLSS] %s\n", (char*)e->GetBufferPointer()); return false; } if (i > 1) dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), NULL, &DL.vs); else dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), NULL, i ? &DL.psv : &DL.ps); b->Release(); }
-        D3D11_BUFFER_DESC cd = {770 * 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0}; dev->CreateBuffer(&cd, NULL, &DL.cb); }
+        D3D11_BUFFER_DESC cd = {835 * 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0}; dev->CreateBuffer(&cd, NULL, &DL.cb); }
     logf_("[DLSS] %s: scene %ux%u -> picture %ux%u\n", DL.opt == 1 ? "DLAA" : DL.opt == 2 ? "quality" : DL.opt == 3 ? "balanced" : "performance", scene.w, scene.h, w, h); return DL.ps && DL.psv && DL.cb && DL.vs;
 }
+static float DL_cb[835][4]; static uint64_t DL_prep;
+static void dl_prepare() {   // pairs the objects once per picture; the dust (air.inc) needs the result before the scene is finished
+    if (DL_prep == g_frame || !dl_on() || DL.began != g_frame || g_cam.frame != g_frame) return; DL_prep = g_frame; memset(DL_cb[771], 0, 64 * 16); dl_match(DL_cb + 2);
+    static float car[64][4]; int nc = 0, all = 0; const DObj* C = DL.obj[DL.cur]; const int n = DL.n[DL.cur];
+    auto moving = [&](const DObj& o) { float w = o.m[11]; double v = o.vel[0] * o.vel[0] + o.vel[1] * o.vel[1] + o.vel[2] * o.vel[2]; return !o.mir && o.link >= 0 && w > 1.5f && w < 130 && v > 0.12 * 0.12 && v < 4; };   // 26 km/h and more
+    for (int i = 1; i <= n; i++) all += moving(C[i]); for (int i = 1; i <= n; i++) if (moving(C[i]) && nc < 40) { AIR.rnd = AIR.rnd * 1664525u + 1013904223u; if (all > 40 && (AIR.rnd >> 8) % all >= 40) continue; car[nc][0] = C[i].m[3]; car[nc][1] = C[i].m[7]; car[nc][2] = C[i].m[11]; nc++; }
+    air_dust(DL.cam[0], DL.camok[0] && DL.last + 1 == g_frame, car, nc);
+}
+static void DL_fresh(int id) { DL_cb[771 + (id >> 2)][id & 3] = 0.6f; }
 // The finished scene, before the game copies it into its picture. Returns what to copy instead, NULL = the scene itself.
 static ID3D11ShaderResourceView* dl_apply(Surf& scene) {
 #ifdef HAVE_SL
     if (DL.frame == g_frame) return DL.scene == &scene ? DL.osrv : NULL; if (!dl_on() || DL.began != g_frame) return NULL;
     Surf* z = g_scene_ds; if (!z || !z->used || !z->zsrv || !z->ssrv || z->w != scene.w || z->h != scene.h || g_cam.frame != g_frame) return NULL;
     if (!dl_make(scene)) { DL.bad = true; logf_("[DLSS] cannot make its pictures: off\n"); d_drop_later = true; return NULL; }
-    static float cb[770][4]; dl_match(cb + 2); const bool reset = DL.last + 1 != g_frame || !DL.camok[0]; DL.last = DL.frame = g_frame; DL.scene = &scene;
+    dl_prepare(); float (*cb)[4] = DL_cb; memcpy(cb[770], g_mirror, 16); const bool reset = DL.last + 1 != g_frame || !DL.camok[0]; DL.last = DL.frame = g_frame; DL.scene = &scene;
     cb[0][0] = g_cam.zo + g_cam.zs * g_cam.A; cb[0][1] = g_cam.zs * g_cam.B; cb[0][2] = DL.jx / scene.w; cb[0][3] = DL.jy / scene.h; cb[1][0] = (float)scene.w; cb[1][1] = (float)scene.h;
     ctx->ClearState(); rctx->UpdateSubresource(DL.cb, 0, NULL, cb, 0, 0); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(DL.vs, NULL, 0); ctx->PSSetConstantBuffers(0, 1, &DL.cb);
     ID3D11ShaderResourceView* in[2] = {z->zsrv, z->ssrv}; ctx->PSSetShaderResources(0, 2, in); D3D11_VIEWPORT vp = {0, 0, (float)scene.w, (float)scene.h, 0, 1};
-    ID3D11RenderTargetView* rt[2] = {DL.mrtv, DL.zrtv}; ctx->OMSetRenderTargets(2, rt, NULL); ctx->RSSetViewports(1, &vp); ctx->PSSetShader(DL.ps, NULL, 0); ctx->Draw(3, 0);
+    ID3D11RenderTargetView* rt[3] = {DL.mrtv, DL.zrtv, DL_brtv}; ctx->OMSetRenderTargets(3, rt, NULL); ctx->RSSetViewports(1, &vp); ctx->PSSetShader(DL.ps, NULL, 0); ctx->Draw(3, 0);
     if (DL.view == 1) { vp.Width = (float)DL.outw; vp.Height = (float)DL.outh; ctx->OMSetRenderTargets(1, &DL.ortv, NULL); ctx->RSSetViewports(1, &vp); ctx->PSSetShader(DL.psv, NULL, 0); ctx->Draw(3, 0); ctx->ClearState(); return DL.osrv; }
     ctx->ClearState();
-    { static int left = 0; static uint32_t at; if (!(g_frame & 15) && GetFileAttributesA("dldump.txt") != INVALID_FILE_ATTRIBUTES) { DeleteFileA("dldump.txt"); left = 3; at = 0; } if (left > 0) { left--; char b[24]; snprintf(b, sizeof b, "dl_col%u", at); dl_dump(scene.t, b, 4); snprintf(b, sizeof b, "dl_out%u", at); if (at) dl_dump(DL.out, b, 4); snprintf(b, sizeof b, "dl_mv%u", at++); dl_dump(DL.mv, b, 4); logf_("[DLSS] saved picture %u: shift %g %g\n", at - 1, DL.jx, DL.jy); } }
     { static int nl; if (nl < 40 && (nl < 6 || g_frame % 300 == 0)) { nl++; logf_("[DLSS] objects %d, paired %d, new %d, too many %d, camera %d mirror %d%s\n", DL.n[DL.cur], DL.matched, DL.fresh, DL.over, DL.camok[0], DL.camok[1], reset ? ", start" : ""); } }
     using namespace sl; ViewportHandle vh(0); static int so = -1; static uint32_t sw, sh; if (so != DL.opt || sw != DL.outw || sh != DL.outh) { DLSSOptions o; static const DLSSMode M[5] = {DLSSMode::eOff, DLSSMode::eDLAA, DLSSMode::eMaxQuality, DLSSMode::eBalanced, DLSSMode::eMaxPerformance}; o.mode = M[DL.opt]; o.outputWidth = DL.outw; o.outputHeight = DL.outh; o.colorBuffersHDR = Boolean::eFalse; slDLSSSetOptions_(vh, o); so = DL.opt; sw = DL.outw; sh = DL.outh; }
     uint32_t fi = (uint32_t)g_frame; FrameToken* tk = NULL; if (slGetNewFrameToken_(tk, &fi) != Result::eOk || !tk) return NULL;
@@ -135,10 +145,11 @@ static ID3D11ShaderResourceView* dl_apply(Surf& scene) {
     set(c.cameraViewToClip, 1 / g_cam.tx, 1 / g_cam.ty, A, 1, B, 0); set(c.clipToCameraView, g_cam.tx, g_cam.ty, 0, 1 / B, 1, -A / B); set(c.clipToLensClip, 1, 1, 1, 0, 0, 1); set(c.clipToPrevClip, 1, 1, 1, 0, 0, 1); set(c.prevClipToClip, 1, 1, 1, 0, 0, 1);
     c.jitterOffset = {DL.jx, DL.jy}; c.mvecScale = {1, 1}; c.cameraPinholeOffset = {0, 0}; c.cameraPos = {0, 0, 0}; c.cameraUp = {0, 1, 0}; c.cameraRight = {1, 0, 0}; c.cameraFwd = {0, 0, 1}; c.cameraNear = 0.1f; c.cameraFar = 10000; c.cameraFOV = 2 * atanf(g_cam.ty); c.cameraAspectRatio = 16 / 9.f;
     c.depthInverted = cb[0][1] > 0 ? Boolean::eTrue : Boolean::eFalse; c.cameraMotionIncluded = Boolean::eTrue; c.motionVectors3D = Boolean::eFalse; c.reset = reset ? Boolean::eTrue : Boolean::eFalse;
-    Resource r0(ResourceType::eTex2d, scene.t, 0), r1(ResourceType::eTex2d, DL.z, 0), r2(ResourceType::eTex2d, DL.mv, 0), r3(ResourceType::eTex2d, DL.out, 0); Extent ei = {0, 0, scene.w, scene.h}, eo = {0, 0, DL.outw, DL.outh}; const auto life = ResourceLifecycle::eValidUntilPresent;
-    ResourceTag tg[4] = {{&r0, kBufferTypeScalingInputColor, life, &ei}, {&r1, kBufferTypeDepth, life, &ei}, {&r2, kBufferTypeMotionVectors, life, &ei}, {&r3, kBufferTypeScalingOutputColor, life, &eo}}; const BaseStructure* ip[] = {&vh};
-    AcquireSRWLockExclusive(&DL_lock); Result e = slSetConstants_(c, *tk, vh); if (e == Result::eOk) e = slSetTagForFrame_(*tk, vh, tg, 4, rctx); if (e == Result::eOk) e = slEvaluateFeature_(kFeatureDLSS, *tk, ip, 1, rctx); ReleaseSRWLockExclusive(&DL_lock); ctx->ClearState();
+    Resource r0(ResourceType::eTex2d, scene.t, 0), r1(ResourceType::eTex2d, DL.z, 0), r2(ResourceType::eTex2d, DL.mv, 0), r3(ResourceType::eTex2d, DL.out, 0), r4(ResourceType::eTex2d, DL_bias, 0); Extent ei = {0, 0, scene.w, scene.h}, eo = {0, 0, DL.outw, DL.outh}; const auto life = ResourceLifecycle::eValidUntilPresent;
+    ResourceTag tg[5] = {{&r0, kBufferTypeScalingInputColor, life, &ei}, {&r1, kBufferTypeDepth, life, &ei}, {&r2, kBufferTypeMotionVectors, life, &ei}, {&r3, kBufferTypeScalingOutputColor, life, &eo}, {&r4, kBufferTypeBiasCurrentColorHint, life, &ei}}; const BaseStructure* ip[] = {&vh};
+    AcquireSRWLockExclusive(&DL_lock); Result e = slSetConstants_(c, *tk, vh); if (e == Result::eOk) e = slSetTagForFrame_(*tk, vh, tg, 5, rctx); if (e == Result::eOk) e = slEvaluateFeature_(kFeatureDLSS, *tk, ip, 1, rctx); ReleaseSRWLockExclusive(&DL_lock); ctx->ClearState();
     if (e != Result::eOk) { static int bad; if (++bad > 5) { DL.bad = true; d_drop_later = true; logf_("[DLSS] failed (%d): off\n", (int)e); } DL.frame = 0; return NULL; }
+    { static int left = 0; static uint32_t at; if (!(g_frame & 15) && GetFileAttributesA("dldump.txt") != INVALID_FILE_ATTRIBUTES) { DeleteFileA("dldump.txt"); left = 3; at = 0; } if (left > 0) { left--; char b[24]; snprintf(b, sizeof b, "dl_col%u", at); dl_dump(scene.t, b, 4); snprintf(b, sizeof b, "dl_out%u", at); dl_dump(DL.out, b, 4); snprintf(b, sizeof b, "dl_mv%u", at++); dl_dump(DL.mv, b, 4); logf_("[DLSS] saved picture %u: shift %g %g\n", at - 1, DL.jx, DL.jy); } }
     return DL.osrv;
 #else
     return NULL;

@@ -55,7 +55,7 @@ static const char* PRES_SRC =
 "float4 ps_fps(VO i) : SV_Target { static const uint F[10] = {0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF};\n"
 "  float2 p = (i.p.xy - fo.xy) / fo.z; if (p.x < -1 || p.y < -1 || p.x >= 12 || p.y >= 6) discard; int2 q = int2(floor(p)); int c = q.x >= 0 ? q.x / 4 : -1, x = q.x - c * 4;\n"
 "  bool on = false; if (c >= 0 && c < 3 && x < 3 && q.y >= 0 && q.y < 5) { uint d = dg[c]; on = d < 10 && ((F[min(d, 9u)] >> (14 - (q.y * 3 + x))) & 1); }\n"
-"  return on ? float4(1, 1, 0.3, 1) : float4(0, 0, 0, 1); }\n"
+"  return on ? (fo.w > 0 ? float4(0.35, 1, 0.45, 1) : float4(1, 1, 0.3, 1)) : float4(0, 0, 0, 1); }\n"
 "float4 ps_me(VO i) : SV_Target {\n"
 "  int2 blk = int2(i.p.xy) * 8; int2 hi = int2(a.xy) - 1; float best = 1e9, zero = 0; int2 bd = 0;\n"
 "  float cur[64];\n"
@@ -176,7 +176,9 @@ static bool pres_mb_target(int i) {   // blurred pictures: made on first use
     if (P.mbR[i]) return true; D3D11_TEXTURE2D_DESC d; P.color[i]->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     return SUCCEEDED(dev->CreateTexture2D(&d, NULL, &P.mbT[i])) && SUCCEEDED(dev->CreateShaderResourceView(P.mbT[i], NULL, &P.mbS[i])) && SUCCEEDED(dev->CreateRenderTargetView(P.mbT[i], NULL, &P.mbR[i]));
 }
+static volatile LONG P_shown; static int P_hz;   // pictures handed to the screen; refresh rate of the screen
 static void pres_present_tex(ID3D11Texture2D* t) {
+    InterlockedIncrement(&P_shown);
     EnterCriticalSection(&P.cs);
     ID3D11Texture2D* bb = NULL;
     if (P.sc && SUCCEEDED(P.sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) {
@@ -211,6 +213,7 @@ static HWND own_window() {   // by class and process: FindWindow alone picks up 
     for (HWND h = NULL; (h = FindWindowExA(NULL, h, "gt5p", NULL));) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); if (pid == GetCurrentProcessId()) return h; }
     return NULL;
 }
+static int pres_ngen() { int n = P.fg, m = P_hz > 0 ? (P_hz + 5) / 60 - 1 : n; return n > m ? m > 1 ? m : 1 : n; }   // never more pictures than the screen can show
 static bool pres_init() {
     P.tried = true;
     const char* cl = opts();
@@ -222,6 +225,7 @@ static bool pres_init() {
     ID3D11Multithread* mt = NULL; if (SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11Multithread), (void**)&mt))) { mt->SetMultithreadProtected(TRUE); mt->Release(); }
     IDXGIDevice* dd = NULL; IDXGIAdapter* ad = NULL; IDXGIFactory2* fac = NULL;
     if (FAILED(dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dd)) || FAILED(dd->GetAdapter(&ad)) || FAILED(ad->GetParent(__uuidof(IDXGIFactory2), (void**)&fac))) { logf_("[FG] no DXGI factory\n"); return false; }
+    { MONITORINFOEXA mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi; DEVMODEA dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm; if (GetMonitorInfoA(MonitorFromWindow(P.hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO*)&mi) && EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) P_hz = (int)dm.dmDisplayFrequency; if (P_hz < 30) P_hz = 0; logf_("[FG] screen %d Hz, up to %d added pictures\n", P_hz, P.fg ? pres_ngen() : 0); }
     RECT rc; GetClientRect(P.hwnd, &rc); P.scw = rc.right; P.sch = rc.bottom; if (!P.scw || !P.sch) { P.tried = false; return false; }
     BOOL tear = FALSE; IDXGIFactory5* f5 = NULL;
     if (SUCCEEDED(fac->QueryInterface(__uuidof(IDXGIFactory5), (void**)&f5))) { f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tear, sizeof tear); f5->Release(); }
@@ -329,8 +333,8 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
     }
     ID3D11ShaderResourceView *show = P.mbOk[cur] ? P.mbS[cur] : P.colorSrv[cur], *was = P.mbOk[prev] ? P.mbS[prev] : P.colorSrv[prev];
     if (fg && of) {
-        for (int k = 0; k < P.fg && pres_gen_target(slot, k); k++) {
-            float t[4] = {(float)(k + 1) / (P.fg + 1), 0, 0, 0}; c->UpdateSubresource(P.tcb[k], 0, NULL, t, 0, 0);
+        const int ng = pres_ngen(); for (int k = 0; k < ng && pres_gen_target(slot, k); k++) {
+            float t[4] = {(float)(k + 1) / (ng + 1), 0, 0, 0}; c->UpdateSubresource(P.tcb[k], 0, NULL, t, 0, 0);
             pass(P.rtI[slot][k], P.fi, P.scw, P.sch, vx, vy, vw, vh, true); c->PSSetConstantBuffers(2, 1, &P.tcb[k]);
             ID3D11ShaderResourceView* s2[2] = {show, was}; c->PSSetShaderResources(0, 2, s2); c->PSSetShaderResources(7, 1, &P.fvSrv); c->Draw(3, 0);
             sl.hasI = k + 1; P.generated++;
@@ -346,11 +350,13 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
     { ID3D11ShaderResourceView* t0 = show; c->PSSetShaderResources(0, 1, &t0); c->Draw(3, 0); }
     if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL;
     if (!g_nofps) {   // game frames per second (generated frames not counted), top right
-        static uint64_t f0; static uint32_t fn, fv; fn++; if (!f0) f0 = now; if (now - f0 >= (uint64_t)fq.QuadPart) { fv = (uint32_t)(fn * (double)fq.QuadPart / (now - f0) + 0.5); if (fv > 999) fv = 999; f0 = now; fn = 0; }
+        static uint64_t f0; static uint32_t fn, fv, fs; static LONG sh0; fn++; if (!f0) f0 = now; if (now - f0 >= (uint64_t)fq.QuadPart) { fv = (uint32_t)(fn * (double)fq.QuadPart / (now - f0) + 0.5); if (fv > 999) fv = 999; LONG q = P_shown; fs = (uint32_t)((q - sh0) * (double)fq.QuadPart / (now - f0) + 0.5); if (fs > 999) fs = 999; sh0 = q; f0 = now; fn = 0; }
         float px = (float)(int)(vh / 240 + 0.5f); if (px < 2) px = 2;
-        struct { uint32_t d[4]; float o[4]; } fc = {{fv >= 100 ? fv / 100 : 15, fv >= 10 ? fv / 10 % 10 : 15, fv % 10, 0}, {vx + vw - 14 * px, vy + 3 * px, px, 0}};
-        c->UpdateSubresource(P.fcb, 0, NULL, &fc, 0, 0); c->PSSetConstantBuffers(1, 1, &P.fcb); c->PSSetShader(P.fps, NULL, 0); c->Draw(3, 0);
-        for (int k = 0; k < sl.hasI; k++) { c->OMSetRenderTargets(1, &P.rtI[slot][k], NULL); c->Draw(3, 0); }
+        for (int g = 0; g < (P.fg && fs ? 2 : 1); g++) {   // yellow = the game, green to its left = with the generated pictures, as counted at the screen
+            uint32_t v = g ? fs : fv; struct { uint32_t d[4]; float o[4]; } fc = {{v >= 100 ? v / 100 : 15, v >= 10 ? v / 10 % 10 : 15, v % 10, 0}, {vx + vw - (g ? 28 : 14) * px, vy + 3 * px, px, (float)g}};
+            c->UpdateSubresource(P.fcb, 0, NULL, &fc, 0, 0); c->PSSetConstantBuffers(1, 1, &P.fcb); c->PSSetShader(P.fps, NULL, 0); c->OMSetRenderTargets(1, &P.rtC[slot], NULL); c->Draw(3, 0);
+            for (int k = 0; k < sl.hasI; k++) { c->OMSetRenderTargets(1, &P.rtI[slot][k], NULL); c->Draw(3, 0); }
+        }
     }
     dbg_draw_menu(c, P.rtC[slot], P.rtI[slot], sl.hasI, vx, vy, vh); P.lastslot = slot;
     { ID3D11ShaderResourceView* none[8] = {}; c->PSSetShaderResources(0, 8, none); ID3D11RenderTargetView* nr = NULL; c->OMSetRenderTargets(1, &nr, NULL); }

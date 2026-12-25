@@ -48,12 +48,13 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 - **1080p, 1440p or 4K picture** with smoother edges.
 - **NVIDIA DLSS and DLAA** (optional, RTX cards): calm, clean edges on fences, signs and cars, for less work than drawing the scene at double size. **Reflex** shortens the way from your controller to the screen. You add NVIDIA's files yourself, [here is how](release/README.md#dlss-and-reflex-files-from-nvidia).
 - **AI-upscaled textures** (optional): roads, grass, walls, adverts, cars and the baked track shadows at up to four times the size. You make the pack yourself, [see below](#sharper-textures).
-- **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds a picture between every two, so a 60 fps race shows about 120 on a fast screen.
+- **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds pictures between the real ones, so a 60 fps race shows about 120 or 180 on a fast screen. The counter shows both rates: green is what reaches your screen, yellow is the game itself.
 - **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
 - **Sharp sun shadows.** The shadow map has 16 times the detail of the original.
 - **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
 - **Richer picture:** gentle colour grading, a soft glow around bright spots and light haze in the distance. One switch brings back the original look.
 - **Clear-coat car paint:** bodywork gets a glossy lacquer layer, and metallic colours get fine flakes up close. `carpaint=0` brings back the PS3 paint.
+- **Fog, sun rays and dust.** Light haze lies over the ground and glows towards the sun, rays fall between the buildings, and cars that leave the asphalt raise dust (`fog`, `flare`, `dust`; dust needs DLSS on).
 - **Motion blur** on NVIDIA RTX cards: the road streaks past at speed while the gauges and your own car stay sharp. `motionblur=0` turns it off.
 - **Crowds in colour.** The people in the grandstands were grey cut-outs in earlier versions of this port. Now you can see their clothes.
 - **Your controller, your buttons.** The confirm prompt changes to match what you hold: PlayStation, Xbox or Switch pad, or the keyboard. (Brand new: so far only the keyboard symbol has been seen in the game itself.)
