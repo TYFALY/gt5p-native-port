@@ -23,6 +23,7 @@ static const DOpt D_OPT[] = {
     {"ssy", "3D scene height x", 2, 4, 2, [] { return (double)g_ssy; }, [](double v) { g_ssy = v >= 3 ? 4 : 2; d_drop_surfaces(); }},
     {"texup", "Sharper textures", 0, 1, 1, [] { return (double)(TU.on > 0); }, [](double v) { TU.on = v > 0; d_drop_textures(); }},
     {"rtgi", "Ray-traced ambient light", 0, 3, 0.25, [] { return (double)RT.str; }, [](double v) { RT.str = (float)v; }},
+    {"dxr", "  with ray tracing hardware (1-3 = quality)", 0, 3, 1, [] { return (double)x_quality(); }, [](double v) { X.qual = (int)v; }},
     {"rtview", "  show the light alone", 0, 1, 1, [] { return (double)g_rtview; }, [](double v) { g_rtview = v > 0; }},
     {"ssao", "Simple ambient occlusion", 0, 2, 0.25, [] { return (double)SSAO.str; }, [](double v) { SSAO.str = (float)v; }},
     {"shadows", "Sun shadows", 0, 1, 1, [] { return (double)g_shadowcmp; }, [](double v) { g_shadowcmp = v > 0; }},
@@ -40,7 +41,7 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"rtgi", "rtgi"}, {"ssao", "ssao"}, {"shadows", "shadowcmp"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"rtgi", "rtgi"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"shadows", "shadowcmp"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
         char v[64]; snprintf(v, sizeof v, "%s=%g", k[1], vr_want(o.name, o.get())); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }
