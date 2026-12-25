@@ -61,6 +61,10 @@ static const Opt OPTS[] = {
     {"fps", L"Frame rate counter", L"Top right corner", ONOFF, "1"},
     {"speedguard", L"Auto lower", L"Eases settings if the card is slow", ONOFF, "1"},
     {"dxr", L"Hardware ray tracing", L"Reflections; needs an RTX-class card", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"High"}, {"3", L"Maximum"}}, "0"},
+    {"texpack", L"Upscaled textures", L"Needs texpack.pak, see README", ONOFF, "1"},
+    {"shadowres", L"Shadow detail", L"Sharpness of sun shadows", {{"1", L"PS3"}, {"2", L"2x"}, {"4", L"4x"}}, "4"},
+    {"cuberes", L"Reflection detail", L"Paint, glass and chrome", {{"1", L"PS3"}, {"2", L"2x"}, {"4", L"4x"}}, "4"},
+    {"grade", L"Colour and glow", L"Richer look with light haze", {{"0", L"Original"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"padicons", L"Button symbols", L"On-screen confirm prompt", {{"auto", L"Automatic"}, {"ps", L"PlayStation"}, {"xbox", L"Xbox"}, {"switch", L"Switch"}, {"keyboard", L"Keyboard"}}, "auto"},
 };
 static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 8;   // presets cover the first eight
@@ -369,15 +373,15 @@ static void page_settings(Graphics& g) {
     text(g, pr < 0 ? L"Custom" : L"", RectF(580, 116, 100, 20), 13, ACCENT2);
     text(g, L"Suggested here: " + wstring(PRESET_NAME[suggested_preset(A.pc)]), RectF(620, 116, 300, 20), 13, DIM, RIGHT);
     for (int i = 0; i < NOPT; i++) {
-        float x = i < 8 ? 40.f : 488.f, y = 158.f + (i % 8) * 51;
-        box(g, RectF(x, y, 432, 46), PANEL, 8);
-        text(g, OPTS[i].label, RectF(x + 14, y + 4, 210, 22), 15, INK, 0, BOLD);
-        text(g, OPTS[i].help, RectF(x + 14, y + 25, 236, 18), 12, DIM);
+        const int per = (NOPT + 1) / 2; float x = i < per ? 40.f : 488.f, y = 156.f + (i % per) * 41;
+        box(g, RectF(x, y, 432, 38), PANEL, 8);
+        text(g, OPTS[i].label, RectF(x + 14, y + 1, 210, 20), 14, INK, 0, BOLD);
+        text(g, OPTS[i].help, RectF(x + 14, y + 19, 240, 17), 12, DIM);
         string v = opt_value(A.edit, OPTS[i]); wstring label = widen(v);
         for (auto& c : OPTS[i].values) if (v == c.first) label = c.second;
-        button(g, RectF(x + 258, y + 8, 30, 30), L"\x2039", ID_LEFT + i, false, true, 18);
-        text(g, label, RectF(x + 290, y + 13, 100, 20), 14, v == "0" ? DIM : INK, CENTER, BOLD);
-        button(g, RectF(x + 392, y + 8, 30, 30), L"\x203a", ID_RIGHT + i, false, true, 18);
+        button(g, RectF(x + 258, y + 5, 28, 28), L"\x2039", ID_LEFT + i, false, true, 18);
+        text(g, label, RectF(x + 290, y + 9, 100, 20), 14, v == "0" ? DIM : INK, CENTER, BOLD);
+        button(g, RectF(x + 394, y + 5, 28, 28), L"\x203a", ID_RIGHT + i, false, true, 18);
     }
     button(g, RectF(40, 580, 130, 40), L"Cancel", ID_CANCEL);
     footer_message(g, 190, 560);

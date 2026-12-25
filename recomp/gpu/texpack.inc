@@ -42,6 +42,9 @@ static bool tp_ask(Tex* e, uint64_t hs) {
     e->tp = k; TPJob j = {e, k, it->second, NULL, NULL}; EnterCriticalSection(&TP.cs); TP.todo->push_back(j); LeaveCriticalSection(&TP.cs); ReleaseSemaphore(TP.sem, 1, NULL); return true;
 }
 static void tp_tick() {   // end of gpu_flip, renderer thread
+    // big copies nothing has drawn for 10 s (the last track's) make room once half of the budget is taken; they come back when they are needed again
+    if (TU.bytes > g_tp_budget / 2 && g_frame % 64 == 0) { uint32_t n = 0; uint64_t b = TU.bytes; for (auto& e : g_tc) if (e.srv && e.up && g_frame - e.checked > 600) { tex_drop(&e); e.decoded = 0; e.tp = 0; if (++n == 24) break; }
+        static int nl; if (n && nl++ < 40) logf_("[TEXPACK] %u unused big textures freed, %u MB\n", n, (unsigned)((b - TU.bytes) >> 20)); }
     if (!TP.nd) return; std::vector<TPJob> v; EnterCriticalSection(&TP.cs); v.swap(*TP.done); TP.nd = 0; LeaveCriticalSection(&TP.cs);
     for (auto& j : v) { Tex* e = j.e; if (!j.t) continue; if (!e->srv || e->tp != j.key || e->up || !TP.on) { j.srv->Release(); j.t->Release(); continue; }   // the slot has another texture by now
         tex_drop(e); e->t = j.t; e->srv = j.srv; e->up = j.p->size; TU.bytes += e->up; TP.n++; }

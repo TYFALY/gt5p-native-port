@@ -45,7 +45,8 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 
 ## Better than you remember it
 
-- **4K picture** with sharper textures and smoother edges.
+- **4K picture** with smoother edges.
+- **AI-upscaled textures** (optional): roads, grass, walls, adverts, cars and the baked track shadows at up to four times the size. You make the pack yourself, [see below](#sharper-textures).
 - **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds a picture between every two, so a 60 fps race shows about 120 on a fast screen.
 - **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
 - **Sharp sun shadows.** The shadow map has 16 times the detail of the original.
@@ -107,6 +108,27 @@ sh ../launcher/build.sh        # the launcher; put it next to gt5p.exe
 instructions are in [release/README.md](release/README.md).
 
 > Plan for roughly 700 MB of generated source and objects, and a 77 MB executable.
+
+
+### Sharper textures
+
+The texture pack is made on your PC from your own copy of the game, so it can't be offered as a download. You need Python with NumPy and Pillow, and
+[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) (the Windows `ncnn-vulkan` zip) unpacked into `thirdparty/realesrgan`. Build the packer once:
+
+```
+g++ -O2 -march=x86-64-v3 -std=c++17 -static tools/texpackc.cpp -o tools/texpackc.exe
+```
+
+Then, for each track (`highspeedring`, `daytona`, `new_fisco`, `eiger`, `suzuka`, `london`):
+
+```
+python tools/texpack.py export suzuka          # drives a race by itself and saves the textures it sees
+python tools/texpack.py prep texsrc/suzuka
+python tools/texpack.py up                     # the AI part, a few minutes per track
+python tools/texpack.py pack release/texpack.pak texsrc/suzuka     # name all your tracks here
+```
+
+The game finds `texpack.pak` next to `gt5p.exe` by itself. `texpack=0` in `gt5p.ini` shows the original textures.
 
 ## Skip the menus
 
