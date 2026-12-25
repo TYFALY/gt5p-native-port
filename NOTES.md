@@ -827,3 +827,12 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - tools/texpackc.cpp = packer (own BC7 mode 6 encoder; the PSNR it prints comes from decoding again). 309 textures, 202 MB in 7 s.
 - Proof: a pack with green tint turned road, grass, cars and stands green in a moving race.
 - Pitfall: the pause menu of a race (rtlab.py with a track) keeps showing a finished picture of the scene; textures and geometry changes do not show there. Use the debug channel's `pause` + `step`.
+
+- All six tracks: 1646 textures, 3.3 GB file, 15 minutes to pack while other work ran. `tools/tour.py OUT A B` drives every track in ONE game and photographs each with two settings; `spawn.leave()` = from a race back to the menu.
+- **Damaged game data after several races: solved.** A picture the game drew once (a 640x360 menu picture at local 0c9b0000, 512x128 pictures elsewhere) stays marked as not written back. The game then frees that memory and loads the next track's shader
+  programs or textures there; the next overlapping read made surf_readback write the old picture over them. Fuji as the fifth race had black kerbs, stands and pit walls and ran at 22 instead of 58 fps (1000 garbage programs); most likely also the blue spectators seen once.
+  Now surf_stale() (gpu.cpp) forgets a picture nobody drew to for 8 frames when its memory no longer holds what we last saw ([STALE] lines). Found with `knob 14` on two damaged addresses while replaying the failing order of tracks: the writer was our own dll.
+  How to spot this kind of fault: [FPOP] lines (instructions that do not exist) = shader memory was overwritten.
+- `gt5.py tex N` on a replaced (BC7) texture crashed the game: pres_dump now skips block-compressed formats.
+- **Black roads after several races in one game**: the pixel shader table held 2048 programs; a full table made r_draw return without drawing, so only the depth pass was left. Seen in the fifth and sixth race of a tour (Fuji, Daytona), never in the first four.
+  Tables are now 16384 / 8192 (gpu.cpp PS_MAX, VS_MAX), a full one is logged, `gt5.py status` prints both counts. The vertex program lookup was a linear search and is a hash table now.

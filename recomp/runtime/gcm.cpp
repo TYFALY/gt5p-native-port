@@ -277,6 +277,7 @@ static void flip_done(uint32_t buf, bool report = true) {
         rt_print(" clearcolor "); rt_print_hex(g_clear_color, 8); rt_print("\n");
     }
     g_last_begin = g_st_begin;
+    { static uint32_t w; if (g_dbg.knob[14] != w) { w = g_dbg.knob[14]; if (w) rt_watch(w); } }   // `gt5.py knob 14 <address>`: log every writer of that word ([WATCH])
     { static uint32_t hf = 0xFFFFFFFFu; if (hf == 0xFFFFFFFFu) hf = cmdline_num("--hits="); if (hf && g_flips >= hf) rt_hits_start(); }
     cap_frame_start();
     g_st_draw = g_st_idx = g_st_clear = g_st_begin = g_st_fp = g_st_vp = g_st_tex = 0;

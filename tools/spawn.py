@@ -56,8 +56,21 @@ ARCADE = 4   # tile number of Arcade in the main menu
 T0 = time.time()
 def step(*a): os.environ.get('SPAWN_TIME') and print('  %5.1fs' % (time.time() - T0), *a, flush=True)
 def race(track='highspeedring', car=None, start=True):
+    """race1() with two more tries: a slow PC can lose a press, and a page left alone for a while gives way to the demo film."""
+    for i in range(3):
+        try: return race1(track, car, start)
+        except SystemExit as e:
+            if i == 2 or 'no track' in str(e) or 'no car' in str(e): raise
+            print('  %s: trying again (pages seen: %s)' % (e, ' > '.join(SEEN[-8:])), flush=True)
+            if jump.page().endswith('OnboardMeterRoot'): leave()
+            for k in range(12):
+                q = jump.page()
+                if q.endswith('ArcadeProject::TopRoot'): break
+                gt5.press('start' if 'Demo' in q else 'circle', 5, 1.5)
+SEEN = []
+def race1(track='highspeedring', car=None, start=True):
     """Main menu -> any track with any car. The Track Select tile keeps its picture, the track behind it is swapped."""
-    menu(); step('menu'); T = tracks(); step('names'); t = pick(T, track) or sys.exit('no track ' + track)
+    menu(); step('menu'); jump.page().startswith('RaceProject') and leave(); T = tracks(); step('names'); t = pick(T, track) or sys.exit('no track ' + track)
     for i in range(10):
         p = jump.page()
         if p.endswith('::TopRoot') or p.endswith('CourseSelectRoot'): break
@@ -83,10 +96,33 @@ def race(track='highspeedring', car=None, start=True):
         ea = [x[3] for x in script_dump.calls() if x[2] in ('0043a270', '0043b600')]
         if ea: open(D + '/garage.txt', 'w').write(ea[-1])
     if car: jump.call('setCarCode:430168', c, self=jump.Obj(int(open(D + '/garage.txt').read(), 16)))
-    gt5.cmd('script ktrack %d' % T[t]); gt5.press('left', 2, 0.5); gt5.press('right', 2, 0.7); until('PitSceneRoot', 12, 'cross', 4) or sys.exit('no race page, page ' + jump.page())
+    gt5.cmd('script ktrack %d' % T[t]); gt5.press('left', 2, 0.5); gt5.press('right', 2, 0.7); [gt5.press('cross', 5, 0.05) and until('PitSceneRoot', 5) for i in range(4) if jump.page().endswith('CourseSelectRoot')]; until('PitSceneRoot', 15) or jump.page().startswith('SettingProject') or sys.exit('no race page, page ' + jump.page())
     step('race page')
-    if start: time.sleep(1); until('OnboardMeterRoot', 60, 'cross', 3) or sys.exit('race did not start, page ' + jump.page())
+    if start:   # race page > Cross > driving options (OK is selected once the page has settled; an earlier Cross lands in the list) > Cross > grid list > Cross > race
+        time.sleep(1); e = time.time() + 120
+        while not jump.page().endswith('OnboardMeterRoot'):
+            q = jump.page(); SEEN and SEEN[-1] == q or SEEN.append(q)
+            if 'Demo' in q: sys.exit('the demo film started')
+            if time.time() > e: sys.exit('race did not start, page ' + jump.page())
+            if jump.page().startswith('SettingProject'):
+                time.sleep(1.5); gt5.press('cross', 5, 0.05); f = time.time() + 12
+                while time.time() < f and jump.page().startswith('SettingProject'): time.sleep(0.2)
+                if jump.page().startswith('SettingProject'): gt5.press('circle', 5, 1.5)   # not on OK: close the page and open it again
+            elif jump.page().endswith('PitSceneRoot'): gt5.press('cross', 5, 0.05); until('DrivingOptionRoot', 6)
+            elif jump.page().endswith('QuickArcadeRoot'): time.sleep(1.5); gt5.press('cross', 5, 0.05); until('OnboardMeterRoot', 4)   # the grid list, Start is selected; left alone for some seconds the page hides its menu and the next press only brings it back
+            else: time.sleep(0.3)
     return t
+def leave():
+    """From a running race back to Track Select: pause menu > X, then the race page > X (Cross on the page's first button would start the race again)."""
+    for i in range(5):   # Start does nothing during the countdown: try again
+        if not jump.page().endswith('OnboardMeterRoot'): break
+        gt5.press('start', 5, 1.2); gt5.press('right', 5, 0.5); gt5.press('right', 5, 0.5); gt5.press('cross', 5, 0.1); until('QuickArcadeRoot', 7)
+    if jump.page().endswith('OnboardMeterRoot'): sys.exit('race not left')
+    time.sleep(1.5)
+    for i in range(4):
+        if not jump.page().endswith('QuickArcadeRoot'): break
+        gt5.press('right', 5, 0.5); gt5.press('right', 5, 0.5); gt5.press('cross', 5, 2.5)
+    return until('CourseSelectRoot', 15) or until('::TopRoot', 5)
 if __name__ == '__main__':
     a = sys.argv[1:] or ['help']; t = time.time()
     if a[0] == 'cars': menu(); print('\n'.join('%5d %s' % x for x in sorted(cars().items(), key=lambda x: x[1])))

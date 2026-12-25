@@ -35,6 +35,7 @@ static const DOpt D_OPT[] = {
     {"fxaa", "Edge smoothing (FXAA)", 0, 1, 1, [] { return (double)P.aa; }, [](double v) { P.aa = v > 0; }},
     {"texpack", "Replacement textures", 0, 1, 1, [] { return (double)(tp_on() > 0); }, [](double v) { tp_on(); TP.on = v > 0; d_drop_textures(); }},
     {"upscale", "Sharpened window scaling", 0, 1, 1, [] { return (double)P.up; }, [](double v) { P.up = v > 0; }},
+    {"motionblur", "Motion blur", 0, 2, 0.25, [] { return (double)mblur_str(); }, [](double v) { P.mb = (float)v; }},
     {"framegen", "Frame generation (added pictures)", 0, 3, 1, [] { return (double)P.fg; }, [](double v) { P.fg = (int)v; P.prevValid = false; }},
     {"fps", "FPS counter", 0, 1, 1, [] { return (double)!g_nofps; }, [](double v) { g_nofps = v <= 0; }},
     {"drawlimit", "Draw only the first N x100", 0, 100, 1, [] { return g_dbgr.limit / 100.0; }, [](double v) { g_dbgr.limit = (uint32_t)(v * 100); }},
@@ -47,7 +48,7 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"grade", "grade"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"grade", "grade"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
         char v[64]; snprintf(v, sizeof v, "%s=%g", k[1], vr_want(o.name, o.get())); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }
@@ -115,7 +116,7 @@ static void d_exec(const std::string& line, std::string& o) {
     if (a.empty()) return; const std::string& c = a[0]; auto hx = [&](size_t i) { return (uint32_t)(i < a.size() ? strtoull(a[i].c_str(), NULL, 16) : 0); }; auto num = [&](size_t i, int d) { return i < a.size() ? atoi(a[i].c_str()) : d; };
     if (c == "help") o += D_HELP;
     else if (c == "status") {
-        dadd(o, "pid %u\nflips %u\nfps %.1f\npaused %u\nspeed %u\ndraws %u\nwindow %ux%u\npicture %ux%u\nmenu %d\nlocks %zu\ntexup_mb %u\ntexpack %u replaced\n", (unsigned)GetCurrentProcessId(), g_dbg->flips, D.fps, g_dbg->frozen, g_dbg->speed, g_dbgr.last, P.scw, P.sch, g_dispw * g_res, g_disph * g_res, D.open, D.locks.size(), (unsigned)(TU.bytes >> 20), (unsigned)TP.n);
+        dadd(o, "pid %u\nflips %u\nfps %.1f\npaused %u\nspeed %u\ndraws %u\nwindow %ux%u\npicture %ux%u\nmenu %d\nlocks %zu\ntexup_mb %u\ntexpack %u replaced\nshaders %d pixel, %d vertex\n", (unsigned)GetCurrentProcessId(), g_dbg->flips, D.fps, g_dbg->frozen, g_dbg->speed, g_dbgr.last, P.scw, P.sch, g_dispw * g_res, g_disph * g_res, D.open, D.locks.size(), (unsigned)(TU.bytes >> 20), (unsigned)TP.n, g_nps, g_nvse);
         if (g_cam.frame + 2 >= g_frame && g_frame > 2) dadd(o, "camera fov %.1f deg vertical\n", 2 * atan(g_cam.ty) * 57.29578); else o += "camera none (2D screen)\n"; }
     else if (c == "pause") { g_dbg->step = 0; g_dbg->paused = 1; for (int i = 0; i < 100 && !g_dbg->frozen; i++) Sleep(5); dadd(o, g_dbg->frozen ? "paused at flip %u\n" : "will pause at the next frame (now flip %u)\n", g_dbg->flips); }
     else if (c == "resume") { g_dbg->paused = 0; o += "running\n"; }

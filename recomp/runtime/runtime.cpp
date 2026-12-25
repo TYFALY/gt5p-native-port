@@ -19,7 +19,7 @@ extern "C" char __ImageBase;
 static uint32_t g_watch_ea; static volatile DWORD g_watch_step_thread;
 static uint8_t* watch_page() { return g_mem + (g_watch_ea & ~0xFFFu); }
 void rt_watch(uint32_t ea) {
-    g_watch_ea = ea; DWORD old;
+    g_watch_ea = ea; DWORD old; VirtualAlloc(g_mem + (ea & ~0xFFFFu), 0x10000, MEM_COMMIT, PAGE_READWRITE);
     VirtualProtect(watch_page(), 0x1000, 0x02 /*PAGE_READONLY*/, &old);
 }
 static uint32_t g_wr_lo, g_wr_hi; static volatile int g_wr_reports = 0;
@@ -51,7 +51,7 @@ static long WINAPI guest_fault_handler(EXCEPTION_POINTERS* ep) {
                 rt_print("[WATCH] write to "); rt_print_hex((uint32_t)(p - g_mem), 8); rt_print(" rip ");
                 rt_print_hex(*(uint64_t*)(ctx + 0xF8) - (uint64_t)&__ImageBase + 0x140000000ull, 12); rt_print(" thread "); rt_print_hex(GetCurrentThreadId(), 4);
                 uint64_t rsp = *(uint64_t*)(ctx + 0x98);
-                rt_print(" stack"); for (int i = 0; i < 24; i++) { uint64_t v = ((uint64_t*)rsp)[i];
+                rt_print(" stack"); for (int i = 0; i < 160; i++) { uint64_t v = ((uint64_t*)rsp)[i];
                     uint64_t r = v - (uint64_t)&__ImageBase; if (r < 0x10000000ull) { rt_print(" "); rt_print_hex(r + 0x140000000ull, 9); } }
                 rt_print("\n");
             }

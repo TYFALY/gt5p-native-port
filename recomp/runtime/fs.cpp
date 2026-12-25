@@ -7,6 +7,8 @@
 #include "win_min.h"
 #include "hle.h"
 
+#include "debug.h"
+extern GtDbg g_dbg;
 enum : uint32_t { FS_OK = 0, FS_ENOENT = 0x80010006u, FS_EBADF = 0x8001002Au, FS_EEXIST = 0x80010014u,
                   FS_EINVAL = 0x80010002u, FS_EIO = 0x8001002Bu, FS_EMFILE = 0x8001002Cu, FS_EISDIR = 0x80010012u,
                   FS_ENOTDIR = 0x8001002Eu, FS_EROFS = 0x80010026u };
@@ -167,6 +169,7 @@ static uint32_t fs_open(uint8_t* m, const char* path, uint32_t flags, uint32_t p
 static uint32_t fs_read(uint8_t* m, uint32_t fd, uint32_t buf, uint64_t n, uint32_t pnread) {
     Fd* f = fd_get(fd); if (!f || f->dir) return FS_EBADF;
     uint64_t got = 0;
+    if (uint32_t k = g_dbg.knob[13]) { uint32_t t = (uint32_t)(__builtin_ia32_rdtsc() >> 4) * 2654435761u >> 16; if (t % 1000 < (k & 0xFFFF)) Sleep(k >> 16); }   // `gt5.py knob 13 (ms << 16 | per mille)`: a slow disk, to provoke loading races
     if (f->kind == K_ISO_FILE) {
         if (f->pos < f->iso->size) {
             uint64_t take = f->iso->size - f->pos; if (take > n) take = n;

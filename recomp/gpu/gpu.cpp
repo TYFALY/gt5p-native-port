@@ -26,7 +26,7 @@ static ID3D11Device* dev; static ID3D11DeviceContext* rctx;
 // so passes that bind their own things need no bookkeeping. r_draw and put() use rctx and send only what differs from the draw before.
 static bool g_bound;
 static struct CtxP { ID3D11DeviceContext* operator->() const { g_bound = false; return rctx; } operator ID3D11DeviceContext*() const { g_bound = false; return rctx; } } ctx;
-static uint32_t g_frame = 1;
+static uint32_t g_frame = 1; static uint32_t g_race_frame;   // last frame with a race scene
 static bool g_async;   // play mode: shaders compile on worker threads, display readback deferred (see gpu_async)
 // per-second profile, printed from gpu_flip
 struct Prof { uint64_t draw, tex, readback, compile; uint32_t draws, readbacks, compiles, decodes, frames; };
@@ -82,7 +82,7 @@ struct Surf {
     uint32_t vs;                           // extra vertical supersampling: h = guest rows * vs (guest memory only ever sees every vs-th row)
     ID3D11Texture2D* t; ID3D11RenderTargetView* rtv; ID3D11DepthStencilView* dsv; ID3D11ShaderResourceView* srv;
     ID3D11Texture2D* stage;
-    uint64_t memhash; uint32_t checked;
+    uint64_t memhash; uint32_t checked, drawn;   // drawn: frame of the last GPU write
     uint64_t stamp, astamp;                                  // last GPU write; write the alias texture was built from
     ID3D11ShaderResourceView *zsrv, *ssrv;
     ID3D11Texture2D* at; ID3D11RenderTargetView* artv; ID3D11ShaderResourceView* asrv;   // depth/stencil re-read as ARGB8
@@ -117,8 +117,15 @@ static bool surf_stage(Surf& s) {
     return true;
 }
 static void surf_write(Surf& s, const D3D11_MAPPED_SUBRESOURCE& m);
+// The game has put something else where this picture was (a menu picture's memory is freed and the next track loads its programs and textures there). Writing the
+// picture back then destroyed the new data: black roads and stands, wrong spectators, only after several races. Such a picture is forgotten instead.
+static bool surf_stale(Surf& s) {
+    if (s.depth || g_frame - s.drawn < 8 || surf_hash(s) == s.memhash) return false;   // drawn just now: alive (the game also copies smaller versions into the same memory)
+    static int nl; if (nl++ < 40) logf_("[STALE] picture %08x %ux%u scale %u/%u pitch %x fmt %08x, drawn %u pictures ago: its memory has other data now, not written back\n", s.off, s.w, s.h, surf_hs(s), surf_vs(s), s.pitch, s.sfmt, g_frame - s.drawn);
+    s.dirty = s.pending = false; s.checked = g_frame - 1; return true;   // surf_valid frees it when it is drawn to or read again
+}
 static void surf_readback(Surf& s) {
-    if (!s.dirty || s.depth) return;
+    if (!s.dirty || s.depth || surf_stale(s)) return;
     Timer tm(g_prof.readback); g_prof.readbacks++;
     if (!surf_stage(s)) return;
     ctx->CopyResource(s.stage, s.t); s.pending = false;
@@ -346,7 +353,7 @@ static void surf_readback_rows(Surf& s, uint32_t y0, uint32_t y1) {
 static bool g_sync_late;
 static bool surf_late_ok(const Surf& s) { return surf_bytes(s) <= (1u << 20) && !nofix('y'); }
 static void surf_readback_late(Surf& s) {
-    if (s.pending) {
+    if (s.pending && !surf_stale(s)) {
         D3D11_MAPPED_SUBRESOURCE m; if (ctx->Map(s.stage, 0, D3D11_MAP_READ, s.misses >= 4 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m) != S_OK) { s.misses++; s.dirty = false; return; }
         Timer tm(g_prof.readback); g_prof.readbacks++;
         surf_write(s, m); s.pending = false; s.misses = 0; s.memhash = surf_hash(s); mark_written(RSX_LOCAL + s.off, surf_bytes(s));
@@ -365,6 +372,7 @@ static bool sync_light(uint32_t ea, uint32_t bytes) {
 }
 static void r_sync(uint32_t ea, uint32_t bytes) {
     for (auto& s : g_surf) if (s.used && s.dirty && !s.depth && RSX_LOCAL + s.off < ea + bytes && RSX_LOCAL + s.off + surf_bytes(s) > ea) {
+        if (surf_stale(s)) continue;
         if (g_sync_late && surf_late_ok(s)) { surf_readback_late(s); continue; }
         // small reads from a big target (the 16x8 auto-exposure block of the 2048x2156 scene buffer) only need their rows
         uint32_t lo = ea > RSX_LOCAL + s.off ? ea - (RSX_LOCAL + s.off) : 0, hi = ea + bytes - (RSX_LOCAL + s.off), y0 = lo / s.pitch, y1 = (hi + s.pitch - 1) / s.pitch, hg = s.h / surf_vs(s);
@@ -645,7 +653,8 @@ static ID3D11ShaderResourceView* volume_texture(uint32_t ea, uint32_t fmt, uint3
 // ---- fragment program -> HLSL
 struct FPIns { uint32_t w[4]; float k[4]; uint32_t has_k; };
 struct PSEntry { uint64_t key; ID3D11PixelShader* ps; uint32_t texmask; };
-static PSEntry g_ps[2048]; static int g_nps;
+enum { PS_MAX = 16384, VS_MAX = 8192 };   // a full table means surfaces are not drawn (black roads in the fifth race of one game: about 400 new programs per track)
+static PSEntry g_ps[PS_MAX]; static int g_nps;
 static const char* PS_HEAD =
 "cbuffer C : register(b0) { float4 K[512]; };\n"
 "cbuffer S : register(b1) { uint4 remap[4]; float4 tscale[16]; uint afunc; float aref; uint out32; uint srgb; uint nodiff; uint3 pad3; };\n"
@@ -845,15 +854,15 @@ static PSEntry* get_ps(const FPIns* prog, int np) {
     uint64_t h = 1469598103934665603ull ^ (uint64_t)np;
     for (int i = 0; i < np; i++) for (int k = 0; k < 4; k++) h = (h ^ prog[i].w[k]) * 1099511628211ull;
     static PSEntry* last; if (last && last->key == h) return last;
-    static uint16_t tab[8192]; uint32_t t = (uint32_t)(h >> 40) & 8191; for (; tab[t]; t = (t + 1) & 8191) if (g_ps[tab[t] - 1].key == h) return last = &g_ps[tab[t] - 1];
-    if (g_nps == 2048) return NULL;
+    static uint16_t tab[PS_MAX * 4]; const uint32_t M = PS_MAX * 4 - 1; uint32_t t = (uint32_t)(h >> 40) & M; for (; tab[t]; t = (t + 1) & M) if (g_ps[tab[t] - 1].key == h) return last = &g_ps[tab[t] - 1];
+    if (g_nps == PS_MAX) { static bool said; if (!said) { said = true; logf_("[GPU] pixel shader table full (%d)\n", PS_MAX); } return NULL; }
     tab[t] = (uint16_t)(g_nps + 1); PSEntry& e = g_ps[g_nps++]; e.key = h; e.ps = NULL; g_pskey = (uint32_t)(h ^ h >> 32); { ID3D11PixelShader* p = build_ps(prog, np, &e.texmask, (void* volatile*)&e.ps); if (p) e.ps = p; }
     return last = &e;
 }
 
 // ---- vertex program -> HLSL
 struct VSEntry { uint64_t key; ID3D11VertexShader* vs; uint32_t attrmask; };
-static VSEntry g_vse[1024]; static int g_nvse; static VSEntry* g_curvs;
+static VSEntry g_vse[VS_MAX]; static int g_nvse; static VSEntry* g_curvs;
 static ID3DBlob* g_vs_sig;
 static uint64_t g_vkey;
 static ID3D11VertexShader* build_vs(uint32_t start, uint32_t* attrmask, void* volatile* slot) {
@@ -954,10 +963,10 @@ extern "C" __declspec(dllexport) uint32_t gpu_vp() {
         if (w[3] & 1) break;
     }
     if (g_curvs && g_curvs->key == h) return g_curvs->attrmask;
-    for (int i = 0; i < g_nvse; i++) if (g_vse[i].key == h) { g_curvs = &g_vse[i]; return g_curvs->attrmask; }
-    if (g_nvse == 1024) { g_curvs = NULL; return 0; }
+    static uint16_t tab[VS_MAX * 4]; const uint32_t M = VS_MAX * 4 - 1; uint32_t t = (uint32_t)(h >> 40) & M; for (; tab[t]; t = (t + 1) & M) if (g_vse[tab[t] - 1].key == h) { g_curvs = &g_vse[tab[t] - 1]; return g_curvs->attrmask; }
+    if (g_nvse == VS_MAX) { static bool said; if (!said) { said = true; logf_("[GPU] vertex shader table full (%d)\n", VS_MAX); } g_curvs = NULL; return 0; }
     q_drain();   // the shader cache is shared with the renderer thread
-    VSEntry& e = g_vse[g_nvse++]; e.key = h; g_vkey = h; e.vs = NULL; { ID3D11VertexShader* v = build_vs(start, &e.attrmask, (void* volatile*)&e.vs); if (v) e.vs = v; }
+    tab[t] = (uint16_t)(g_nvse + 1); VSEntry& e = g_vse[g_nvse++]; e.key = h; g_vkey = h; e.vs = NULL; { ID3D11VertexShader* v = build_vs(start, &e.attrmask, (void* volatile*)&e.vs); if (v) e.vs = v; }
     g_curvs = &e; return e.attrmask;
 }
 
@@ -1238,7 +1247,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         }
         if (ts && !((ft == 5 && surf_bpp(*ts) == 4) || (ft == 4 && surf_bpp(*ts) == 2))) { surf_readback(*ts); ts = NULL; }
         if (ts) {
-            if (ts != rt && (cw / ax) == g_dispw && (ch / ay) == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { if (u == 0) scene0 = true; rt_apply(*ts); grade_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
+            if (ts != rt && (cw / ax) == g_dispw && (ch / ay) == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); grade_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
             if (ts == rt) {   // feedback: sample a copy
                 D3D11_TEXTURE2D_DESC d; ts->t->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
@@ -1344,7 +1353,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     rctx->DrawIndexed(ntris * 3, g_mib ? 0 : g_ib_pos / 4, (g_mvb ? 0 : (INT)(g_vb_pos / vst)) + g_mbase); if (so) { dxr_end(); g_bound = false; }
     if (sl) { double T3 = ms_now(); static int nl_; if (T3 - T0 > 2 && nl_++ < 3000) logf_("[SLOW] frame %llu draw %.1f ms: textures %.1f (%u decoded) buffers and state %.1f DrawIndexed %.1f  ps %016llx vs %p tris %u\n", (unsigned long long)g_frame, T3 - T0, T1 - T0, g_prof.decodes - tex0, T2 - T1, T3 - T2, (unsigned long long)ps->key, (void*)g_drawvs, ntris); }
     if (!g_mvb) g_vb_pos += (vbytes + 15) & ~15u; if (!g_mib) g_ib_pos += (ibytes + 15) & ~15u;
-    if (cw && ch) { rt->dirty = true; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
+    if (cw && ch) { rt->dirty = true; rt->drawn = g_frame; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
     for (int i = 0; i < ntmp; i++) { tmpv[i]->Release(); tmp[i]->Release(); }
 }
 
@@ -1377,7 +1386,7 @@ static void r_clear(uint32_t mask) {
     bool full = !cx && !cy && cwid >= rt->w && chei >= rt->h;
     UINT8 wm = 0; if (mask & 0x10) wm |= 1; if (mask & 0x20) wm |= 2; if (mask & 0x40) wm |= 4; if (mask & 0x80) wm |= 8;
     if (surf_bpp(*rt) == 2 && colour) { wm = 15; col[3] = 1; }
-    if (colour) { rt->dirty = true; rt->stamp = ++g_stamp; }
+    if (colour) { rt->dirty = true; rt->drawn = g_frame; rt->stamp = ++g_stamp; }
     if (ds) ds->stamp = ++g_stamp;
     if (full && (!colour || wm == 15) && (!ds || (mask & 3) == 3)) {
         if (colour) ctx->ClearRenderTargetView(rt->rtv, col);

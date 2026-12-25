@@ -40,4 +40,5 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 22. Controllers: test real DualShock 4 / DualSense / Switch Pro; button symbols other than Cross.
 - [ ] 23. 15-minute runs on the newest build: Daytona and Fuji done with everything on (NOTES ar), Suzuka and London on the build before the new picture options; High Speed Ring and Eiger open.
 - [ ] 24. One null call in the menu script engine (lr 00848F88) when spawn.py asked for the car list right after the main menu; not reproduced in 6 runs (NOTES ar).
+- [x] 25. Black surfaces after several races, and most likely the blue spectators: old menu pictures were written back over newly loaded data (NOTES as).
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).
