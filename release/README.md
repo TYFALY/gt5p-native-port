@@ -72,13 +72,16 @@ The file explains every setting. The picture ones:
 | `res` | 2 | 2 = the game is drawn at 3840x2160 and scaled to the window, 1 = 1920x1080 |
 | `ssx` | 2 | width of the 3D scene: 2 = 5120 columns, 1 = 2560 columns (faster) |
 | `ssy` | 2 | height of the 3D scene: 4 = twice as many lines, smoothest, needs a fast card |
-| `speedguard`, `vramguard` | 1, 1 | the game lowers ssy, ssx and texup by itself when the graphics card is too slow or its memory is full |
+| `speedguard`, `vramguard` | 1, 1 | the game turns dxr off and lowers ssy, ssx and texup by itself when the graphics card is too slow or its memory is full |
 | `texup` | 1 | road, wall and decal textures enlarged 2x along their edges (up to 1.8 GB of video memory) |
 | `rtgi` | 1 | screen-space ray-traced ambient light, 0 to 3 |
 | `fxaa` | 1 | edge smoothing |
-| `dxr` | 0 | experimental hardware ray tracing for `rtgi`; has crashed once in a race |
+| `dxr` | 1 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
 | `framegen` | 1 | 1 to 3 generated pictures between two real ones (1 = up to ~120 per second); needs a screen above 60 Hz, adds a little delay |
 | `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
+| `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |
+| `cuberes` | 4 | sharpness of the reflections in car paint, glass and chrome (1 = PS3) |
+| `grade` | 1 | colour, soft glow and light distance haze; 0 = original look, up to 2 |
 | `fogfix` | 1 | coloured, shaded grandstand crowds (the fog factor the PS3 hands to shader programs) |
 | `crowdres` | 4 | size of the picture the crowd figures are drawn from (1 = PS3 size, up to 4) |
 | `debug` | 1 | F1 menu and the local pipe for `tools/gt5.py`; 0 turns both off |

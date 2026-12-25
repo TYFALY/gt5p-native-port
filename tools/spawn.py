@@ -51,7 +51,7 @@ def cars(): return {int(k): v for k, v in content()['cars'].items()}
 def tracks(): return content()['tracks']
 def scene(line):   # one line of the game's own scene console, for the 3D scene on screen (python tools/natives.py lists the commands registered by 01066...)
     return jump.call('execCommand', line, self='scene')
-def pick(table, w): return next((k for k in table if k == w), None) or next((k for k in table if w.lower() in k.lower()), None)
+def pick(table, w): w = {'hsr': 'highspeedring'}.get(w.lower(), w.replace(' ', '')) if 'highspeedring' in table else w; return next((k for k in table if k == w), None) or next((k for k in table if w.lower() in k.lower()), None)
 ARCADE = 4   # tile number of Arcade in the main menu
 T0 = time.time()
 def step(*a): os.environ.get('SPAWN_TIME') and print('  %5.1fs' % (time.time() - T0), *a, flush=True)

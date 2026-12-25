@@ -15,5 +15,6 @@ static const char* FOG_SRC = " if (pad3.x >> 31) f[3] = float4(f[3].x, 1, 0, 0);
 // 512x255 atlas with its own smaller levels, and the stands show cards cut from that atlas. At 3840x2160 a person 100 pixels tall came from about
 // 30 texels. Both targets are drawn crowdres times larger (4 = 2048x1020, 8 MB); the game's level choice per card stays as it is.
 static int g_crowdres = -1;
-static int crowdres() { int& v = g_crowdres; if (v < 0) { const char* p = strstr(opts(), "--crowdres="); v = p ? atoi(p + 11) : 4; if (v < 1) v = 1; if (v > 4) v = 4; } return v; }
+static int crowdres() { int& v = g_crowdres; if (v < 0) { const char* p = strstr(opts(), "--crowdres"); v = !p ? 4 : p[10] == '=' ? atoi(p + 11) : 1;   // the ini hands "crowdres=1" over as "--crowdres"
+    if (v < 1) v = 1; if (v > 4) v = 4; } return v; }
 static uint32_t crowd_scale(uint32_t cw, uint32_t ch) { return cw == 512 && (ch == 128 || ch == 255) ? (uint32_t)crowdres() : 1; }

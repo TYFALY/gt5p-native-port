@@ -52,6 +52,7 @@ static bool x_fail(const char* what, HRESULT hr) { logf_("[DXR] not available: %
 // was still reading: with a full video memory a picture can take that long, and the driver crashed (C0000005 in nvwgf2umx.dll).
 static bool x_wait(uint64_t v) {
     static int race = -1; if (race < 0) race = getenv("GT5P_DXRRACE") != NULL; if (race) return true;   // development: brings the old crash back
+    Timer tw(g_rowwait);   // counts for the speed guard
     for (int i = 0; X.f->GetCompletedValue() < v; i++) { if (i == 100 || FAILED(X.dev->GetDeviceRemovedReason())) { static int nl; if (nl++ < 20) logf_("[DXR] the card did not finish in 10 s\n"); return false; } X.f->SetEventOnCompletion(v, X.ev); WaitForSingleObject(X.ev, 100); }
     return true;
 }
@@ -95,7 +96,7 @@ static bool x_init() {
     X.rb = x_buf(16 * 8 * X_RING, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST); D3D12_QUERY_HEAP_DESC qh = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 16 * X_RING, 0}; X.dev->CreateQueryHeap(&qh, __uuidof(ID3D12QueryHeap), (void**)&X.qh); X.q->GetTimestampFrequency(&X.freq);
     { D3D11_BUFFER_DESC cd; memset(&cd, 0, sizeof cd); cd.ByteWidth = 64; cd.Usage = D3D11_USAGE_DEFAULT; cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; if (FAILED(hr = dev->CreateBuffer(&cd, NULL, &X.cb))) return x_fail("constants", hr); }
     X.timing = getenv("GT5P_RTTIME") != NULL; if (!X.stats || !X.zero || !X.rb || !X.qh) return x_fail("buffers", 0);
-    { HMODULE e = GetModuleHandleA(NULL); for (const char* n : {"nvwgf2umx.dll", "d3d11.dll", "d3d12core.dll", "gt5p_gpu.dll"}) if (HMODULE d = GetModuleHandleA(n)) logf_("[DXR] %s = %llX in [CRASH] lines\n", n, (unsigned long long)((uint64_t)d - (uint64_t)e + 0x140000000ull)); }
+    { HMODULE e = GetModuleHandleA(NULL); for (const char* n : {"nvwgf2umx.dll", "d3d11.dll", "d3d12core.dll", "gt5p_gpu.dll"}) if (HMODULE d = GetModuleHandleA(n)) logf_("[DXR] %s = %llX in crash addresses\n", n, (unsigned long long)((uint64_t)d - (uint64_t)e + 0x140000000ull)); }
     logf_("[DXR] hardware ray tracing on (tier %d)\n", o5.RaytracingTier); return X.ok = true;
 }
 // development: GT5P_RTDEV=<folder> watches tune.txt there (view, gnd x4, rep x3, skyw, sunk, shade exponent) and reloads the shaders dxilc.py wrote with DXILDIR=<folder>
@@ -109,7 +110,7 @@ static void x_dev() {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pd = {}; pd.pRootSignature = X.rs; pd.CS.pShaderBytecode = b.data(); pd.CS.BytecodeLength = k; ID3D12PipelineState* s = NULL; if (SUCCEEDED(X.dev->CreateComputePipelineState(&pd, __uuidof(ID3D12PipelineState), (void**)&s))) { X.pso[i]->Release(); X.pso[i] = s; ok++; } }
     logf_("[DXR] reloaded: %d values, %d shaders\n", n, ok);
 }
-static int x_quality() { if (X.qual < 0) { const char* p = strstr(opts(), "--dxr="); X.qual = p ? atoi(p + 6) : 0; if (X.qual < 0 || X.qual > 3) X.qual = 0; } return X.qual; }   // 0 = off (screen-space version), 1..3
+static int x_quality() { if (X.qual < 0) { const char* p = strstr(opts(), "--dxr"); X.qual = !p ? 0 : p[5] == '=' ? atoi(p + 6) : p[5] <= ' ' ? 1 : 0; if (X.qual < 0 || X.qual > 3) X.qual = 0; } return X.qual; }   // 0 = off (screen-space version), 1..3
 static bool x_on() { rt_parse(); return RT.str > 0 && x_quality() > 0 && x_init(); }
 // before a draw of r_draw that uses the main camera: solid = its triangles go into the ray-traced world
 static bool dxr_begin(Surf* rt, Surf* ds, uint32_t ntris, bool solid, uint32_t flags) {
@@ -153,9 +154,9 @@ static bool x_trace() {
         if (X.timing) { static int n; if (n++ < 40 || !(n % 300)) { double u = 1000.0 / X.freq; logf_("[DXR] %.2f ms: build %.2f surface %.2f normals %.2f ambient %.2f reflect %.2f blur %.2f\n", X.ms, X.blasms, (p[2] - p[1]) * u, (p[3] - p[2]) * u, (p[4] - p[3]) * u, (p[5] - p[4]) * u, (p[9] - p[5]) * u); } } D3D12_RANGE wr = {0, 0}; X.rb->Unmap(0, &wr); } }
     uint8_t* u = X.upp + k * 131072; D3D12_GPU_VIRTUAL_ADDRESS ua = X.up_buf->GetGPUVirtualAddress() + k * 131072;   // 0 constants, 256 transform, 512 instance, 1024 draws
     XCB* cb = (XCB*)u; cb->tan[0] = g_cam.tx; cb->tan[1] = g_cam.ty; cb->dim[0] = (float)X.w; cb->dim[1] = (float)X.h; cb->inv[0] = 1.f / X.w; cb->inv[1] = 1.f / X.h; cb->str = RT.str; cb->ndraw = X.nd; memcpy(cb->mir, X.mir, 16);
-    static const float LOOK[2][X_NTUNE] = {{0, 0.03f, 0.65f, 0.012f, 0.12f, 0.6f, 1, 4, 0.45f, 0.45f, 1.8f}, {0, 0.18f, 0.6f, 0.02f, 0.14f, 0.6f, 1, 3, 0, 0.55f, 1.8f}};   // race, menu (polished floors)
+    static const float LOOK[2][X_NTUNE] = {{0, 0, 0, 0.012f, 0.05f, 0.6f, 1, 2.5f, 0.45f, 0.6f, 1.1f}, {0, 0, 0, 0.02f, 0.04f, 0.6f, 1, 2.5f, 0, 0.6f, 0.7f}};   // race, menu. Ground does not mirror: dry asphalt and stone are rough, any mirror image on them looks wet
     const float* tn = X_TUNED ? X_TUNE : LOOK[X.menu]; memcpy(cb->gnd, tn + 1, 16); memcpy(cb->rep, tn + 5, 12); cb->skyw = tn[8]; cb->sunk = tn[9]; X.shade = tn[10];
-    static int nrays = -1; if (nrays < 0) { const char* e = getenv("GT5P_DXRRAYS"); nrays = e ? atoi(e) : 0; } cb->nrays = nrays ? nrays : 1 << x_quality(); cb->nref = 1 << (x_quality() - 1);   // 2 4 8 rays for light, 1 2 4 for the road
+    static int nrays = -1; if (nrays < 0) { const char* e = getenv("GT5P_DXRRAYS"); nrays = e ? atoi(e) : 0; } cb->nrays = nrays ? nrays : 2 << x_quality(); cb->nref = 1 << (x_quality() - 1);   // 4 8 16 rays for light
     float ul = sqrtf(X.up[0] * X.up[0] + X.up[1] * X.up[1] + X.up[2] * X.up[2]); for (int i = 0; i < 3; i++) cb->up[i] = ul > 1e-3f ? X.up[i] / ul : i == 1 ? 1.f : 0.f; memcpy(X.upn, cb->up, 12);
     float tr[12] = {g_cam.tx, 0, 0, 0, 0, g_cam.ty, 0, 0, 0, 0, 1, 0}; memcpy(u + 256, tr, 48); memcpy(u + 1024, X.d, X.nd * sizeof(XDraw));
     D3D12_RAYTRACING_GEOMETRY_DESC g = {}; g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES; g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE; g.Triangles.Transform3x4 = ua + 256; g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT; g.Triangles.VertexCount = tris * 3; g.Triangles.VertexBuffer = {X.v12->GetGPUVirtualAddress(), 12};

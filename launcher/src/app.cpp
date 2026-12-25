@@ -60,7 +60,7 @@ static const Opt OPTS[] = {
     {"scale", L"Window size", L"When not fullscreen", {{"", L"Fit screen"}, {"1.0", L"720p"}, {"1.5", L"1080p"}, {"2", L"1440p"}}, ""},
     {"fps", L"Frame rate counter", L"Top right corner", ONOFF, "1"},
     {"speedguard", L"Auto lower", L"Eases settings if the card is slow", ONOFF, "1"},
-    {"dxr", L"Hardware ray tracing", L"Experimental, has crashed", ONOFF, "0"},
+    {"dxr", L"Hardware ray tracing", L"Reflections; needs an RTX-class card", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"High"}, {"3", L"Maximum"}}, "0"},
     {"padicons", L"Button symbols", L"On-screen confirm prompt", {{"auto", L"Automatic"}, {"ps", L"PlayStation"}, {"xbox", L"Xbox"}, {"switch", L"Switch"}, {"keyboard", L"Keyboard"}}, "auto"},
 };
 static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 8;   // presets cover the first eight

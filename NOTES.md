@@ -779,3 +779,25 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
   41 and 48 -> 57 and 51 fps, one second at 32. Open road 60 (the cap). Drawing 10 -> 8.5 ms in the crowd, 5.5 -> 4 ms on the open road.
 - Checked: check.py 8 x same, showroom car changes with --meshcheck=1 (0 bad), London (release settings) and Suzuka (--meshcheck=1, 58 samples, 0 bad) 5 minutes each, pictures of London, Suzuka, High Speed Ring looked at. No 15-minute run.
 - Next limit: the RSX thread now waits a third of its time. The main game thread has about 10 ms of its own work per picture plus 5 ms waiting for SPU jobs.
+
+## (aq) Steady race starts: workers, registers, shaders, textures; ray tracing works; launcher (2026-12-25)
+London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.py): release of 2026-12-24 about 62-65 fps, now about 90. Live start with the cap: mean 56-57 with single seconds at 30-48 -> 59.4, lowest second 55
+(one run on an otherwise nearly free PC, Chrome used 23 % of the graphics card).
+- **SPU loops left their block at every pass.** `loop` in spugen.py required interrupts to be off, but the jobs run with them on, only for event 2 (DMA list stalled), which only the program's own DMA commands raise. spu_may_loop() lets
+  a block without DMA go round inside; branches through a register to the block's own start count as loops too. knob 7 1 = as before. 62 -> 78 fps.
+- **SPU compares, conversions and integer operations as intrinsics** (spu_ops.inc): the lane loops came out of the compiler one lane after the other. Proof: `sh recomp/optest/build.sh OLDREV [NEWREV]`, every one of 181 instructions, 300,000 random and
+  extreme inputs each, v3, v4 and znver4 builds: 0 differ.
+- **Renderer queue sends only changed 64-byte pieces** of registers and vertex constants (mt.inc q_diff). knob 8 1 = everything.
+- **Indirect calls** remember the function by address (runtime.cpp g_fast_fn) in place of a binary search over 40,000. knob 9 1 = search.
+- **Registers in local variables** (recomp/ppulocal.py: gen -> obj/genl), the method of XenonRecomp plus a whole-program analysis of which registers a function reads, changes and returns. Object code 54 -> 44 MB, main thread about 1 ms less per picture,
+  no measurable fps on its own (80 vs 80), because the drawing threads were the limit. Proof: recomp/difftest runs all 37,722 functions in both forms on random registers and memory: 141,231 runs same, 72 different, 9,585 skipped (did not end).
+  The differences looked at were random data hitting the caller's stack, NaN bits and uninitialised buffers; not all 72 were traced. `OLDGEN=1 sh build.sh` = without it.
+- **The dips at a race start were one-off work on the renderer thread**, found with the new tools/slowframes.py (trace -> what each slow frame waited for) and GT5P_SLOWLOG=1 (draws over 2 ms):
+  shaders created when first drawn, 90-200 in a second = 50-140 ms -> two low-priority threads give the whole pack to the driver at start-up (`--shaderwarm=0` = off); textures decoded one pixel at a time, 17 in one picture = 70 ms -> texdec.inc,
+  blocks from a palette and big ones on four cores, 1024x1024 DXT5 5.0 -> 0.8 ms, RGBA 9.5 -> 0.5 ms, same bytes (tools/texdectest.cpp, 981 random textures).
+- **Measuring mistakes to avoid:** lonm.sh wrote three trace files during the start, which caused dips of its own at seconds 2, 5 and 8 (NOTRACE=1 now); a game left running took 37 % of the graphics card and spoiled two runs (lonm.sh now refuses).
+- **With the processor work cut, the graphics card is near its limit** in the crowd at 3840x2160 with ssx=2 ssy=2 (about 90 % busy).
+- **Hardware ray tracing (dxr=1..3).** The crash: a wait for the card gave up after 2 s and reset command memory the card was still reading. Now x_wait never goes on; the picture is skipped. Road, floor and paint reflections, sky colour in the road,
+  live switch in F1. Shop windows carry the car paint flag: at a flat angle the reflection wiped out what is behind the glass, so its share is limited to 0.4. dxr.hlsl -> dxr_shaders.h with tools/dxilc.py.
+- **Grey crowds** were a missing input: FOGC.y is the fog factor the hardware computes (1 with fog off), not a vertex output (fogfix.inc). crowdres=4 draws the figures larger.
+- **Launcher** (launcher/), profiles of other game releases (tools/portversion.py, docs/VERSIONS.md).

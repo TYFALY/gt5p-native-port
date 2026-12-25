@@ -126,7 +126,7 @@ def main(a):
         mode = r.pop(0) if r and r[0] in ('race', 'menu', 'boot') else 'race'; kw = {}
         for o, k in (('--track', 'track'), ('--car', 'car'), ('--dir', 'd'), ('--exe', 'exe')):
             if o in r: i = r.index(o); kw[k] = r[i + 1]; del r[i:i + 2]
-        return start(mode, args=r, **kw)
+        o = start(mode, args=r, **kw); return sys.exit(o) if 'FAIL' in o else o   # exit code 1 for scripts
     if c in ('car', 'cars', 'tracks', 'race', 'scene', 'call', 'natives'):   # spawn cars and races, the scene console, any engine function: tools/spawn.py, tools/natives.py
         import jump, natives, spawn
         if c == 'natives': return '\n'.join('%08x %s  (:%x)' % (b, a, k) for a, b, k in natives.table() if re.search(r[0] if r else '', a, re.I))

@@ -45,7 +45,8 @@ float4 ps_ao(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
       float2 h = proj(q); if (any(h < 0) || any(h > 1) || inmir(h)) break;
       float dz = q.z - zg(h); float th = 0.35 + t * 0.7; if (dz > 0.006 * q.z && dz < th + 2.0) { float k = saturate(1.15 - 0.8 * t / len) * saturate(1 - (dz - th) / 2.0); occ += k; gi += S.SampleLevel(ln, h, 0).rgb * k; break; } } }
   float fade = saturate((250 - P.z) / 120); float3 own = S.SampleLevel(ln, uv, 0).rgb;
-  gi /= 8; gi = max(lum(gi) + (gi - lum(gi)) * 1.8, 0);   // push the colour of the bounce
+  gi /= 8; gi = lerp(lum(gi).xxx, gi, 0.2);   // mostly brightness, see dxr.hlsl
+  
   return float4(gi * (own * 1.6 + 0.01) * fade, 1 - occ / 8 * fade); }
 // reflection: rgb = reflected colour * weight, a = weight (0 where the ray finds nothing)
 float4 ps_ref(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
@@ -53,7 +54,7 @@ float4 ps_ref(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
   float3 P = at(uv, g.w), N = g.xyz, V = normalize(P), R = reflect(V, N);
   float flatk = smoothstep(0.8, 0.97, N.y);   // road / ground versus paint, glass, walls
   float cosv = saturate(dot(-V, N)), fr = pow(1 - cosv, 4);
-  float w = lerp((0.14 + 0.22 * fr) * saturate(1 + N.y * 3), 0.10 * pow(1 - cosv, 5), flatk);
+  float w = lerp((0.14 + 0.22 * fr) * saturate(1 + N.y * 3), 0, flatk);   // no mirror image on the ground: dry asphalt is rough
   w *= max(flatk, saturate(1 + R.y * 6));   // walls mirroring the ground below them only smear the road texture over themselves
   if (w < 0.035) return 0;   // barely visible: no ray (most of the near road)
   float len = 40; if (R.z < 0) len = min(len, (P.z - 0.3) / -R.z);

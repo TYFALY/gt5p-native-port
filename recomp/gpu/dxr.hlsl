@@ -78,7 +78,8 @@ float3 radiance(float3 h, uint tri, float3 from) {
     float3 L = T * (cos(ph) * sr) + B * (sin(ph) * sr) + N * sqrt(1 - u);
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q; RayDesc r; r.Origin = P; r.Direction = L; r.TMin = 0; r.TMax = R; q.TraceRayInline(AS, 0, 255, r); q.Proceed();
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { float t = q.CommittedRayT(), w = 1 - t / R; w = w * (2 - w); occ += w; gi += radiance(P + L * t, q.CommittedPrimitiveIndex(), P) * w; } }
-  float fade = saturate((250 - g.w) / 120); float3 own = S[px].rgb; gi /= n; gi = max(lum(gi) + (gi - lum(gi)) * 1.6, 0);
+  float fade = saturate((250 - g.w) / 120) * smoothstep(0.9, 2.2, g.w); float3 own = S[px].rgb; gi /= n;   // not in the own cockpit: lit displays went dark
+  gi = lerp(lum(gi).xxx, gi, 0.2);   // mostly brightness: added to a display-encoded picture, a full tint painted red cars onto the road
   occ *= 1 - c.sunk * smoothstep(0.3, 0.9, lum(own));   // bright = lit by the sun, which this shade does not touch
   O[px] = float4(gi * (own * c.rep.z + 0.01) * fade, 1 - occ / n * fade); }
 
@@ -88,7 +89,7 @@ float3 radiance(float3 h, uint tri, float3 from) {
   RWTexture2D<float4> G = ResourceDescriptorHeap[i1], O = ResourceDescriptorHeap[o0]; RWTexture2D<uint> M = ResourceDescriptorHeap[i2]; RWTexture2D<float> H = ResourceDescriptorHeap[o1];
   float2 uv = (px + 0.5) * c.inv; float4 g = G[px]; O[px] = 0; H[px] = 0; uint m = M[px]; if (!m || skip(g.w, uv) || g.w > 150) return;
   bool paint = D[m - 1].y & 1; float3 P = at(uv, g.w), N = g.xyz, E = normalize(P); float cosv = saturate(-dot(E, N)), f5 = pow(1 - cosv, 5), w, rough;
-  if (paint) { w = min(c.gnd.w + 0.75 * f5, 0.4); rough = 0.004; }   // limit: shop windows share the flag, at a flat angle the mirror image wiped out what is behind the glass
+  if (paint) { w = min(c.gnd.w + 0.4 * f5, 0.12); rough = 0.004; }   // clear coat: 4 % straight on. Limit: decals must stay readable, and shop windows share the flag, at a flat angle the mirror image wiped out what is behind the glass
    else { Texture2D<float4> S = ResourceDescriptorHeap[i0]; float3 own = S[px].rgb; float up = smoothstep(0.90, 0.99, dot(N, c.up)) * (1 - smoothstep(0.25, 0.5, (own.g - own.b) / (lum(own) + 0.03)));   // not on grass and sand
     w = up * (c.gnd.x + c.gnd.y * f5); rough = c.gnd.z; }
   if (!paint && dot(N, c.up) > 0.9 && w > 0.004) H[px] = 2.5;   // ground: blur everywhere, also where this ray finds nothing
