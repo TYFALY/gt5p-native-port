@@ -78,8 +78,8 @@ static uint32_t swz_off(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
 struct Surf {
     bool used, depth, dirty, pending; uint8_t misses;      // pending: a deferred display copy sits in stage
     uint32_t off, pitch, w, h, sfmt;       // sfmt: full SURFACE_FORMAT register
-    uint32_t hs;                           // extra horizontal supersampling, like vs: w = guest texels * hs
-    uint32_t vs;                           // extra vertical supersampling: h = guest rows * vs (guest memory only ever sees every vs-th row)
+    float hs;                              // extra horizontal supersampling, like vs: w = guest texels * hs
+    float vs;                              // extra vertical supersampling: h = guest rows * vs (guest memory only ever sees every vs-th row)
     ID3D11Texture2D* t; ID3D11RenderTargetView* rtv; ID3D11DepthStencilView* dsv; ID3D11ShaderResourceView* srv;
     ID3D11Texture2D* stage;
     uint64_t memhash; uint32_t checked, drawn;   // drawn: frame of the last GPU write
@@ -89,18 +89,23 @@ struct Surf {
 };
 static Surf* g_scene_ds; static uint64_t g_scene_ds_frame;   // largest depth surface drawn with depth writes this frame (SSAO input)
 static uint32_t g_ssy = 2;   // vertical supersampling factor for the 2x-MSAA race scene (see vs_of)
-static uint32_t g_res = 1, g_ssx = 1, g_dispw = 1920, g_disph = 1080;   // see scale_of
+static float g_res = 1;   // size of the finished picture: 1 = 1920x1080, 4/3 = 2560x1440, 2 = 3840x2160
+static uint32_t rnd(float v) { return (uint32_t)(v + 0.5f); }
+static float res_opt(double v) { float r = v >= 100 ? (float)(v / 1080) : (float)v; return r < 1 ? 1 : r > 2 ? 2 : roundf(r * 3) / 3; }   // --res=1, 2 or the number of lines: 1080, 1440, 1800, 2160
+static uint32_t g_ssx = 1, g_dispw = 1920, g_disph = 1080;   // see scale_of
 static uint64_t g_stamp = 1;
 static Surf g_surf[96];
 static bool surf_swz(const Surf& s) { return ((s.sfmt >> 8) & 0xF) == 2; }
 static uint32_t surf_bpp(const Surf& s) { return (s.sfmt & 0x1F) == 3 ? 2 : 4; }
-static uint32_t surf_vs(const Surf& s) { return s.vs ? s.vs : 1; }
-static uint32_t surf_hs(const Surf& s) { return s.hs ? s.hs : 1; }
+static float surf_vs(const Surf& s) { return s.vs ? s.vs : 1; }
+static float surf_hs(const Surf& s) { return s.hs ? s.hs : 1; }
 static float surf_wg(const Surf& s) { return (float)s.w / surf_hs(s); }
+static uint32_t surf_wi(const Surf& s) { return rnd(s.w / surf_hs(s)); }
+static uint32_t surf_hi(const Surf& s) { return rnd(s.h / surf_vs(s)); }
 static float surf_hg(const Surf& s) { return (float)s.h / surf_vs(s); }   // height in the game's own texel units
 static uint32_t surf_bytes(const Surf& s) {
     if (surf_swz(s)) return surf_bpp(s) << ((s.sfmt >> 16) & 0xFF) << ((s.sfmt >> 24) & 0xFF);
-    return s.pitch * (s.h / surf_vs(s));
+    return s.pitch * surf_hi(s);
 }
 static uint64_t surf_hash(const Surf& s) { return hash_mem(g_mem + RSX_LOCAL + s.off, surf_bytes(s), 1016); }
 static void surf_free(Surf& s) {
@@ -121,7 +126,7 @@ static void surf_write(Surf& s, const D3D11_MAPPED_SUBRESOURCE& m);
 // picture back then destroyed the new data: black roads and stands, wrong spectators, only after several races. Such a picture is forgotten instead.
 static bool surf_stale(Surf& s) {
     if (s.depth || g_frame - s.drawn < 8 || surf_hash(s) == s.memhash) return false;   // drawn just now: alive (the game also copies smaller versions into the same memory)
-    static int nl; if (nl++ < 40) logf_("[STALE] picture %08x %ux%u scale %u/%u pitch %x fmt %08x, drawn %u pictures ago: its memory has other data now, not written back\n", s.off, s.w, s.h, surf_hs(s), surf_vs(s), s.pitch, s.sfmt, g_frame - s.drawn);
+    static int nl; if (nl++ < 40) logf_("[STALE] picture %08x %ux%u scale %g/%g pitch %x fmt %08x, drawn %u pictures ago: its memory has other data now, not written back\n", s.off, s.w, s.h, surf_hs(s), surf_vs(s), s.pitch, s.sfmt, g_frame - s.drawn);
     s.dirty = s.pending = false; s.checked = g_frame - 1; return true;   // surf_valid frees it when it is drawn to or read again
 }
 static void surf_readback(Surf& s) {
@@ -149,18 +154,18 @@ static void surf_readback_async(Surf& s) {
     ctx->CopyResource(s.stage, s.t); s.pending = true; ctx->Flush();   // submit now so the copy is done by a later flip
 }
 static void surf_write(Surf& s, const D3D11_MAPPED_SUBRESOURCE& m) {
-    uint32_t bpp = surf_bpp(s), sw = 0, sh = 0; uint32_t hs = surf_hs(s), w = s.w / hs, h = s.h / surf_vs(s), vs = surf_vs(s);
+    uint32_t bpp = surf_bpp(s), sw = 0, sh = 0; float hs = surf_hs(s), vs = surf_vs(s); uint32_t w = surf_wi(s), h = surf_hi(s);
     if (surf_swz(s)) { sw = 1u << ((s.sfmt >> 16) & 0xFF); sh = 1u << ((s.sfmt >> 24) & 0xFF); if (w > sw) w = sw; if (h > sh) h = sh; }
     else if (w * bpp > s.pitch) w = s.pitch / bpp;
     uint8_t* base = g_mem + RSX_LOCAL + s.off;
     for (uint32_t y = 0; y < h; y++) {
-        const uint8_t* src = (const uint8_t*)m.pData + (size_t)y * vs * m.RowPitch;
+        const uint8_t* src = (const uint8_t*)m.pData + (size_t)(y * vs) * m.RowPitch;
         if (bpp == 4 && !sw) {
             uint32_t* d = (uint32_t*)(base + (size_t)y * s.pitch); const uint32_t* q = (const uint32_t*)src;
             if (hs == 1) for (uint32_t x = 0; x < w; x++) d[x] = (q[x] << 8) | (q[x] >> 24);          // RGBA -> ARGB bytes
-            else for (uint32_t x = 0; x < w; x++) d[x] = (q[x * hs] << 8) | (q[x * hs] >> 24);
+            else for (uint32_t x = 0; x < w; x++) { uint32_t c = q[(uint32_t)(x * hs)]; d[x] = (c << 8) | (c >> 24); }
         } else for (uint32_t x = 0; x < w; x++) {
-            uint8_t* d = base + (sw ? swz_off(x, y, sw, sh) * bpp : y * s.pitch + x * bpp); const uint8_t* q = src + x * hs * 4;
+            uint8_t* d = base + (sw ? swz_off(x, y, sw, sh) * bpp : y * s.pitch + x * bpp); const uint8_t* q = src + (uint32_t)(x * hs) * 4;
             if (bpp == 2) { uint16_t v = (uint16_t)((((q[0] * 31 + 127) / 255) << 11) | (((q[1] * 63 + 127) / 255) << 5) | ((q[2] * 31 + 127) / 255)); d[0] = v >> 8; d[1] = (uint8_t)v; }
             else { d[0] = q[3]; d[1] = q[0]; d[2] = q[1]; d[3] = q[2]; }
         }
@@ -174,14 +179,14 @@ static bool surf_valid(Surf& s) {
     if (surf_hash(s) == s.memhash) return true;
     surf_free(s); return false;
 }
-static Surf* color_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t w, uint32_t h, uint32_t vs, uint32_t hs) {
+static Surf* color_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t w, uint32_t h, float vs, float hs) {
     Surf* found = NULL;
     for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { found = &s; break; }
     if (found && surf_valid(*found)) {
         bool same = found->pitch == pitch && (found->sfmt & 0xFFFF0F1F) == (sfmt & 0xFFFF0F1F) && surf_vs(*found) == vs && surf_hs(*found) == hs;
         if (same && found->w >= w && found->h >= h) return found;
         if (same) { if (found->w > w) w = found->w; if (found->h > h) h = found->h; }
-        { static const bool lg = getenv("GT5P_SURFLOG") != NULL; static int nl; if (lg && g_frame > 1400 && nl++ < 60) logf_("[RESIZE] %08x was %ux%u scale %u/%u fmt %08x pitch %x, now %ux%u scale %u/%u fmt %08x pitch %x\n", off, found->w, found->h, surf_hs(*found), surf_vs(*found), found->sfmt, found->pitch, w, h, hs, vs, sfmt, pitch); }
+        { static const bool lg = getenv("GT5P_SURFLOG") != NULL; static int nl; if (lg && g_frame > 1400 && nl++ < 60) logf_("[RESIZE] %08x was %ux%u scale %g/%g fmt %08x pitch %x, now %ux%u scale %g/%g fmt %08x pitch %x\n", off, found->w, found->h, surf_hs(*found), surf_vs(*found), found->sfmt, found->pitch, w, h, hs, vs, sfmt, pitch); }
         surf_readback(*found); surf_free(*found);
     }
     Surf n; memset(&n, 0, sizeof n);
@@ -189,7 +194,7 @@ static Surf* color_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t
     uint32_t lo = off, hi = off + surf_bytes(n);
     Surf* slot = NULL;
     for (auto& s : g_surf) {
-        if (s.used && !s.depth && s.off < hi && s.off + surf_bytes(s) > lo) { static const bool lg = getenv("GT5P_SURFLOG") != NULL; static int nl; if (lg && g_frame > 1400 && nl++ < 60) logf_("[OVERLAP] new %08x %ux%u scale %u bytes %x hits %08x %ux%u scale %u bytes %x\n", off, w, h, hs, hi - lo, s.off, s.w, s.h, surf_hs(s), surf_bytes(s)); surf_readback(s); surf_free(s); }
+        if (s.used && !s.depth && s.off < hi && s.off + surf_bytes(s) > lo) { static const bool lg = getenv("GT5P_SURFLOG") != NULL; static int nl; if (lg && g_frame > 1400 && nl++ < 60) logf_("[OVERLAP] new %08x %ux%u scale %g bytes %x hits %08x %ux%u scale %g bytes %x\n", off, w, h, hs, hi - lo, s.off, s.w, s.h, surf_hs(s), surf_bytes(s)); surf_readback(s); surf_free(s); }
         if (!s.used && !slot) slot = &s;
     }
     if (!slot) { for (auto& s : g_surf) { surf_readback(s); surf_free(s); } slot = &g_surf[0]; }
@@ -198,15 +203,15 @@ static Surf* color_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     // initial contents come from guest memory
     uint32_t* init = (uint32_t*)VirtualAlloc(NULL, (size_t)w * h * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    uint32_t bpp = surf_bpp(n), sw = 0, sh = 0, cw = w / hs, ch = h / vs;
+    uint32_t bpp = surf_bpp(n), sw = 0, sh = 0, cw = rnd(w / hs), ch = rnd(h / vs);
     if (surf_swz(n)) { sw = 1u << ((sfmt >> 16) & 0xFF); sh = 1u << ((sfmt >> 24) & 0xFF); if (cw > sw) cw = sw; if (ch > sh) ch = sh; }
     else if (cw * bpp > pitch) cw = pitch / bpp;
     const uint8_t* base = g_mem + RSX_LOCAL + off;
     for (uint32_t y = 0; y < ch; y++) for (uint32_t x = 0; x < cw; x++) {
-        const uint8_t* p = base + (sw ? swz_off(x, y, sw, sh) * bpp : y * pitch + x * bpp); uint8_t* q = (uint8_t*)(init + y * vs * w + x * hs);
+        const uint8_t* p = base + (sw ? swz_off(x, y, sw, sh) * bpp : y * pitch + x * bpp); uint8_t* q = (uint8_t*)(init + (uint32_t)(y * vs) * w + (uint32_t)(x * hs));
         if (bpp == 2) { uint16_t v = (uint16_t)((p[0] << 8) | p[1]); q[0] = ((v >> 11) & 31) * 255 / 31; q[1] = ((v >> 5) & 63) * 255 / 63; q[2] = (v & 31) * 255 / 31; q[3] = 255; }
         else { q[0] = p[1]; q[1] = p[2]; q[2] = p[3]; q[3] = p[0]; }
-        for (uint32_t k = 0; k < vs; k++) for (uint32_t j = 0; j < hs; j++) if (k | j) memcpy(q + (k * w + j) * 4, q, 4);
+        uint32_t nk = (uint32_t)((y + 1) * vs) - (uint32_t)(y * vs), nj = (uint32_t)((x + 1) * hs) - (uint32_t)(x * hs); for (uint32_t k = 0; k < nk; k++) for (uint32_t j = 0; j < nj; j++) if (k | j) memcpy(q + (k * w + j) * 4, q, 4);
     }
     D3D11_SUBRESOURCE_DATA sd = {init, w * 4, 0};
     HRESULT hr = dev->CreateTexture2D(&d, &sd, &n.t);
@@ -219,7 +224,7 @@ static Surf* color_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t
 // depth-only passes (surface target 0, colour offset 0, pitch 64 - the shadow map) have no colour buffer on RSX: draw
 // into a scratch target that never touches guest memory, or the pass replaces display buffer 0's surface (black menus)
 static Surf g_nullrt[8]; static uint32_t g_nullnext;
-static Surf* null_surface(uint32_t sfmt, uint32_t w, uint32_t h, uint32_t vs, uint32_t hs) {
+static Surf* null_surface(uint32_t sfmt, uint32_t w, uint32_t h, float vs, float hs) {
     for (auto& n : g_nullrt) if (n.t && n.w == w && n.h == h) { n.sfmt = sfmt; n.vs = vs; n.hs = hs; return &n; }
     Surf& n = g_nullrt[g_nullnext++ & 7];
     if (n.rtv) n.rtv->Release(); if (n.srv) n.srv->Release(); if (n.t) n.t->Release(); memset(&n, 0, sizeof n);
@@ -231,13 +236,13 @@ static Surf* null_surface(uint32_t sfmt, uint32_t w, uint32_t h, uint32_t vs, ui
     { static int nl; if (nl++ < 8) logf_("[GPU] depth-only pass (no colour buffer): scratch target %ux%u\n", w, h); }
     return &n;
 }
-static Surf* target_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t w, uint32_t h, uint32_t vs, uint32_t hs) {
+static Surf* target_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_t w, uint32_t h, float vs, float hs) {
     // no colour buffer: surface target 0, or a linear surface with pitch <= 64 (swizzled targets ignore the pitch)
     bool swz = ((sfmt >> 8) & 0xF) == 2;
     if ((g_reg[0x220 / 4] & 0xF) == 0 || (pitch <= 64 && !swz)) return null_surface(sfmt, w, h, vs, hs);
     return color_surface(off, pitch, sfmt, w, h, vs, hs);
 }
-static Surf* depth_surface(uint32_t off, uint32_t w, uint32_t h, uint32_t vs, uint32_t hs) {
+static Surf* depth_surface(uint32_t off, uint32_t w, uint32_t h, float vs, float hs) {
     Surf* slot = NULL;
     for (auto& s : g_surf) {
         if (s.used && s.depth && s.off == off) { if (s.w == w && s.h == h && surf_vs(s) == vs) { s.hs = hs; return &s; } surf_free(s); }
@@ -318,14 +323,14 @@ static struct RowRing { uint32_t off, y0, y1, w, h; uint64_t frame; ID3D11Textur
 static uint64_t g_rowwait;   // time spent waiting for the graphics card here: how far it is behind (vram.inc)
 static void surf_readback_rows(Surf& s, uint32_t y0, uint32_t y1) {
     Timer tm(g_prof.readback); g_prof.readbacks++;
-    uint32_t vs = surf_vs(s); D3D11_BOX bx = {0, y0 * vs, 0, s.w, y1 * vs, 1}; ID3D11Texture2D* from = NULL; uint32_t row0 = 0; D3D11_MAPPED_SUBRESOURCE m;
+    float vs = surf_vs(s); const uint32_t r0 = (uint32_t)(y0 * vs), r1 = (uint32_t)ceilf(y1 * vs - 0.01f), rh = (r1 < s.h ? r1 : s.h) - r0; D3D11_BOX bx = {0, r0, 0, s.w, r0 + rh, 1}; ID3D11Texture2D* from = NULL; uint32_t row0 = 0; D3D11_MAPPED_SUBRESOURCE m;
     if (y1 - y0 <= 16 && !nofix('x')) {
-        RowRing* r = NULL; for (auto& q : g_rows) if (q.t[0] && q.off == s.off && q.y0 == y0 && q.y1 == y1 && q.w == s.w && q.h == (y1 - y0) * vs) r = &q;
+        RowRing* r = NULL; for (auto& q : g_rows) if (q.t[0] && q.off == s.off && q.y0 == y0 && q.y1 == y1 && q.w == s.w && q.h == rh) r = &q;
         bool recent = r && r->frame + 3 >= g_frame && r->frame != g_frame;
         if (!r) {
             r = &g_rows[0]; for (auto& q : g_rows) if (q.frame < r->frame) r = &q;
             for (auto& t : r->t) if (t) { t->Release(); t = NULL; }
-            D3D11_TEXTURE2D_DESC d; s.t->GetDesc(&d); d.Height = (y1 - y0) * vs; d.MipLevels = 1; d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            D3D11_TEXTURE2D_DESC d; s.t->GetDesc(&d); d.Height = rh; d.MipLevels = 1; d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
             if (FAILED(dev->CreateTexture2D(&d, NULL, &r->t[0])) || FAILED(dev->CreateTexture2D(&d, NULL, &r->t[1]))) { for (auto& t : r->t) if (t) { t->Release(); t = NULL; } r = NULL; }
             else { r->off = s.off; r->y0 = y0; r->y1 = y1; r->w = s.w; r->h = d.Height; r->k = 0; }
         }
@@ -334,14 +339,14 @@ static void surf_readback_rows(Surf& s, uint32_t y0, uint32_t y1) {
             from = r->t[recent ? r->k ^ 1 : r->k];
         }
     }
-    if (!from) { if (!surf_stage(s)) return; ctx->CopySubresourceRegion(s.stage, 0, 0, y0 * vs, 0, s.t, 0, &bx); s.pending = false; from = s.stage; row0 = y0; }
+    if (!from) { if (!surf_stage(s)) return; ctx->CopySubresourceRegion(s.stage, 0, 0, r0, 0, s.t, 0, &bx); s.pending = false; from = s.stage; row0 = r0; }
     { Timer tw(g_rowwait); if (FAILED(ctx->Map(from, 0, D3D11_MAP_READ, 0, &m))) return; }
-    uint32_t hs = surf_hs(s), w = s.w / hs, bpp = surf_bpp(s); if (w * bpp > s.pitch) w = s.pitch / bpp;
+    float hs = surf_hs(s); uint32_t w = surf_wi(s), bpp = surf_bpp(s); if (w * bpp > s.pitch) w = s.pitch / bpp;
     uint8_t* base = g_mem + RSX_LOCAL + s.off;
     for (uint32_t y = y0; y < y1; y++) {
-        const uint8_t* src = (const uint8_t*)m.pData + (size_t)(y - y0 + row0) * vs * m.RowPitch;
-        if (bpp == 4) { uint32_t* d = (uint32_t*)(base + (size_t)y * s.pitch); const uint32_t* q = (const uint32_t*)src; for (uint32_t x = 0; x < w; x++) d[x] = (q[x * hs] << 8) | (q[x * hs] >> 24); }
-        else for (uint32_t x = 0; x < w; x++) { uint8_t* d = base + y * s.pitch + x * 2; const uint8_t* q = src + x * hs * 4;
+        const uint8_t* src = (const uint8_t*)m.pData + (size_t)((uint32_t)(y * vs) - r0 + row0) * m.RowPitch;
+        if (bpp == 4) { uint32_t* d = (uint32_t*)(base + (size_t)y * s.pitch); const uint32_t* q = (const uint32_t*)src; for (uint32_t x = 0; x < w; x++) { uint32_t c = q[(uint32_t)(x * hs)]; d[x] = (c << 8) | (c >> 24); } }
+        else for (uint32_t x = 0; x < w; x++) { uint8_t* d = base + y * s.pitch + x * 2; const uint8_t* q = src + (uint32_t)(x * hs) * 4;
             uint16_t v = (uint16_t)((((q[0] * 31 + 127) / 255) << 11) | (((q[1] * 63 + 127) / 255) << 5) | ((q[2] * 31 + 127) / 255)); d[0] = v >> 8; d[1] = (uint8_t)v; }
     }
     ctx->Unmap(from, 0);
@@ -366,7 +371,7 @@ static bool sync_light(uint32_t ea, uint32_t bytes) {
     for (auto& s : g_surf) if (s.used && s.dirty && !s.depth && RSX_LOCAL + s.off < ea + bytes && RSX_LOCAL + s.off + surf_bytes(s) > ea) {
         if (surf_late_ok(s)) continue;
         uint32_t lo = ea > RSX_LOCAL + s.off ? ea - (RSX_LOCAL + s.off) : 0, hi = ea + bytes - (RSX_LOCAL + s.off), y0 = s.pitch ? lo / s.pitch : 0, y1 = s.pitch ? (hi + s.pitch - 1) / s.pitch : 0;
-        if (surf_swz(s) || s.pending || !s.pitch || y1 <= y0 || y1 - y0 > 16 || (y1 - y0) * 4 >= s.h / surf_vs(s)) return false;
+        if (surf_swz(s) || s.pending || !s.pitch || y1 <= y0 || y1 - y0 > 16 || (y1 - y0) * 4 >= surf_hi(s)) return false;
     }
     return true;
 }
@@ -375,7 +380,7 @@ static void r_sync(uint32_t ea, uint32_t bytes) {
         if (surf_stale(s)) continue;
         if (g_sync_late && surf_late_ok(s)) { surf_readback_late(s); continue; }
         // small reads from a big target (the 16x8 auto-exposure block of the 2048x2156 scene buffer) only need their rows
-        uint32_t lo = ea > RSX_LOCAL + s.off ? ea - (RSX_LOCAL + s.off) : 0, hi = ea + bytes - (RSX_LOCAL + s.off), y0 = lo / s.pitch, y1 = (hi + s.pitch - 1) / s.pitch, hg = s.h / surf_vs(s);
+        uint32_t lo = ea > RSX_LOCAL + s.off ? ea - (RSX_LOCAL + s.off) : 0, hi = ea + bytes - (RSX_LOCAL + s.off), y0 = lo / s.pitch, y1 = (hi + s.pitch - 1) / s.pitch, hg = surf_hi(s);
         if (y1 > hg) y1 = hg;
         if (!surf_swz(s) && !s.pending && s.pitch && y1 > y0 && (y1 - y0) * 4 < hg) surf_readback_rows(s, y0, y1); else surf_readback(s);
     }
@@ -592,7 +597,7 @@ static ID3D11ShaderResourceView* cube_texture(int u, uint32_t toff, uint32_t fmt
         logf_("[CUBE] %08x fmt %08x %u face stride %x\n", toff, fmt, w, stride);
     }
     c->used = ++g_stamp; bool ch = false; c->stride = stride;
-    { uint32_t k = 1; if ((fmt & 3) == 1 && w == 256) for (auto& q : g_surf) if (q.used && !q.depth && &q != rt && q.off >= toff && q.off < toff + 6 * stride && (q.off - toff) % stride == 0 && surf_valid(q)) k = std::max(k, surf_hs(q));
+    { uint32_t k = 1; if ((fmt & 3) == 1 && w == 256) for (auto& q : g_surf) if (q.used && !q.depth && &q != rt && q.off >= toff && q.off < toff + 6 * stride && (q.off - toff) % stride == 0 && surf_valid(q)) k = std::max(k, (uint32_t)surf_hs(q));
       if (k != c->k) {   // the faces are drawn at another size now: same cube, new texture
         D3D11_TEXTURE2D_DESC d; c->t->GetDesc(&d); d.Width = d.Height = w * k; d.MipLevels = 0; D3D11_SHADER_RESOURCE_VIEW_DESC v; memset(&v, 0, sizeof v); v.Format = d.Format; v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE; v.TextureCube.MipLevels = (UINT)-1;
         ID3D11Texture2D* t = NULL; ID3D11ShaderResourceView* sv = NULL; if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &t)) && SUCCEEDED(dev->CreateShaderResourceView(t, &v, &sv))) { c->t->Release(); c->srv->Release(); c->t = t; c->srv = sv; c->k = k; memset(c->st, 0, sizeof c->st); logf_("[CUBE] %08x drawn at %u\n", toff, w * k); } else if (t) t->Release(); } }
@@ -733,7 +738,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
       s.f("// fp %08x key %08X\n%s", g_reg[0x8E4 / 4], g_pskey, np > 512 ? longhead : PS_HEAD); }   // first line: not part of the cache key
     if (has_floor(prog, np)) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC); const bool paint = paint_prog(prog, np); if (paint) { int k = paint_sun(prog, np); s.f("#define KEY 0x%08X\n#define KIND %d\n", g_pskey, paint_kind(prog, np)); if (k >= 0) s.f("#define SUN K[%d].xyz\n", k); else s.f("#define SUN float3(0, 0, 0)\n"); s.f("%s", paint_src()); }
     bool wpos = false; for (int pc = 0; pc < np; pc++) { const FPIns& I = prog[pc]; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 1 && ((I.w[0] >> 13) & 0xF) == 0) wpos = true; if (I.w[0] & 1) break; }
-    s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / float2(pad3.z & 255, pad3.z >> 8)" : ""); if (paint) s.f(" p_init(f);\n");   // pad3.z: render scale, so the program sees guest pixels
+    s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / (float2(pad3.z & 255, (pad3.z >> 8) & 255) / 48)" : ""); if (paint) s.f(" p_init(f);\n");   // pad3.z: render scale, so the program sees guest pixels
     if (reads_fog(prog, np)) s.f("%s", FOG_SRC);
     bool used[128]; memset(used, 0, sizeof used); used[0] = used[64] = true;
     for (int pc = 0; pc < np; pc++) {
@@ -803,8 +808,8 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
             s.f(" { float4 q = cc%u.%c%c%c%c; if (false", I.w[1] >> 31, X[cs & 3], X[(cs >> 2) & 3], X[(cs >> 4) & 3], X[(cs >> 6) & 3]);
             if (cnd & 1) s.f(" || any(q < 0)"); if (cnd & 2) s.f(" || any(q == 0)"); if (cnd & 4) s.f(" || any(q > 0)");
             s.f(") discard; }\n"); wr = false; } break;
-        case 21: e = "ddx(a) * (pad3.z & 255)"; break;                 // per game pixel: the scene may be drawn at a multiple of the game's size
-        case 22: e = "ddy(a) * ((pad3.z >> 8) & 255)"; break;
+        case 21: e = "ddx(a) * ((pad3.z & 255) / 48.0)"; break;                 // per game pixel: the scene may be drawn at a multiple of the game's size
+        case 22: e = "ddy(a) * (((pad3.z >> 8) & 255) / 48.0)"; break;
         case 33: e = "(float4)0"; break;
         case 60: e = "float4(1, a.y, a.y > 0 ? exp2(a.w) : 0, 1)"; break;   // LIF, last step of LIT: diffuse in y, highlight in z. Skipped until 2026-12-23: car lamps showed their normal map (blue / rainbow)
         case 61: case 62: wr = false; break;                                // FENCT / FENCB: scheduling hints
@@ -1015,7 +1020,7 @@ extern "C" __declspec(dllexport) int gpu_init(uint8_t* mem, uint32_t* reg, uint3
     g_mem = mem; g_reg = g_vpreg = reg; g_tex = (uint32_t (*)[8])tex; g_io2ea = io2ea;
     D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
     if (getenv("GT5P_NOSSY")) g_ssy = 1;
-    { const char* p = strstr(opts(), "--res="); if (p) g_res = (uint32_t)atoi(p + 6); if (g_res < 1 || g_res > 2) g_res = 1; p = strstr(opts(), "--ssx="); if (p) g_ssx = (uint32_t)atoi(p + 6); if (g_ssx < 1 || g_ssx > 2) g_ssx = 1; p = strstr(opts(), "--ssy="); if (p) g_ssy = atoi(p + 6) >= 4 ? 4 : 2; }
+    { const char* p = strstr(opts(), "--res="); if (p) g_res = res_opt(atof(p + 6)); p = strstr(opts(), "--ssx="); if (p) g_ssx = (uint32_t)atoi(p + 6); if (g_ssx < 1 || g_ssx > 2) g_ssx = 1; p = strstr(opts(), "--ssy="); if (p) g_ssy = atoi(p + 6) >= 4 ? 4 : 2; }
     HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &fl, 1, D3D11_SDK_VERSION, &dev, NULL, &rctx);
     if (FAILED(hr)) { logf_("[GPU] D3D11CreateDevice failed %08x\n", (unsigned)hr); return 0; }
     ID3DBlob *code = NULL, *err = NULL;
@@ -1068,11 +1073,11 @@ static D3D11_STENCIL_OP sop_of(uint32_t op) {
     switch (op) { case 0: return D3D11_STENCIL_OP_ZERO; case 0x1E01: return D3D11_STENCIL_OP_REPLACE; case 0x1E02: return D3D11_STENCIL_OP_INCR_SAT; case 0x1E03: return D3D11_STENCIL_OP_DECR_SAT;
     case 0x150A: return D3D11_STENCIL_OP_INVERT; case 0x8507: return D3D11_STENCIL_OP_INCR; case 0x8508: return D3D11_STENCIL_OP_DECR; default: return D3D11_STENCIL_OP_KEEP; }
 }
-static ID3D11DepthStencilState* ds_state(bool zt, bool zw, bool st) {
+static ID3D11DepthStencilState* ds_state(bool zt, bool zw, bool st, bool tag = false) {   // tag: write the reference value (object number, dlss.inc) where the draw is visible
     struct E { uint32_t k[7]; ID3D11DepthStencilState* s; }; static E c[256]; static int n;
     bool two = g_reg[0x348 / 4] & 1; uint32_t b = two ? 0x34C : 0x32C;
     auto R = [](uint32_t a) { return g_reg[a / 4]; };
-    uint32_t k[7] = {(uint32_t)zt | zw << 1 | st << 2 | (R(0xA6C) & 7) << 3, 0, 0, 0, 0, 0, 0};
+    uint32_t k[7] = {(uint32_t)zt | zw << 1 | st << 2 | (R(0xA6C) & 7) << 3 | tag << 6, 0, 0, 0, 0, 0, 0};
     if (st) {
         k[1] = (R(0x330) & 7) | (R(0x32C) & 0xFF) << 8 | (R(0x338) & 0xFF) << 16; k[2] = (R(0x33C) & 0xFFFF) | R(0x340) << 16; k[3] = (R(0x344) & 0xFFFF) | (R(b + 4) & 7) << 16; k[4] = R(b + 16); k[5] = R(b + 20); k[6] = R(b + 24);
     }
@@ -1084,7 +1089,8 @@ static ID3D11DepthStencilState* ds_state(bool zt, bool zw, bool st) {
         f.StencilFunc = (D3D11_COMPARISON_FUNC)((R(base + 4) & 7) + 1);
         f.StencilFailOp = sop_of(R(base + 16)); f.StencilDepthFailOp = sop_of(R(base + 20)); f.StencilPassOp = sop_of(R(base + 24));
     };
-    face(d.FrontFace, 0x32C); face(d.BackFace, b);
+    if (tag) { d.StencilEnable = TRUE; d.StencilReadMask = d.StencilWriteMask = 0xFF; d.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS; d.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE; d.FrontFace.StencilFailOp = d.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP; d.BackFace = d.FrontFace; }
+    else { face(d.FrontFace, 0x32C); face(d.BackFace, b); }
     ID3D11DepthStencilState* s = NULL; dev->CreateDepthStencilState(&d, &s);
     if (n < 256) { memcpy(c[n].k, k, sizeof k); c[n++].s = s; }
     return s;
@@ -1111,8 +1117,10 @@ static ID3D11RasterizerState* rs_state() {
     }
     return s[ccw][cull];
 }
+static int g_lod;
 static ID3D11SamplerState* sampler(uint32_t addr, uint32_t filter) {
-    static ID3D11SamplerState* c[3][3][3][2];
+    static ID3D11SamplerState* cc[5][3][3][3][2]; const int bi = g_lod; auto& c = cc[bi];   // g_lod: DLSS draws the scene smaller than the picture, so textures must be read as sharply as the picture needs
+    static const float BIAS[5] = {0, -0.6f, -1.1f, -1.3f, -1.5f};
     auto m = [](uint32_t v) { return v == 2 ? 1 : (v == 1 || v == 0) ? 0 : 2; };
     int s = m(addr & 0xF), t = m((addr >> 8) & 0xF), rr = m((addr >> 16) & 0xF), lin = ((filter >> 24) & 0xF) == 2;
     static int force = -1; if (force < 0) force = GetFileAttributesA("point.txt") != INVALID_FILE_ATTRIBUTES;
@@ -1120,7 +1128,7 @@ static ID3D11SamplerState* sampler(uint32_t addr, uint32_t filter) {
     if (!c[s][t][rr][lin]) {
         static const D3D11_TEXTURE_ADDRESS_MODE M[3] = {D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE_ADDRESS_MIRROR, D3D11_TEXTURE_ADDRESS_CLAMP};
         D3D11_SAMPLER_DESC d; memset(&d, 0, sizeof d);
-        d.Filter = lin ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_POINT; d.MaxAnisotropy = 16;
+        d.Filter = lin ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_POINT; d.MaxAnisotropy = 16; d.MipLODBias = lin ? BIAS[bi] : 0;
         d.AddressU = M[s]; d.AddressV = M[t]; d.AddressW = M[rr]; d.MaxLOD = lin ? D3D11_FLOAT32_MAX : 0; d.ComparisonFunc = D3D11_COMPARISON_NEVER;
         dev->CreateSamplerState(&d, &c[s][t][rr][lin]);
     }
@@ -1134,6 +1142,8 @@ static struct { float tx, ty, A, B, zo, zs; uint64_t frame; uint32_t at; } g_cam
 #include "rtgi.inc"
 #include "dxr.inc"
 #include "grade.inc"
+static bool d_drop_later;   // new picture sizes from the next picture on
+#include "dlss.inc"
 static void find_camera() {
     const float* K = (const float*)g_vconst; static uint32_t hint = 0; g_cam.at = ~0u;
     auto d3 = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
@@ -1160,18 +1170,18 @@ static int opt_scale(int& v, const char* key, int def) { if (v < 0) { const char
 static int shadowres() { return opt_scale(g_shres, "--shadowres", 4); }
 static int cuberes() { return opt_scale(g_cuberes, "--cuberes", 4); }
 static bool shadow_pass() { uint32_t f = g_reg[0x208 / 4]; return !((f >> 12) & 0xF) && g_reg[0x200 / 4] >> 16 == 1024 && g_reg[0x204 / 4] >> 16 == 1024 && ((g_reg[0x220 / 4] & 0xF) == 0 || ((g_reg[0x20C / 4] & 0xFFFFFF) <= 64 && ((f >> 8) & 0xF) != 2)); }
-static void scale_of(uint32_t* hs, uint32_t* vs) {
+static void scale_of(float* hs, float* vs) {
     uint32_t f = g_reg[0x208 / 4], a = (f >> 12) & 0xF; *hs = *vs = 1;
     if (shadow_pass()) { *hs = *vs = shadowres(); return; }
     if (!a && cube_face(g_reg[0x210 / 4] & 0x0FFFFFFF, g_reg[0x200 / 4] >> 16)) { *hs = *vs = cuberes(); return; }
-    if (a == 3) { *hs = g_ssx; *vs = g_ssy; return; }
+    if (a == 3) { if (!dl_scale(hs, vs)) { *hs = g_ssx; *vs = g_ssy; } return; }
     if (!a && (f & 0x1F) == 8 && (*hs = *vs = crowd_scale(g_reg[0x200 / 4] >> 16, g_reg[0x204 / 4] >> 16)) > 1) return;
-    if (g_res < 2 || a || ((f >> 8) & 0xF) == 2 || (f & 0x1F) == 3 || !g_dispw) return;
+    if (g_res <= 1 || a || ((f >> 8) & 0xF) == 2 || (f & 0x1F) == 3 || !g_dispw) return;
     uint32_t cw = g_reg[0x200 / 4] >> 16, ch = g_reg[0x204 / 4] >> 16, pitch = g_reg[0x20C / 4] & 0xFFFFFF, off = g_reg[0x210 / 4] & 0x0FFFFFFF;
     if (cw == g_dispw && ch == g_disph) { *hs = *vs = off == 0x01980000 && g_ssx > 1 ? 2 * g_res : g_res; return; }   // the 3D scene of the menus (showroom, garage) has no anti-aliasing of its own: draw it at twice the picture's size, its copy to the screen averages 2x2
     for (auto& s : g_surf) if (s.used && !s.depth && s.off == off && s.pitch == pitch && surf_hs(s) > 1 && cw <= surf_wg(s) && ch <= surf_hg(s)) { *hs = s.hs; *vs = s.vs; return; }   // smaller clip on the same picture
 }
-static void aa_of(uint32_t* ax, uint32_t* ay, uint32_t* hs, uint32_t* vs) { uint32_t a = (g_reg[0x208 / 4] >> 12) & 0xF; scale_of(hs, vs); *ax = (a >= 3 && a <= 5 ? 2 : 1) * *hs; *ay = (a == 4 || a == 5 ? 2 : 1) * *vs; }
+static void aa_of(float* ax, float* ay, float* hs, float* vs) { uint32_t a = (g_reg[0x208 / 4] >> 12) & 0xF; scale_of(hs, vs); *ax = (a >= 3 && a <= 5 ? 2 : 1) * *hs; *ay = (a == 4 || a == 5 ? 2 : 1) * *vs; }
 
 static uint32_t g_drawseq; static VSEntry* g_drawvs;   // vertex program of the draw being rendered (g_curvs belongs to the thread that calls gpu_vp)
 static ID3D11Buffer *g_mvb, *g_mib; static int g_mbase;   // stored vertices / triangles of this draw (gpu_draw2), added to every index
@@ -1182,7 +1192,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     Timer tm(g_prof.draw); g_prof.draws++; g_drawseq++;
     uint32_t sfmt = g_reg[0x208 / 4], pitch = g_reg[0x20C / 4] & 0xFFFFFF, off = g_reg[0x210 / 4] & 0x0FFFFFFF;
     uint32_t cw = g_reg[0x200 / 4] >> 16, ch = g_reg[0x204 / 4] >> 16; if (!pitch || !cw || !ch) return;
-    uint32_t ax, ay, hs, vs; aa_of(&ax, &ay, &hs, &vs); cw *= ax; ch *= ay;
+    float ax, ay, hs, vs; aa_of(&ax, &ay, &hs, &vs); const uint32_t gw = cw, gh = ch; cw = rnd(cw * ax); ch = rnd(ch * ay);
     if (cw > 8192 || ch > 8192) return;
     Surf* rt = target_surface(off, pitch, sfmt, cw, ch, vs, hs); if (!rt) return;
     bool zbuf = ((sfmt >> 5) & 7) == 2;
@@ -1190,8 +1200,8 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (!zp || !zoff) zbuf = false;
     bool zt = zbuf && (g_reg[0xA74 / 4] & 1), zw = g_reg[0xA70 / 4] & 1, st = zbuf && (g_reg[0x328 / 4] & 1);
     Surf* ds = (zt || st) ? depth_surface(zoff, rt->w, rt->h, surf_vs(*rt), surf_hs(*rt)) : NULL;
-    const bool menu3d = off == 0x01980000 && !((sfmt >> 12) & 0xF) && cw / ax == g_dispw && ch / ay == g_disph;   // the 3D scene of the menus (My Page, showroom, garage): no anti-aliasing of its own
-    if (ds && zw && (uint64_t)ds->w * ds->h >= 1500000 && ds->w != ds->h) { g_scene_ds = ds; g_scene_ds_frame = g_frame; if (ntris > 20 && (((sfmt >> 12) & 0xF) == 3 || menu3d)) find_camera(); else g_cam.at = ~0u; }
+    const bool menu3d = off == 0x01980000 && !((sfmt >> 12) & 0xF) && gw == g_dispw && gh == g_disph;   // the 3D scene of the menus (My Page, showroom, garage): no anti-aliasing of its own
+    if (ds && zw && (uint64_t)surf_wi(*ds) * surf_hi(*ds) >= 1500000 && ds->w != ds->h) { g_scene_ds = ds; g_scene_ds_frame = g_frame; if (ntris > 20 && (((sfmt >> 12) & 0xF) == 3 || menu3d)) find_camera(); else g_cam.at = ~0u; }
 
     PSEntry* ps = get_ps(fp, nfp); if (!ps || !ps->ps || !g_drawvs || !g_drawvs->vs) return;
     if (g_dbg) {
@@ -1200,9 +1210,12 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         if ((k >= g_dbgr.lo && k <= g_dbgr.hi) || (g_dbgr.fp && key == g_dbgr.fp) || (g_dbgr.limit && k >= (int)g_dbgr.limit)) return;
     }
     { static int on = -1; if (on < 0) on = getenv("GT5P_PASSLOG") != NULL; static uint32_t lo = 1, lp, cnt; if (on) {   // debug: one line per run of draws into the same target
-        cnt++; uint32_t kfp = cw * ch > 200000 && ntris > 4 ? 0 : g_reg[0x8E4 / 4]; if (off != lo || kfp != lp) { char b[640]; int k = snprintf(b, sizeof b, "[PASS] draw %u rt %08x p%x fmt %x %ux%u (ax %u ay %u) z %08x tris %u fp %08x blend %u |", g_prof.draws, off, pitch, sfmt, cw, ch, ax, ay, zbuf ? zoff : 0, ntris, g_reg[0x8E4 / 4], g_reg[0x310 / 4] & 1);
+        cnt++; uint32_t kfp = cw * ch > 200000 && ntris > 4 ? 0 : g_reg[0x8E4 / 4]; if (off != lo || kfp != lp) { char b[640]; int k = snprintf(b, sizeof b, "[PASS] draw %u rt %08x p%x fmt %x %ux%u (ax %g ay %g) z %08x tris %u fp %08x blend %u |", g_prof.draws, off, pitch, sfmt, cw, ch, ax, ay, zbuf ? zoff : 0, ntris, g_reg[0x8E4 / 4], g_reg[0x310 / 4] & 1);
             for (int u = 0; u < 16; u++) if (ps->texmask >> u & 1) k += snprintf(b + k, sizeof b - k, " u%d %s%08x f%02x %ux%u", u, (g_tex[u][1] & 3) == 1 ? "L" : "M", g_tex[u][0], (g_tex[u][1] >> 8) & 255, g_tex[u][6] >> 16, g_tex[u][6] & 0xFFFF);
             b[k++] = '\n'; DWORD w; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), b, k, &w, NULL); lo = off; lp = kfp; cnt = 0; } } }
+    int tag = -2;   // object number for DLSS
+    if (((sfmt >> 12) & 0xF) == 3 && dl_on()) { dl_begin(ds, cw, ch); tag = dl_object(rt, ax, ay, ntris, nv, g_drawvs->key, ps->key); if (st && (g_reg[0x330 / 4] & 7) == 7) st = false; }
+    g_lod = tag >= 0 ? dl_opt() : 0;
     if (g_kc_dirty) { put(g_cbc, g_vconst, 512 * 16); g_kc_dirty = false; }
 
     // shader resources
@@ -1256,11 +1269,11 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         }
         if (ts && !((ft == 5 && surf_bpp(*ts) == 4) || (ft == 4 && surf_bpp(*ts) == 2))) { surf_readback(*ts); ts = NULL; }
         if (ts) {
-            if (ts != rt && (cw / ax) == g_dispw && (ch / ay) == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); grade_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
+            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
             if (ts == rt) {   // feedback: sample a copy
                 D3D11_TEXTURE2D_DESC d; ts->t->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
-            } else srv[u] = ts->srv;
+            } else srv[u] = dl_picture(*ts);
             S.tscale[u * 4] = (un ? 1.f : (float)w) / surf_wg(*ts); S.tscale[u * 4 + 1] = (un ? 1.f : (float)h) / surf_hg(*ts);
             { static const char* want = getenv("GT5P_TDBG"); static int nt; if (want && strtoul(want, NULL, 16) == g_reg[0x8E4 / 4] && nt++ < 8) logf_("[TDBG] vp %016llx u%d surf %08x %dx%d (tex %ux%u) ts==rt %d tscale %g %g\n", g_drawvs ? (unsigned long long)g_drawvs->key : 0ull, u, ts->off, ts->w, ts->h, w, h, ts == rt, S.tscale[u * 4], S.tscale[u * 4 + 1]); }
         } else {
@@ -1272,11 +1285,11 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
                 for (auto& c : g_surf) if (c.used && c.dirty && !c.depth && !surf_swz(c) && surf_vs(c) == surf_hs(c) && surf_bpp(c) == 4 && c.pitch == tp && toff > c.off && toff < c.off + surf_bytes(c) && (!best || c.stamp > best->stamp)) best = &c;
                 if (best) { Surf& s = *best;
                     uint32_t x0 = (toff - s.off) % tp / 4, y0 = (toff - s.off) / tp;
-                    const uint32_t k = surf_hs(s);   // drawn k times larger (car reflections)
+                    const float k = surf_hs(s);   // drawn k times larger (car reflections)
                     if ((x0 + w) * k <= s.w && (y0 + h) * k <= s.h) {
-                        D3D11_TEXTURE2D_DESC d; s.t->GetDesc(&d); d.Width = w * k; d.Height = h * k; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                        D3D11_TEXTURE2D_DESC d; s.t->GetDesc(&d); d.Width = rnd(w * k); d.Height = rnd(h * k); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                         if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) {
-                            D3D11_BOX bx = {x0 * k, y0 * k, 0, (x0 + w) * k, (y0 + h) * k, 1};
+                            D3D11_BOX bx = {rnd(x0 * k), rnd(y0 * k), 0, rnd(x0 * k) + d.Width, rnd(y0 * k) + d.Height, 1};
                             ctx->CopySubresourceRegion(tmp[ntmp], 0, 0, 0, 0, s.t, 0, &bx);
                             dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; in = &s;
                         }
@@ -1298,9 +1311,9 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     // alpha-to-coverage bit without multisampling (My Page tree cards: 0x1D7C = ffff0010, 1-sample target, no blend): one sample's
     // coverage is alpha >= 0.5. Without this the cards' transparent texels (rgb premultiplied to 0) wrote opaque black panels over the sky.
     else if (S.afunc == 7 && (g_reg[0x1D7C / 4] & 0x10) && !(g_reg[0x310 / 4] & 1) && !getenv("GT5P_NOA2C")) { S.afunc = 6; S.aref = 0.5f; }
-    S.pad3[2] = hs | vs << 8;
+    S.pad3[2] = rnd(hs * 48) | rnd(vs * 48) << 8;
     if (fogfix_on()) S.pad3[0] |= 1u << 31;
-    if (g_res >= 2 && scene0 && !nofix('r')) S.pad3[2] |= 1u << 16;   // the scene copy: see RESOLVE_SRC
+    if (g_res > 1 && scene0 && !nofix('r')) S.pad3[2] |= 1u << 16;   // the scene copy: see RESOLVE_SRC
     S.nodiff = !(g_reg[0x1FF4 / 4] & 1) && getenv("GT5P_NODIFF");   // experiment: COL0 = 1 when the VP does not output front diffuse (no visible effect, off)
     if (sl) T1 = ms_now();
     put(g_cbs, &S, sizeof S);
@@ -1309,6 +1322,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     { static const char* want = getenv("GT5P_KDUMP"); static int nk;   // debug: GT5P_KDUMP=05731581 logs that program's constants
       if (want && strtoul(want, NULL, 16) == g_reg[0x8E4 / 4] && nk++ < 8) for (int i = 0; i < nfp; i++) if (fp[i].has_k) logf_("[KDUMP] %08x K[%d] = %g %g %g %g\n", g_reg[0x8E4 / 4], i, fp[i].k[0], fp[i].k[1], fp[i].k[2], fp[i].k[3]); }
     float V[12]; memcpy(V, &g_reg[0xA20 / 4], 16); memcpy(V + 4, &g_reg[0xA30 / 4], 16); if (ps->paint && paint_on()) V[7] = -12345; V[8] = (float)rt->w; V[9] = (float)rt->h; V[10] = (float)ax; V[11] = (float)ay;
+    if (tag >= 0) { V[0] += DL.jx / ax; V[1] += DL.jy / ay; }
     put(g_cbv, V, sizeof V);
 
     const uint32_t vst = vstride_of(g_drawvs->attrmask); uint32_t vbytes = nv * vst, ibytes = ntris * 12;
@@ -1334,13 +1348,13 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
       static const char* nf = getenv("GT5P_NOFIX"); if (nf && strchr(nf, 'b')) bf[0] = bf[1] = bf[2] = bf[3] = 1;
       ID3D11BlendState* bs = blend_state(g_reg[0x324 / 4] != 0, surf_bpp(*rt) == 2);
       if (all || bs != B.bs || memcmp(bf, B.bf, 16)) { rctx->OMSetBlendState(bs, bf, 0xFFFFFFFF); B.bs = bs; memcpy(B.bf, bf, 16); } }
-    { ID3D11DepthStencilState* q = ds_state(zt && ds, zw, st && ds); UINT ref = g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF; if (all || q != B.dss || ref != B.sref) { rctx->OMSetDepthStencilState(q, ref); B.dss = q; B.sref = ref; } }
+    { ID3D11DepthStencilState* q = ds_state(zt && ds, zw, st && ds, tag >= 0 && zt && zw && ds && !st && !(g_reg[0x310 / 4] & 1)); UINT ref = tag >= 0 && !st ? (UINT)tag : g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF; if (all || q != B.dss || ref != B.sref) { rctx->OMSetDepthStencilState(q, ref); B.dss = q; B.sref = ref; } }
     { ID3D11RasterizerState* q = rs_state(); if (all || q != B.rs) { rctx->RSSetState(q); B.rs = q; } }
     if (all || B.vw != (float)rt->w || B.vh != (float)rt->h) { D3D11_VIEWPORT vp = {0, 0, (float)rt->w, (float)rt->h, 0, 1}; rctx->RSSetViewports(1, &vp); B.vw = vp.Width; B.vh = vp.Height; }
     D3D11_RECT sr = {0, 0, (LONG)cw, (LONG)ch};
     uint32_t sc = g_reg[0x8C0 / 4], sd = g_reg[0x8C4 / 4];
     if (sc || sd) {
-        LONG sx = (sc & 0xFFFF) * ax, sw = (sc >> 16) * ax, sy = (sd & 0xFFFF) * ay, sh = (sd >> 16) * ay;
+        LONG sx = rnd((sc & 0xFFFF) * ax), sw = rnd(((sc & 0xFFFF) + (sc >> 16)) * ax) - sx, sy = rnd((sd & 0xFFFF) * ay), sh = rnd(((sd & 0xFFFF) + (sd >> 16)) * ay) - sy;
         if (sr.left < sx) sr.left = sx; if (sr.top < sy) sr.top = sy; if (sr.right > sx + sw) sr.right = sx + sw; if (sr.bottom > sy + sh) sr.bottom = sy + sh;
     }
     if (all || memcmp(&sr, &B.sr, sizeof sr)) { rctx->RSSetScissorRects(1, &sr); B.sr = sr; }
@@ -1370,15 +1384,15 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
 static void r_clear(uint32_t mask) {
     uint32_t sfmt = g_reg[0x208 / 4], pitch = g_reg[0x20C / 4] & 0xFFFFFF, off = g_reg[0x210 / 4] & 0x0FFFFFFF;
     uint32_t cw = g_reg[0x200 / 4] >> 16, ch = g_reg[0x204 / 4] >> 16; if (!cw || !ch) return;
-    uint32_t ax, ay, hs, vs; aa_of(&ax, &ay, &hs, &vs);
-    uint32_t cx = (g_reg[0x1D98 / 4] & 0xFFFF) * ax, cwid = (g_reg[0x1D98 / 4] >> 16) * ax, cy = (g_reg[0x1D9C / 4] & 0xFFFF) * ay, chei = (g_reg[0x1D9C / 4] >> 16) * ay;
-    cw *= ax; ch *= ay;
+    float ax, ay, hs, vs; aa_of(&ax, &ay, &hs, &vs); auto lo16 = [](uint32_t r, float k) { return rnd((r & 0xFFFF) * k); }; auto len16 = [](uint32_t r, float k) { return rnd(((r & 0xFFFF) + (r >> 16)) * k) - rnd((r & 0xFFFF) * k); };
+    uint32_t cx = lo16(g_reg[0x1D98 / 4], ax), cwid = len16(g_reg[0x1D98 / 4], ax), cy = lo16(g_reg[0x1D9C / 4], ay), chei = len16(g_reg[0x1D9C / 4], ay);
+    cw = rnd(cw * ax); ch = rnd(ch * ay);
     if (cw > 8192 || ch > 8192) return;
     if (!cwid || !chei) { cx = cy = 0; cwid = cw; chei = ch; }
     {   // clears are limited by the scissor (the race masks its mirror with a scissored depth clear to 0)
         uint32_t sh = g_reg[0x8C0 / 4], sv = g_reg[0x8C4 / 4];
         if (sh >> 16 && sv >> 16) {
-            uint32_t x0 = (sh & 0xFFFF) * ax, x1 = x0 + (sh >> 16) * ax, y0 = (sv & 0xFFFF) * ay, y1 = y0 + (sv >> 16) * ay, ex = cx + cwid, ey = cy + chei;
+            uint32_t x0 = lo16(sh, ax), x1 = x0 + len16(sh, ax), y0 = lo16(sv, ay), y1 = y0 + len16(sv, ay), ex = cx + cwid, ey = cy + chei;
             if (x0 > cx) cx = x0; if (y0 > cy) cy = y0; if (x1 < ex) ex = x1; if (y1 < ey) ey = y1;
             if (ex <= cx || ey <= cy) return;
             cwid = ex - cx; chei = ey - cy;
@@ -1439,7 +1453,7 @@ static void r_flip(uint32_t off) {
         if (P.sc && (quiet() || nodump)) {} else if (g_async) surf_readback_async(s); else surf_readback(s);   // direct present: guest memory is only needed for debug dumps (gpu_sync fetches it on demand)
          pres_flip(s, g_dispw, g_disph, surf_vs(s), surf_hs(s)); } break; }
     { static const char* fd = getenv("GT5P_FULLDUMP"); if (fd) for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { pres_dump(s.t, fd); break; } }   // debug: full-resolution picture as .bmp
-    g_frame++; tp_tick(); vram_tick();
+    g_frame++; tp_tick(); vram_tick(); { static bool was; bool now = dl_on(); if (now != was || d_drop_later) { was = now; d_drop_later = false; DL.frame = DL.began = 0; d_drop_surfaces(); } } dl_reflex_tick();
     g_prof.frames++;
     static uint64_t last; uint64_t now = qpc(); LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
     if (now - last > (uint64_t)fq.QuadPart * 2) {

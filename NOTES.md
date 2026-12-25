@@ -883,3 +883,18 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - Way B, own netcode: each game sends its car's position, speed and wheels, and the other shows it in place of a computer car. Independent of the old server. Not known: where a car's state lives in memory; collisions would only be rough.
 - Finding each other over the internet, both ways: a code to copy and paste or a very small meeting server, then hole punching (libjuice, MPL-2.0, does this and relays). About one home connection in five needs a relay (measured in 2006, probably different today). A virtual LAN program would do for a first test.
 - Order: A with two games on one PC, decide after that. Every player needs their own copy of the game.
+
+## (au) 1440p picture, DLSS / DLAA, Reflex (2026-12-25)
+
+- **Picture size is a fraction now** (`--res=1`, `1440`, `1800`, `2` or `2160`): g_res is a float, surfaces keep float scales hs / vs, `surf_wi / surf_hi` give the guest size back. Compare sizes in guest units, never in real pixels. The saved frames stay identical at res=1 and 2.
+- **DLSS through NVIDIA's Streamline 2.14.16** (dlss.inc, `--dlss=1..4`, `--reflex=1..2`), D3D11, MinGW, headers only. Works where the scene is composited, after ray tracing and grading, before the instruments; replaces ssx / ssy / fxaa while it is on.
+- **Exact motion without touching the shaders:** the game keeps object -> clip in vertex constants 0-3. Every different matrix gets a number that is written into the stencil buffer (unused in this pass). At the end each object is paired with itself in the picture before
+  (same program and draw sizes, nearest to where it was heading); one full-screen pass turns depth + number into motion. 80 to 225 objects per picture. The mirror is a second camera and is matched by itself. Check: the picture before, moved by it, differs from the next one by 1.3 instead of 3.0.
+- The shift per picture (jitter) is added to the viewport offset; DLSS wants the same sign as the shift. Against a sharp reference: right sign 11.1, others 11.8 to 13.8 (one scene, the people in it move, so a weak margin).
+- Textures are read sharper while DLSS runs (mip bias -0.6 DLAA to -1.5 performance), otherwise grass and tarmac look soft.
+- Streamline pitfalls: the plugin path must be absolute; Present has to go through its wrapped swapchain or "presentCommon() was not observed"; Present and evaluation on two threads need a lock; no downloads at run time (flags).
+- The speed guard steps DLSS from DLAA towards performance when the card is too slow.
+- Graphics card load, London, 60 fps, nothing else running: 4K with double-size scene 54 %, 1440p with double-height scene 40 %, 1440p DLAA 38 %, 1440p quality 36 %, 4K quality 55 %. The game's main thread still sets the speed at a race start: DLSS does not help there.
+- The DLLs are under NVIDIA's own licence and stay out of the repository.
+- London start, release settings (1440p, DLAA, Reflex, ray tracing), another program using about a core: 60 on the open road, 44 to 56 with all cars close together, worst second 34. Frozen crowd: DLSS on 43.8, off 46.1, single readings 35 to 48, so no clear difference.
+- An ini line `key=1` arrives as plain `--key`. dlss and reflex first accepted only `--key=1`, so they worked in every test and stayed off in the release. Always finish with one run on the release folder's own ini and read the log.

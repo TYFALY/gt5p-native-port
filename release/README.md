@@ -69,7 +69,9 @@ The file explains every setting. The picture ones:
 
 | Setting | Default | What it does |
 |---|---|---|
-| `res` | 2 | 2 = the game is drawn at 3840x2160 and scaled to the window, 1 = 1920x1080 |
+| `res` | 1440 | size of the picture, best the size of your screen: 1 = 1920x1080, 1440 = 2560x1440, 2 = 3840x2160 (4K) |
+| `dlss` | 1 | NVIDIA DLSS for the race scene: 1 = DLAA (best picture), 2 = quality, 3 = balanced, 4 = performance, 0 = off. RTX cards, needs the files below; replaces `ssx`, `ssy` and `fxaa` in races while it is on |
+| `reflex` | 1 | NVIDIA Reflex, less delay between controller and picture: 1 = on, 2 = boost, 0 = off. Needs the same files |
 | `ssx` | 2 | width of the 3D scene: 2 = 5120 columns, 1 = 2560 columns (faster) |
 | `ssy` | 2 | height of the 3D scene: 4 = twice as many lines, smoothest, needs a fast card |
 | `speedguard`, `vramguard` | 1, 1 | the game turns dxr off and lowers ssy, ssx and texup by itself when the graphics card is too slow or its memory is full |
@@ -88,6 +90,16 @@ The file explains every setting. The picture ones:
 | `fogfix` | 1 | coloured, shaded grandstand crowds (the fog factor the PS3 hands to shader programs) |
 | `crowdres` | 4 | size of the picture the crowd figures are drawn from (1 = PS3 size, up to 4) |
 | `debug` | 1 | F1 menu and the local pipe for `tools/gt5.py`; 0 turns both off |
+
+### DLSS and Reflex: files from NVIDIA
+
+NVIDIA's files are not part of this project. Without them the game runs as usual, with DLSS and Reflex off. To add them:
+
+1. Download `streamline-sdk-v2.14.16.zip` from the releases of [NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline/releases).
+2. Make a folder `dlss` next to `gt5p.exe`.
+3. Copy these from the zip's `bin/x64` into it: `sl.interposer.dll`, `sl.common.dll`, `sl.dlss.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlss.dll`, `NvLowLatencyVk.dll`.
+
+`game.log` then says `[DLSS] ready`.
 
 On a weak graphics card, start with `ssx=1`, `res=1`, `texup=0` and `rtgi=0`.
 Also: `fullscreen`, `vsync`, `scale` (window size as a multiple of 1280x720), `audio` (part of an output device name; game.log lists the devices on

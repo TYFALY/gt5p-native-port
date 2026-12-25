@@ -119,7 +119,7 @@ static bool dxr_apply(Surf& scene);
 static void rt_apply(Surf& scene) {
     if (dxr_apply(scene)) return;   // hardware ray tracing (dxr.inc)
     if (RT.frame == g_frame || !rt_init() || !g_scene_ds || g_scene_ds_frame != g_frame || g_cam.frame != g_frame || !g_scene_ds->used || !g_scene_ds->zsrv || g_scene_ds->w != scene.w || g_scene_ds->h != scene.h) return;
-    RT.frame = g_frame; Surf& z = *g_scene_ds; uint32_t w = (scene.w / surf_hs(scene) + 1) / 2, h = (scene.h + 1) / 2;
+    RT.frame = g_frame; Surf& z = *g_scene_ds; uint32_t w = (rnd(scene.w / surf_hs(scene)) + 1) / 2, h = (scene.h + 1) / 2;
     while (h > 1200) h = (h + 1) / 2;   // supersampled scene: trace at about half the output resolution, not half the scene's
     if (RT.w != w || RT.h != h || !RT.t[0]) {
         for (int i = 0; i < 6; i++) { if (RT.rtv[i]) RT.rtv[i]->Release(); if (RT.srv[i]) RT.srv[i]->Release(); if (RT.t[i]) RT.t[i]->Release(); RT.rtv[i] = NULL; RT.srv[i] = NULL; RT.t[i] = NULL;

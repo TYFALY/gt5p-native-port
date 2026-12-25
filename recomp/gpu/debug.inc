@@ -18,7 +18,7 @@ static void d_drop_surfaces() { for (auto& s : g_surf) if (s.used) { if (!s.dept
 static void d_drop_textures() { for (auto& e : g_tc) { if (e.srv) tex_drop(&e); e.decoded = 0; } }
 struct DOpt { const char *name, *label; double lo, hi, step; double (*get)(); void (*set)(double); };
 static const DOpt D_OPT[] = {
-    {"res", "Picture resolution (2 = 4K)", 1, 2, 1, [] { return (double)g_res; }, [](double v) { g_res = (uint32_t)v; d_drop_surfaces(); }},
+    {"res", "Picture lines (2160 = 4K)", 1, 2160, 360, [] { return (double)rnd(g_res * 1080); }, [](double v) { g_res = res_opt(v); d_drop_surfaces(); }},
     {"ssx", "3D scene width x", 1, 2, 1, [] { return (double)g_ssx; }, [](double v) { g_ssx = (uint32_t)v; d_drop_surfaces(); }},
     {"ssy", "3D scene height x", 2, 4, 2, [] { return (double)g_ssy; }, [](double v) { g_ssy = v >= 3 ? 4 : 2; d_drop_surfaces(); }},
     {"texup", "Sharper textures", 0, 1, 1, [] { return (double)(TU.on > 0); }, [](double v) { TU.on = v > 0; d_drop_textures(); }},
@@ -33,6 +33,9 @@ static const DOpt D_OPT[] = {
     {"grade", "Colour, glow and haze", 0, 2, 0.25, [] { return (double)grade_str(); }, [](double v) { GR.parsed = true; GR.str = (float)v; }},
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
     {"crowdres", "Crowd sharpness (1-4)", 1, 4, 1, [] { return (double)crowdres(); }, [](double v) { g_crowdres = (int)v; d_drop_surfaces(); }},
+    {"dlss", "NVIDIA DLSS (1 DLAA, 2 quality, 3 balanced, 4 fast)", 0, 4, 1, [] { return (double)dl_opt(); }, [](double v) { DL.opt = (int)v; d_drop_later = true; }},
+    {"dlssview", "  show the motion", 0, 2, 1, [] { return (double)DL.view; }, [](double v) { DL.view = (int)v; }},
+    {"reflex", "NVIDIA Reflex (2 = boost)", 0, 2, 1, [] { return (double)dl_reflex(); }, [](double v) { DL.rfx = (int)v; }},
     {"fxaa", "Edge smoothing (FXAA)", 0, 1, 1, [] { return (double)P.aa; }, [](double v) { P.aa = v > 0; }},
     {"texpack", "Replacement textures", 0, 1, 1, [] { return (double)(tp_on() > 0); }, [](double v) { tp_on(); TP.on = v > 0; d_drop_textures(); }},
     {"upscale", "Sharpened window scaling", 0, 1, 1, [] { return (double)P.up; }, [](double v) { P.up = v > 0; }},
@@ -49,9 +52,9 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"dlss", "dlss"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
-        char v[64]; snprintf(v, sizeof v, "%s=%g", k[1], vr_want(o.name, o.get())); size_t n = strlen(k[1]), i = 0; bool done = false;
+        char v[64]; double w = vr_want(o.name, o.get()); if (!strcmp(o.name, "res")) w = w == 1080 ? 1 : w == 2160 ? 2 : w; snprintf(v, sizeof v, "%s=%g", k[1], w); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }
         if (!done) { if (!t.empty() && t.back() != '\n') t += "\r\n"; t += v; t += "\r\n"; } }
     FILE* f = fopen(p, "wb"); if (!f) return "error: cannot write gt5p.ini\n"; fwrite(t.data(), 1, t.size(), f); fclose(f); return std::string("saved to ") + p + "\n";
@@ -117,7 +120,7 @@ static void d_exec(const std::string& line, std::string& o) {
     if (a.empty()) return; const std::string& c = a[0]; auto hx = [&](size_t i) { return (uint32_t)(i < a.size() ? strtoull(a[i].c_str(), NULL, 16) : 0); }; auto num = [&](size_t i, int d) { return i < a.size() ? atoi(a[i].c_str()) : d; };
     if (c == "help") o += D_HELP;
     else if (c == "status") {
-        dadd(o, "pid %u\nflips %u\nfps %.1f\npaused %u\nspeed %u\ndraws %u\nwindow %ux%u\npicture %ux%u\nmenu %d\nlocks %zu\ntexup_mb %u\ntexpack %u replaced\nshaders %d pixel, %d vertex\n", (unsigned)GetCurrentProcessId(), g_dbg->flips, D.fps, g_dbg->frozen, g_dbg->speed, g_dbgr.last, P.scw, P.sch, g_dispw * g_res, g_disph * g_res, D.open, D.locks.size(), (unsigned)(TU.bytes >> 20), (unsigned)TP.n, g_nps, g_nvse);
+        dadd(o, "pid %u\nflips %u\nfps %.1f\npaused %u\nspeed %u\ndraws %u\nwindow %ux%u\npicture %ux%u\nmenu %d\nlocks %zu\ntexup_mb %u\ntexpack %u replaced\nshaders %d pixel, %d vertex\n", (unsigned)GetCurrentProcessId(), g_dbg->flips, D.fps, g_dbg->frozen, g_dbg->speed, g_dbgr.last, P.scw, P.sch, rnd(g_dispw * g_res), rnd(g_disph * g_res), D.open, D.locks.size(), (unsigned)(TU.bytes >> 20), (unsigned)TP.n, g_nps, g_nvse);
         if (g_cam.frame + 2 >= g_frame && g_frame > 2) dadd(o, "camera fov %.1f deg vertical\n", 2 * atan(g_cam.ty) * 57.29578); else o += "camera none (2D screen)\n"; }
     else if (c == "pause") { g_dbg->step = 0; g_dbg->paused = 1; for (int i = 0; i < 100 && !g_dbg->frozen; i++) Sleep(5); dadd(o, g_dbg->frozen ? "paused at flip %u\n" : "will pause at the next frame (now flip %u)\n", g_dbg->flips); }
     else if (c == "resume") { g_dbg->paused = 0; o += "running\n"; }
@@ -156,7 +159,7 @@ static void d_exec(const std::string& line, std::string& o) {
         if (!g_dbg->trace) g_dbg->trace = (GtDbg::Tr*)VirtualAlloc(NULL, sizeof(GtDbg::Tr) * TR_N, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         g_dbg->trace_n = 0; g_dbg->trace_on = 1; Sleep(a.size() > 2 ? atoi(a[2].c_str()) : 200); g_dbg->trace_on = 0; Sleep(20); uint32_t n = g_dbg->trace_n < TR_N ? g_dbg->trace_n : TR_N;
         FILE* f = fopen(a[1].c_str(), "wb"); if (!f) o = "error: cannot write\n"; else { fwrite(g_dbg->trace, sizeof(GtDbg::Tr), n, f); fclose(f); dadd(o, "%u events in %s\n", n, a[1].c_str()); } }
-    else if (c == "targets") d_job(o, [](std::string& q) { for (auto& s : g_surf) if (s.used) dadd(q, "%08X %s %ux%u scale %ux%u fmt %04X%s\n", s.off, s.depth ? "depth " : "colour", s.w, s.h, surf_hs(s), surf_vs(s), s.sfmt & 0xFFFF, s.dirty ? " live" : ""); });
+    else if (c == "targets") d_job(o, [](std::string& q) { for (auto& s : g_surf) if (s.used) dadd(q, "%08X %s %ux%u scale %gx%g fmt %04X%s\n", s.off, s.depth ? "depth " : "colour", s.w, s.h, surf_hs(s), surf_vs(s), s.sfmt & 0xFFFF, s.dirty ? " live" : ""); });
     else if (c == "target" && a.size() > 2) { uint32_t off = hx(1); std::string f = a[2]; d_job(o, [off, f](std::string& q) { for (auto& s : g_surf) if (s.used && !s.depth && s.off == off && s.t) { pres_dump(s.t, f.c_str()); dadd(q, "saved %s\n", f.c_str()); return; } q += "error: no such colour target\n"; }); }
     else if (c == "tex" && a.size() > 2) { int k = num(1, -1); std::string f = a[2]; d_job(o, [k, f](std::string& q) { int i = 0; for (auto& e : g_tc) if (i++ == k && e.srv) { pres_dump(e.t, f.c_str()); dadd(q, "saved %s\n", f.c_str()); return; } q += "error: no such texture\n"; }); }
     else if (c == "hits") { uint32_t N = (0x00F40000u - 0x10000u) >> 2; if (a.size() > 1 && a[1] == "dump" && a.size() > 2) { uint32_t* h = *g_dbg->hits; FILE* f = h ? fopen(a[2].c_str(), "wb") : NULL; if (!f) { o += "error: 'hits on' first\n"; return; } fwrite(h, 4, N, f); fclose(f); o += "saved\n"; }
@@ -220,7 +223,7 @@ static void dbg_keys() {
 // RSX thread, once per flip and ~60 times a second while paused
 static void dbg_tick(bool flip) {
     if (!g_dbg) return;
-    static bool first; if (!first) { first = true; rt_parse(); ssao_parse(); texup_parse(); tp_on(); shadowcmp_on(); fogfix_on(); crowdres(); shadowres(); cuberes(); paint_str(); grade_str(); if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL; }   // options that are otherwise read at first use: the menu shows and saves them
+    static bool first; if (!first) { first = true; rt_parse(); ssao_parse(); texup_parse(); tp_on(); shadowcmp_on(); fogfix_on(); crowdres(); shadowres(); cuberes(); paint_str(); grade_str(); dl_opt(); dl_reflex(); if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL; }   // options that are otherwise read at first use: the menu shows and saves them
     if (flip) { static uint64_t t0; static uint32_t n; uint64_t t = qpc(); LARGE_INTEGER f; QueryPerformanceFrequency(&f); n++; if (t - t0 > (uint64_t)f.QuadPart / 2) { if (t0) D.fps = (float)(n * (double)f.QuadPart / (t - t0)); t0 = t; n = 0; }
         if (g_dbgr.n) { g_dbgr.last = g_dbgr.n; g_dbgr.n = 0; if (g_dbgr.rec) g_dbgr.rec--; } }   // some screens flip twice per drawn frame
     dbg_keys(); std::vector<std::shared_ptr<DJob>> j; EnterCriticalSection(&D.cs); j.swap(D.jobs); for (auto& l : D.locks) d_wr(l.ea, l.v.data(), l.v.size()); LeaveCriticalSection(&D.cs);

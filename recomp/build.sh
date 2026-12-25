@@ -68,6 +68,6 @@ COMMON="build/runtime.obj build/gcm.obj build/fs.obj build/kernel.obj build/spur
 [ -f build/gt5p.exe ] && mv build/gt5p.exe "build/gt5p.exe.old$$" || true; [ -f build/gt5p_gpu.dll ] && mv build/gt5p_gpu.dll "build/gt5p_gpu.dll.old$$" || true   # a running game keeps its (renamed) files, so a build never waits for it
 "$LLD" $LDF -map:build/gt5p.map -out:build/gt5p.exe build/boot.obj $COMMON
 [ ! -f build/leaf_list.obj ] || "$LLD" $LDF -out:build/find_libc.exe build/find_libc.obj build/leaf_list.obj $COMMON
-PATH="/c/msys64/mingw64/bin:$PATH" g++ -O2 -march=x86-64-v3 -shared -static -s gpu/gpu.cpp -o build/gt5p_gpu.dll -ld3d11 -ld3dcompiler_47 -ldxgi -lwinmm -lgdi32
+PATH="/c/msys64/mingw64/bin:$PATH" g++ -O2 -march=x86-64-v3 -shared -static -s -I../thirdparty/streamline/include gpu/gpu.cpp -o build/gt5p_gpu.dll -ld3d11 -ld3dcompiler_47 -ldxgi -lwinmm -lgdi32
 echo built build/gt5p.exe build/find_libc.exe
 rm -f build/gt5p.exe.old* build/gt5p_gpu.dll.old* 2>/dev/null || true   # those of closed games

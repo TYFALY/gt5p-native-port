@@ -4,16 +4,17 @@
 #include <dxgi1_4.h>
 // Speed guard (off with --speedguard=0): when the card itself holds the game under 50 pictures a second for 2 s (each picture waits > 3 ms for it), the scene goes
 // first loses the hardware ray tracing (--dxr), then goes from 4x to 2x height, then (res=2) from 5120 to 2560 columns, each time half the pixels. F8 still saves the values the user chose (vr_want).
-static struct { int on = -1; int sp = -1, slow; uint32_t f0; uint64_t t0; int ssy0, ssx0, rt0; bool tu0, tp0; IDXGIAdapter3* a; uint64_t next, use, share; int over, steps; } VR;
-static double vr_want(const char* n, double v) { if (VR.rt0 && !strcmp(n, "dxr") && v == 0) return VR.rt0; if (VR.ssy0 && !strcmp(n, "ssy") && v == 2) return VR.ssy0; if (VR.ssx0 && !strcmp(n, "ssx") && v == 1) return VR.ssx0; if (VR.tu0 && !strcmp(n, "texup")) return 1; if (VR.tp0 && !strcmp(n, "texpack")) return 1; return v; }
+static struct { int on = -1; int sp = -1, slow; uint32_t f0; uint64_t t0; int ssy0, ssx0, rt0, dl0; bool tu0, tp0; IDXGIAdapter3* a; uint64_t next, use, share; int over, steps; } VR;
+static double vr_want(const char* n, double v) { if (VR.rt0 && !strcmp(n, "dxr") && v == 0) return VR.rt0; if (VR.dl0 && !strcmp(n, "dlss") && v > VR.dl0) return VR.dl0; if (VR.ssy0 && !strcmp(n, "ssy") && v == 2) return VR.ssy0; if (VR.ssx0 && !strcmp(n, "ssx") && v == 1) return VR.ssx0; if (VR.tu0 && !strcmp(n, "texup")) return 1; if (VR.tp0 && !strcmp(n, "texpack")) return 1; return v; }
 static void speed_tick() {
     if (VR.sp < 0) VR.sp = !strstr(opts(), "--speedguard=0") && !strstr(opts(), "--nospeedguard") && !strstr(opts(), "--replay=");
-    if (!VR.sp || (x_quality() == 0 && g_ssy <= 2 && (g_ssx <= 1 || g_res < 2))) { g_rowwait = 0; return; }
+    if (!VR.sp || (x_quality() == 0 && (dl_on() ? dl_opt() >= 4 : g_ssy <= 2 && (g_ssx <= 1 || g_res <= 1)))) { g_rowwait = 0; return; }
     LARGE_INTEGER fq; QueryPerformanceFrequency(&fq); uint64_t now = qpc(), dt = now - VR.t0; if (dt < (uint64_t)fq.QuadPart / 3) return;
     uint32_t n = g_frame - VR.f0; double ms = 1000.0 * dt / fq.QuadPart, per = n ? ms / n : 0, wait = n ? 1000.0 * g_rowwait / fq.QuadPart / n : 0; VR.t0 = now; VR.f0 = g_frame; g_rowwait = 0;
     if (ms > 1000 || per < 20 || per > 900 || wait < 3) { if (VR.slow > 0) VR.slow = 0; else if (VR.slow < 0) VR.slow++; return; }   // loading pauses do not count
     if (++VR.slow < 6) return;
     if (x_quality() > 0) { VR.slow = -9; VR.rt0 = X.qual; X.qual = 0; logf_("[SPEED] %.0f ms per picture, %.0f ms of it waiting for the graphics card: hardware ray tracing off\n", per, wait); return; }
+    if (dl_on()) { VR.slow = -9; if (!VR.dl0) VR.dl0 = DL.opt; DL.opt++; d_drop_later = true; logf_("[SPEED] %.0f ms per picture, %.0f ms of it waiting for the graphics card: DLSS step %d\n", per, wait, DL.opt); return; }
     bool hi = g_ssy > 2; VR.slow = -9; if (hi) { VR.ssy0 = g_ssy; g_ssy = 2; } else { VR.ssx0 = g_ssx; g_ssx = 1; }   // 5 s until the next step
     d_drop_surfaces(); logf_("[SPEED] %.0f ms per picture, %.0f ms of it waiting for the graphics card: 3D scene at half the %s\n", per, wait, hi ? "height" : "width");
 }

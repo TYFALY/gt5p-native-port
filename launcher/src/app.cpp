@@ -46,7 +46,7 @@ static std::vector<Hit> hits;
 struct Opt { const char* key; const wchar_t* label; const wchar_t* help; std::vector<std::pair<const char*, const wchar_t*>> values; const char* def; };
 #define ONOFF {{"0", L"Off"}, {"1", L"On"}}
 static const Opt OPTS[] = {
-    {"res", L"Resolution", L"Size the game is drawn at", {{"1", L"1080p"}, {"2", L"4K"}}, "1"},
+    {"res", L"Resolution", L"Size the game is drawn at", {{"1", L"1080p"}, {"1440", L"1440p"}, {"2", L"4K"}}, "1"},
     {"ssx", L"Scene width", L"Double: smoother poles and signs", {{"1", L"Normal"}, {"2", L"Double"}}, "1"},
     {"ssy", L"Scene height", L"Quadruple needs a fast card", {{"2", L"Double"}, {"4", L"Quadruple"}}, "2"},
     {"texup", L"Sharper textures", L"Roads and walls, up to 1.8 GB", ONOFF, "0"},
@@ -67,6 +67,8 @@ static const Opt OPTS[] = {
     {"carpaint", L"Clear-coat paint", L"Glossy lacquer, metal flakes", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"grade", L"Colour and glow", L"Richer look with light haze", {{"0", L"Original"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"motionblur", L"Motion blur", L"Speed streaks, sharp gauges", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
+    {"dlss", L"NVIDIA DLSS", L"RTX cards; needs files, see README", {{"0", L"Off"}, {"1", L"DLAA (best)"}, {"2", L"Quality"}, {"3", L"Balanced"}, {"4", L"Performance"}}, "0"},
+    {"reflex", L"NVIDIA Reflex", L"Quicker controls, same files", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Boost"}}, "0"},
     {"padicons", L"Button symbols", L"On-screen confirm prompt", {{"auto", L"Automatic"}, {"ps", L"PlayStation"}, {"xbox", L"Xbox"}, {"switch", L"Switch"}, {"keyboard", L"Keyboard"}}, "auto"},
 };
 static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 8;   // presets cover the first eight

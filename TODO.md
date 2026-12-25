@@ -44,7 +44,8 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 19. Soft renderer: constant blend colour (0x8001..0x8004, register 0x31C).
 - [x] 26. Motion blur (NOTES as).
 - [x] 27. Clear-coat car paint with metal flakes (NOTES at).
-- [ ] 29. DLSS / DLAA, Reflex, Ray Reconstruction: needs NVIDIA's kit (Streamline, 276 MB) and exact motion vectors from the vertex programs. TAA as the fallback for other cards.
+- [x] 29. DLSS / DLAA, Reflex, 1440p picture (NOTES au).
+- [ ] 33. Ray Reconstruction (needs the noisy ray tracing signal, normals and roughness per pixel); TAA as the fallback for cards without DLSS.
 - [ ] 30. Depth of field in replays, sun rays, lens flare.
 - [ ] 31. Online between two PCs: first experiment = two games on one PC with the game's own host / join code (NOTES at).
 - [ ] 28. One driver crash while saving a test frame after a long pause (NOTES as); not reproduced.

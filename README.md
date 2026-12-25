@@ -45,7 +45,8 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 
 ## Better than you remember it
 
-- **4K picture** with smoother edges.
+- **1080p, 1440p or 4K picture** with smoother edges.
+- **NVIDIA DLSS and DLAA** (optional, RTX cards): calm, clean edges on fences, signs and cars, for less work than drawing the scene at double size. **Reflex** shortens the way from your controller to the screen. You add NVIDIA's files yourself, [here is how](release/README.md#dlss-and-reflex-files-from-nvidia).
 - **AI-upscaled textures** (optional): roads, grass, walls, adverts, cars and the baked track shadows at up to four times the size. You make the pack yourself, [see below](#sharper-textures).
 - **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds a picture between every two, so a 60 fps race shows about 120 on a fast screen.
 - **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
@@ -105,6 +106,8 @@ sh build.sh                    # full build, ~35 s on 12 cores
 sh build.sh --skip-gen         # runtime-only rebuild
 sh ../launcher/build.sh        # the launcher; put it next to gt5p.exe
 ```
+
+For DLSS, unpack NVIDIA's Streamline kit to `thirdparty/streamline` before you build. Without it everything else still builds.
 
 **Toolchain:** LLVM `clang` and `lld-link`, plus MinGW-w64 `g++` (MSYS2) for the renderer DLL. No MSVC and no Windows SDK are needed. Controls, `gt5p.ini` settings and run
 instructions are in [release/README.md](release/README.md).
@@ -182,7 +185,7 @@ a constant colour that the renderer ignored. Four lines of code fixed every lamp
 | Runtime and syscalls | **Done.** Threads, mutex/cond/semaphore/event queue/timer, 4 GB guest address space |
 | Library HLE | **Done** for the offline game: 433 imports, filesystem from the ISO, saves, sysutil, pad, audio |
 | SPU | **Done.** All 21 SPU images lifted statically, 0 interpreted blocks in a race |
-| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 4K picture, enlarged textures, hardware ray tracing (screen-space version for other cards), 4096 shadow map, colour stage, frame generation |
+| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 1080p to 4K picture, DLSS / DLAA, enlarged textures, hardware ray tracing (screen-space version for other cards), 4096 shadow map, colour stage, frame generation |
 | Audio | **Done.** WASAPI, under 1% silent blocks in a race |
 | Input | Xbox pads and keyboard work. PlayStation and Switch Pro support is new and still needs testing on real pads |
 | Online / PSN | Stubbed. The game reports "not signed in" and returns to the menu |

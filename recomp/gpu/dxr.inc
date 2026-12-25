@@ -199,7 +199,7 @@ static bool dxr_apply(Surf& scene) {
     if (!x_on()) return false;
     if (X.dead || X.frame != g_frame || X.rt != &scene || !X.ds || !X.ds->used || !X.ds->zsrv || g_cam.frame != g_frame || X.nv < 300) return true;
     X.dead = true; RT.frame = g_frame;   // one time per frame
-    uint32_t w = g_dispw * g_res / 2, h = g_disph * g_res / 2; if (h < 720) { w = g_dispw * 3 / 4; h = g_disph * 3 / 4; } else if (x_quality() == 1) { w = w * 3 / 4; h = h * 3 / 4; }
+    uint32_t w = rnd(g_dispw * g_res) / 2, h = rnd(g_disph * g_res) / 2; if (h < 720) { w = g_dispw * 3 / 4; h = g_disph * 3 / 4; } else if (x_quality() == 1) { w = w * 3 / 4; h = h * 3 / 4; }
     { static int sc = -1; if (sc < 0) { const char* e = getenv("GT5P_DXRH"); sc = e ? atoi(e) : 0; } if (sc) { w = g_dispw * sc / g_disph; h = sc; } }
     X.menu = ((scene.sfmt >> 12) & 0xF) == 0; if (X.menu) memset(X.mir, 0, 16); else memcpy(X.mir, g_mirror, 16);   // menus have no mirror (their half-size first pass looks like one)
     if (!rt_init() || !x_textures(w, h)) return false;

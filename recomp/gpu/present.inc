@@ -157,8 +157,8 @@ static void pres_free_src() {
     }
     if (P.mvSrv) P.mvSrv->Release(); if (P.mvRtv) P.mvRtv->Release(); if (P.mv) P.mv->Release(); P.mvSrv = NULL; P.mvRtv = NULL; P.mv = NULL;
 }
-static bool pres_make_src(uint32_t w, uint32_t h, uint32_t hs, uint32_t vs) {
-    pres_free_src(); P.sw = w; P.sh = h; P.lw = (w / hs + 1) / 2; P.lh = (h / vs + 1) / 2; P.bw = (P.lw + 7) / 8; P.bh = (P.lh + 7) / 8; P.prevValid = false;
+static bool pres_make_src(uint32_t w, uint32_t h, float hs, float vs) {
+    pres_free_src(); P.sw = w; P.sh = h; P.lw = (rnd(w / hs) + 1) / 2; P.lh = (rnd(h / vs) + 1) / 2; P.bw = (P.lw + 7) / 8; P.bh = (P.lh + 7) / 8; P.prevValid = false;
     D3D11_TEXTURE2D_DESC d; memset(&d, 0, sizeof d);
     d.MipLevels = 1; d.ArraySize = 1; d.SampleDesc.Count = 1;
     for (int i = 0; i < 2; i++) {
@@ -182,7 +182,7 @@ static void pres_present_tex(ID3D11Texture2D* t) {
     if (P.sc && SUCCEEDED(P.sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) {
         ctx->CopyResource(bb, t); bb->Release();
         // vsync (ini / F9, window.cpp): without the tearing flag the desktop shows whole frames only, the newest one, and Present does not block
-        P.sc->Present(0, (P.scflags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && GetPropA(P.hwnd, "gt5p_novsync") ? DXGI_PRESENT_ALLOW_TEARING : 0);
+        dl_present_lock(true); dl_swapchain(P.sc)->Present(0, (P.scflags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && GetPropA(P.hwnd, "gt5p_novsync") ? DXGI_PRESENT_ALLOW_TEARING : 0); dl_present_lock(false);
     }
     LeaveCriticalSection(&P.cs);
 }
@@ -216,7 +216,7 @@ static bool pres_init() {
     const char* cl = opts();
     { const char* q = strstr(cl, "--framegen"); P.fg = !q ? 0 : q[10] == '=' ? atoi(q + 11) : 1; if (P.fg < 0) P.fg = 0; if (P.fg > NGEN) P.fg = NGEN; }
     P.up = strstr(cl, "--upscale") && !strstr(cl, "--upscale=0"); P.aa = strstr(cl, "--fxaa") && !strstr(cl, "--fxaa=0");
-    if (!P.fg && !P.up && !P.aa && mblur_str() <= 0 && !strstr(cl, "--dxpresent") && g_res < 2 && !g_dbg) return false;
+    if (!P.fg && !P.up && !P.aa && mblur_str() <= 0 && !strstr(cl, "--dxpresent") && g_res <= 1 && !g_dbg) return false;
     P.hwnd = own_window(); if (!P.hwnd) { P.tried = false; return false; }   // window thread not up yet: retry at the next flip
     { const char* d = strstr(cl, "--fgdump="); P.dumpAt = d ? atoi(d + 9) : 0; }
     ID3D11Multithread* mt = NULL; if (SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11Multithread), (void**)&mt))) { mt->SetMultithreadProtected(TRUE); mt->Release(); }
@@ -267,15 +267,15 @@ static void pres_dump(ID3D11Texture2D* t, const char* name) {
     st->Release();
 }
 // called from gpu_flip with the display surface texture; dw x dh is the display size in guest rows, vs the surface's vertical supersampling
-static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, uint32_t vs, uint32_t hs) {
+static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
     if (!P.tried && !pres_init()) { if (P.tried) P.tried = true; return; }
     if (!P.sc || !dw || !dh || !s.t) return;
-    uint32_t sw = dw * hs < s.w ? dw * hs : s.w, sh = dh * vs < s.h ? dh * vs : s.h;
+    uint32_t sw = rnd(dw * hs), sh = rnd(dh * vs); if (sw > s.w) sw = s.w; if (sh > s.h) sh = s.h;
     RECT rc; GetClientRect(P.hwnd, &rc); uint32_t cw = rc.right, ch = rc.bottom; if (!cw || !ch) return;
     if (cw != P.scw || ch != P.sch) {      // window resized: wait for the presenter to drain, then rebuild the swapchain buffers and slots
         for (int i = 0; i < 200; i++) { EnterCriticalSection(&P.cs); bool idle = !P.qn; for (int k = 0; k < NSLOT; k++) if (P.slot[k].busy) idle = false; if (idle) break; LeaveCriticalSection(&P.cs); Sleep(1); }
         pres_free_slots();
-        if (SUCCEEDED(P.sc->ResizeBuffers(0, cw, ch, DXGI_FORMAT_UNKNOWN, P.scflags))) { P.scw = cw; P.sch = ch; pres_make_slots(cw, ch); }
+        if (SUCCEEDED(dl_swapchain(P.sc)->ResizeBuffers(0, cw, ch, DXGI_FORMAT_UNKNOWN, P.scflags))) { P.scw = cw; P.sch = ch; pres_make_slots(cw, ch); }
         LeaveCriticalSection(&P.cs);
         if (!P.slot[0].tC) return;
     }
@@ -289,7 +289,7 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, uint32_t vs, uint32_t h
     int slot = -1; EnterCriticalSection(&P.cs); for (int i = 0; i < NSLOT; i++) if (!P.slot[i].busy) { slot = i; break; } LeaveCriticalSection(&P.cs);
     if (slot < 0) { P.dropped++; P.prevValid = false; ctx->CopySubresourceRegion(P.color[cur], 0, 0, 0, 0, s.t, 0, &box); return; }
     bool fg = P.fg && P.prevValid && P.ema > 0.004 && P.ema < 0.05 && dt > 0.002 && dt < 0.08;
-    float cbv[8] = {(float)P.lw, (float)P.lh, (float)P.bw, (float)P.bh, (float)sw, (float)sh, (float)((P.up ? 1 : 0) | (P.aa ? 2 : 0)), 0.6f};
+    float cbv[8] = {(float)P.lw, (float)P.lh, (float)P.bw, (float)P.bh, (float)sw, (float)sh, (float)((P.up ? 1 : 0) | (P.aa && !dl_active() ? 2 : 0)), 0.6f};
     c->UpdateSubresource(P.cb, 0, NULL, cbv, 0, 0);
     c->CopySubresourceRegion(P.color[cur], 0, 0, 0, 0, s.t, 0, &box);
     auto setup = [&] {
