@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/img/hero.jpg" width="100%" alt="A pack of cars at Suzuka, running in the port at 4K">
+<img src="docs/img/hero.jpg" width="100%" alt="A Nissan GT-R leads a Viper past the hotel and the crowd at Eiger Nordwand, running in the port at 4K">
 
 # Gran Turismo 5 Prologue, on your PC
 
@@ -28,12 +28,22 @@ All **72 cars** and **6 tracks** are there, along with Arcade, Time Trial, Drift
 
 Every picture here was taken in the port, not on a PS3. Click a large one to see it at 3840 x 2160.
 
-<img src="docs/img/suzuka.jpg" width="100%" alt="Citroen C4 at Suzuka">
+<img src="docs/img/suzuka.jpg" width="100%" alt="The grid under the Suzuka Circuit bridge">
+
+<div align="center"><sub>On the grid at Suzuka</sub></div>
+
+<br>
+
+<img src="docs/img/cockpit.jpg" width="100%" alt="Cockpit view with the driver's hands on the wheel">
+
+<div align="center"><sub>The cockpit view</sub></div>
+
+<br>
 
 | | |
 |:---:|:---:|
-| <img src="docs/img/london.jpg" alt="Ferrari F2007 in London"> | <img src="docs/img/mypage.jpg" alt="My Page in the main menu"> |
-| Ferrari F2007 in London | My Page |
+| <img src="docs/img/london.jpg" alt="Ferrari F40 in London"> | <img src="docs/img/mypage.jpg" alt="My Page in the main menu"> |
+| Ferrari F40 in London | My Page |
 
 <img src="docs/img/tracks.jpg" width="100%" alt="High Speed Ring, Eiger Nordwand, London, Suzuka, Daytona and Fuji">
 
@@ -48,7 +58,7 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 - **1080p, 1440p or 4K picture** with smoother edges.
 - **NVIDIA DLSS and DLAA** (optional, RTX cards): calm, clean edges on fences, signs and cars, for less work than drawing the scene at double size. **Reflex** shortens the way from your controller to the screen. You add NVIDIA's files yourself, [here is how](release/README.md#dlss-and-reflex-files-from-nvidia).
 - **AI-upscaled textures** (optional): roads, grass, walls, adverts, cars and the baked track shadows at up to four times the size. You make the pack yourself, [see below](#sharper-textures).
-- **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds pictures between the real ones, so a 60 fps race shows about 120 or 180 on a fast screen. The counter shows both rates: green is what reaches your screen, yellow is the game itself.
+- **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds pictures between the real ones, so a 60 fps race shows about 120 or 180 on a fast screen. The counter shows both rates: green is what reaches your screen, yellow is the game itself. Gauges, text and menus come from the real picture, so they stay sharp.
 - **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
 - **Sharp sun shadows.** The shadow map has 16 times the detail of the original.
 - **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
@@ -72,12 +82,12 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 
 ### How fast is it?
 
-Measured on a Ryzen 5 7500F and an RTX 5060 Ti at the full 4K settings:
+Measured on a Ryzen 5 7500F and an RTX 5060 Ti at 1440p, with DLSS, full ray tracing and one generated picture for every real one:
 
 | | Game speed | On screen with frame generation |
 |---|:---:|:---:|
 | Open road, a few cars in view | 60 fps | about 120 |
-| London, all 12 cars close together at the start | about 58 fps on average, with short dips | about 116 |
+| London, all 12 cars close together at the start | about 59 fps on average, with short dips | about 118 |
 
 The game itself tops out at 60, just as it did on the console. With that cap lifted for a test, the crowded London scene runs at 82 with the new picture, or 68 with ray tracing on top.
 If your card cannot keep up, the game turns ray tracing off by itself.

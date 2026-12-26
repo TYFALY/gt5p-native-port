@@ -943,3 +943,35 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
   display queue is larger and is asked with DO_NOT_WAIT: Daytona about 51 to 56. London starts vary too much to show it (old 42 and 50, new 44, 48 and 53). What is left is the driver working inside Present with the context locked ("[FG] ... Present x ms each");
   the cure would be a second D3D11 device for the display, with shared textures and a shared fence.
 - Dust on asphalt at Daytona: the yellow line counted as soil. Strong yellow without green no longer does.
+
+## (ax) 2026-12-26: the trail behind the car, the loading logo, a display device of its own, new README photos
+
+**The trail behind your own car was DLSS, not frame generation.** It was in the real pictures too: a second, faint rear bumper on the dark road, shifted by exactly one picture of road movement.
+Road that the car has just uncovered points back to where the bumper was. DLSS notices that in bright places and not in dark ones. The bias hint (`kBufferTypeBiasCurrentColorHint`) does nothing with the current models.
+What works (dlss.inc, `hidden()`): keep the depth of the picture before, compare it with the distance this point HAD then (move() returns it), nearest of 9 points 2 pixels apart because smoothed edges reach further than the depth,
+and give DLSS a motion that points out of the picture there (own texture `DL_md`; frame generation and motion blur keep the true motion `DL.mv`, whose z is now that old distance). `knob 9 4` = off, for comparing.
+
+**Generated pictures (ps_fx).** The old picture counts only where the same surface was there, now with the exact old distance (7 % instead of 25 %). Background next to a car must MOVE like the background, not only be far away.
+Instruments are taken apart exactly from two pictures (`hud()`). Left over: a small tear in the own shadow at the bottom left. Letting the shadow rule (`keep`) work across strong contrast cures it but breaks white road markings and lettering: do not.
+
+**Loading logo and menus:** no generated pictures there any more (no exact motion = no guess). They flickered between a guess and the real picture.
+
+**Display device (OFF by default, `--twodevices`):** London with framegen=1 lost 1 to 2 fps with it (old 59.1 and 59.3, new with it 56.3 and 57.1, without it 58.1; after the early exits below 59.2). Daytona with framegen=2: 54 to 59 without, 59 to 60 with it (one run each).
+ps_fx needs early exits: an offset that moves like the one already found is skipped, the 9-point averages only run where something moves. That was worth about 1 to 2 fps.
+How it works: the swap chain has its own D3D11 device (shared textures and fences), so Present no longer holds the lock of the game's context. Streamline then missed its Present call: `pres_tidy()` presents an 8x8 windowless chain once per picture.
+Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before 3 to 14.
+
+**A shader that does not compile** in present.inc crashed the game at the second flip. Now it falls back to the plain display and the log has `[FG] name: error`.
+
+**Tools:** `tools/film.py N folder` = every picture that goes to the screen, one after another (red corner = generated). `tools/photo.py OUT "london|1378"` = 4K photos without instruments (`knob 9 5` + fgshot -> fg_b.bmp).
+`fgshot` files: fg_i generated, fg_r real, fg_i1 with `knob 9 3` = which rule was used. Camera button: the first press after the start is often lost and views go round; recognise the chase view from the picture, do not count.
+
+**Later the same day: specks, hollow digits and cut road markings in generated pictures** (all in present.inc, seen with `tools/film.py` at 120 mph, compared with `fgshot`)
+- Dark specks beside trees, stands and stripes: the "uncovered place" search ran wherever near and far lay side by side, even when both moved alike, and fetched colours from up to 24 pixels away. It now needs at least 2.5 pixels of difference in motion.
+- Hollow gauge digits over white road markings: `hud()` took everything lighter than the scene for solid. A soft edge is now a mix of the digit's colour and the dial behind it (lightest and darkest place around it).
+- White lines ended above the bottom edge: `alien()` took the road for the own car, because the road moves less towards the horizon. Only a much slower or sideways motion counts now.
+- A thin line across the lower road: the sky sliver at the bottom (TODO 32) reaches 10 of 1440 rows, the limit was 8. Now 1.2 % (0.988), and motion blur does not read those rows.
+- `gt5.py shot` does not contain the F1 menu or the counter; `film` does.
+- `tools/photo.py` releases the throttle before it leaves a race (it hung there). Fuji is `new_fisco`.
+- A car whose shaders were never built shows up without bodywork for some seconds (Ford GT at Daytona, TODO 36). After a photo tour merge the shader packs.
+- Speed, London, user settings, one run each: new 59.0 and 51.6, version before these fixes 40.1 in between: single runs swing with whatever else the PC does, so compare in turns.

@@ -35,8 +35,8 @@ static const DOpt D_OPT[] = {
     {"dust", "Dust behind cars (needs DLSS)", 0, 2, 0.25, [] { return (double)dust_str(); }, [](double v) { AIR.dust = (float)v; }},
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
     {"crowdres", "Crowd sharpness (1-4)", 1, 4, 1, [] { return (double)crowdres(); }, [](double v) { g_crowdres = (int)v; d_drop_surfaces(); }},
-    {"dlss", "NVIDIA DLSS (1 DLAA, 2 quality, 3 balanced, 4 fast)", 0, 4, 1, [] { return (double)dl_opt(); }, [](double v) { DL.opt = (int)v; d_drop_later = true; }},
-    {"fgflow", "  generated pictures: guess the motion (test)", 0, 1, 1, [] { return (double)g_nofx; }, [](double v) { g_nofx = v > 0; }},
+    {"dlss", "NVIDIA DLSS (1 DLAA, 2 quality - 4 fast)", 0, 4, 1, [] { return (double)dl_opt(); }, [](double v) { DL.opt = (int)v; d_drop_later = true; }},
+    {"fgflow", "  guess the motion (test)", 0, 1, 1, [] { return (double)g_nofx; }, [](double v) { g_nofx = v > 0; }},
     {"dlssview", "  show the motion", 0, 2, 1, [] { return (double)DL.view; }, [](double v) { DL.view = (int)v; }},
     {"reflex", "NVIDIA Reflex (2 = boost)", 0, 2, 1, [] { return (double)dl_reflex(); }, [](double v) { DL.rfx = (int)v; }},
     {"fxaa", "Edge smoothing (FXAA)", 0, 1, 1, [] { return (double)P.aa; }, [](double v) { P.aa = v > 0; }},
@@ -143,6 +143,13 @@ static void d_exec(const std::string& line, std::string& o) {
     else if (c == "shot" && a.size() > 1) { std::string f = a[1]; bool win = a.size() > 2; d_job(o, [f, win](std::string& q) {
         if (win) { if (!P.sc) { q += "error: no swapchain\n"; return; } pres_dump(P.slot[P.lastslot].tC, f.c_str()); } else { if (!D.disp || !D.disp->t) { q += "error: no picture yet\n"; return; } pres_dump(D.disp->t, f.c_str()); } dadd(q, "saved %s\n", f.c_str()); }); }
     else if (c == "fgshot") { d_job(o, [](std::string&) { P.dumpNow = true; }); for (int i = 0; i < 400 && P.dumpNow; i++) Sleep(5); o += P.dumpNow ? "error: no generated pictures\n" : "fg_i.bmp (generated) fg_r.bmp (real) in the game's folder\n"; }
+    else if (c == "film") {   // film N [folder]: raw BGRA/RGBA files, tools/film.py makes the contact sheet
+        int n = num(1, 60); if (n > 240) n = 240; std::string dir = a.size() > 2 ? line.substr(line.find(a[2])) : "."; FM.n = 0; FM.want = n; for (int i = 0; i < 4000 && FM.n < FM.want; i++) Sleep(5); n = FM.n; FM.want = 0; Sleep(30);
+        std::string idx; for (int i = 0; i < n; i++) { char nm[32]; snprintf(nm, sizeof nm, "/film%03d.raw", i); const std::string fn = dir + nm; ID3D11Texture2D* t = FM.t[i]; const int g = FM.gen[i]; const double at = FM.at[i] - FM.at[0];
+            { D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(ctx->Map(t, 0, D3D11_MAP_READ, 0, &m))) { std::vector<uint8_t> b((size_t)d.Width * d.Height * 4); for (uint32_t y = 0; y < d.Height; y++) memcpy(&b[(size_t)y * d.Width * 4], (uint8_t*)m.pData + (size_t)y * m.RowPitch, d.Width * 4); ctx->Unmap(t, 0);
+                FILE* f = fopen(fn.c_str(), "wb"); if (f) { fwrite(b.data(), 1, b.size(), f); fclose(f); } dadd(idx, "%d %d %.4f %u %u\n", i, g, at, d.Width, d.Height); } }
+            t->Release(); FM.t[i] = NULL; }
+        FILE* f = fopen((dir + "/film.txt").c_str(), "wb"); if (f) { fwrite(idx.data(), 1, idx.size(), f); fclose(f); } dadd(o, "%d pictures\n", n); }
     else if (c == "save") o += d_save();
     else if (c == "capture") { g_dbg->capture = 1; o += "the next frame is written to the game's folder as frameNNNN.cap (~500 MB)\n"; }
     else if (c == "read" && a.size() > 2) { uint32_t ea = hx(1), n = (uint32_t)strtoul(a[2].c_str(), NULL, 0); if (n > 1u << 20) n = 1u << 20; std::vector<uint8_t> b(n); if (!d_rd(ea, b.data(), n)) { o += "error: not mapped\n"; return; }

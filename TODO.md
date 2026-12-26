@@ -50,5 +50,6 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 31. Online between two PCs: first experiment = two games on one PC with the game's own host / join code (NOTES at).
 - [ ] 28. One driver crash while saving a test frame after a long pause (NOTES as): probably fixed by the context lock (NOTES aw), not seen since.
 - [ ] 32. The bottom 2 to 4 lines of the picture show the top of the picture in races (NOTES at).
-- [ ] 34. A second D3D11 device for the display, so that frame generation no longer slows the game (NOTES aw).
+- [x] 34. A second D3D11 device for the display: built (`--twodevices`), off by default because London was slower with it (NOTES ax).
+- [ ] 36. A car or track effect seen for the first time is missing until its shader is built (a Ford GT without bodywork for a few seconds at Daytona). Ship or prebuild a fuller shader list.
 - [ ] 35. Daytona: about half of the big textures still come late in the first seconds (NOTES aw).
