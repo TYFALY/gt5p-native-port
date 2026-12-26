@@ -65,6 +65,7 @@ static const Opt OPTS[] = {
     {"upscale", L"Sharp scaling", L"Sharper fit to your window", ONOFF, "0"},
     {"shadowcmp", L"Sun shadows", L"Sunlit road and real shadows", ONOFF, "1"},
     {"framegen", L"Frame generation", L"Extra pictures, a little delay", {{"0", L"Off"}, {"1", L"2x"}, {"2", L"3x"}, {"3", L"4x"}}, "0"},
+    {"maxfps", L"Race frame rate", L"Above 60 needs a faster screen", {{"60", L"60"}, {"1", L"Match screen"}, {"100", L"100"}, {"120", L"120"}, {"200", L"200"}}, "1"},
     {"fullscreen", L"Fullscreen", L"Alt+Enter switches in game", ONOFF, "0"},
     {"vsync", L"V-sync", L"No tearing", ONOFF, "1"},
     {"scale", L"Window size", L"When not fullscreen", {{"", L"Fit screen"}, {"1.0", L"720p"}, {"1.5", L"1080p"}, {"2", L"1440p"}}, ""},
@@ -73,11 +74,14 @@ static const Opt OPTS[] = {
     {"dxr", L"Hardware ray tracing", L"Reflections; needs an RTX-class card", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"High"}, {"3", L"Maximum"}}, "0"},
     {"texpack", L"Upscaled textures", L"Needs texpack.pak, see README", ONOFF, "1"},
     {"shadowres", L"Shadow detail", L"Sharpness of sun shadows", {{"1", L"PS3"}, {"2", L"2x"}, {"4", L"4x"}}, "4"},
+    {"shadowsoft", L"Soft shadows", L"Blurrier further from the object", {{"0", L"Off"}, {"1.5", L"Normal"}, {"2", L"Strong"}}, "1.5"},
     {"cuberes", L"Reflection detail", L"Paint, glass and chrome", {{"1", L"PS3"}, {"2", L"2x"}, {"4", L"4x"}}, "4"},
     {"carpaint", L"Clear-coat paint", L"Glossy lacquer, metal flakes", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"grade", L"Colour and glow", L"Richer colours and a soft glow", {{"0", L"Original"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"flare", L"Lens flare", L"While you look at the sun", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"motionblur", L"Motion blur", L"Speed streaks, sharp gauges", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
+    {"sharpen", L"Sharpening", L"Crisper picture after DLSS", {{"0", L"Off"}, {"0.6", L"Normal"}, {"1", L"Strong"}}, "0.6"},
+    {"dof", L"Background blur", L"In replays, like a TV camera", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"dlss", L"NVIDIA DLSS", L"RTX cards; needs files, see README", {{"0", L"Off"}, {"1", L"DLAA (best)"}, {"2", L"Quality"}, {"3", L"Balanced"}, {"4", L"Performance"}}, "0"},
     {"reflex", L"NVIDIA Reflex", L"Quicker controls, same files", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Boost"}}, "0"},
     {"padicons", L"Button symbols", L"On-screen confirm prompt", {{"auto", L"Automatic"}, {"ps", L"PlayStation"}, {"xbox", L"Xbox"}, {"switch", L"Switch"}, {"keyboard", L"Keyboard"}}, "auto"},
@@ -86,8 +90,8 @@ static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 8;   // prese
 static const wchar_t* PRESET_NAME[] = {L"Low", L"Medium", L"High", L"Ultra"};
 // which settings each section of the menu lists, top to bottom
 static const std::vector<const char*> SECTION_KEYS[3] = {
-    {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "framegen", "speedguard"},
-    {"rtgi", "dxr", "shadowcmp", "shadowres", "cuberes", "carpaint", "texup", "texpack", "grade", "flare", "motionblur"},
+    {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "framegen", "speedguard"},
+    {"rtgi", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texup", "texpack", "grade", "flare", "motionblur", "dof"},
     {"padicons", "reflex", "fps"}};
 static int opt_index(const char* key) { for (int i = 0; i < NOPT; i++) if (!strcmp(OPTS[i].key, key)) return i; return -1; }
 static const char* PRESET[4][NPRESET_KEYS] = {

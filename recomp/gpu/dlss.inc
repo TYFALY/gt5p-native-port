@@ -143,7 +143,9 @@ static void dl_who() {   // log: how the objects of this picture were paired (kn
 }
 #include "post.inc"
 static int DL_model = -1;   // --aimodel: 0 = NVIDIA's choice, 10-13 = model J, K, L, M (L and M: sharper, less ghosting; L is the slower one)
+static bool DL_fast;   // set by the speed guard: model K, 1.3 ms a picture cheaper than M, but leaves small specks along the back of moving cars
 static int dl_model() { if (DL_model < 0) { DL_model = (int)opt_real("--aimodel", 0, 0, 13); if (DL_model && DL_model < 10) DL_model = 0; } return DL_model; }
+static int dl_preset() { return dl_model() ? dl_model() : DL.outh > 1440 ? 0 : DL_fast ? 11 : 13; }
 static void DL_fresh(int id) { DL_cb[771 + (id >> 2)][id & 3] = 0.6f; }
 // The finished scene, before the game copies it into its picture. Returns what to copy instead, NULL = the scene itself.
 static ID3D11ShaderResourceView* dl_apply(Surf& scene) {
@@ -160,8 +162,8 @@ static ID3D11ShaderResourceView* dl_apply(Surf& scene) {
     if (DL.view == 1) { vp.Width = (float)DL.outw; vp.Height = (float)DL.outh; ctx->OMSetRenderTargets(1, &DL.ortv, NULL); ctx->RSSetViewports(1, &vp); ctx->PSSetShader(DL.psv, NULL, 0); ctx->Draw(3, 0); ctx->ClearState(); return DL.osrv; }
     ctx->ClearState();
     { static int nl; if (nl < 40 && (nl < 6 || g_frame % 300 == 0)) { nl++; logf_("[DLSS] objects %d, paired %d, new %d, too many %d, camera %d mirror %d%s\n", DL.n[DL.cur], DL.matched, DL.fresh, DL.over, DL.camok[0], DL.camok[1], reset ? ", start" : ""); } }
-    using namespace sl; ViewportHandle vh(0); static int so = -1, sm = -1; static uint32_t sw, sh; if (so != DL.opt || sm != dl_model() || sw != DL.outw || sh != DL.outh) { DLSSOptions o; static const DLSSMode M[5] = {DLSSMode::eOff, DLSSMode::eDLAA, DLSSMode::eMaxQuality, DLSSMode::eBalanced, DLSSMode::eMaxPerformance}; o.mode = M[DL.opt]; o.outputWidth = DL.outw; o.outputHeight = DL.outh; o.colorBuffersHDR = Boolean::eFalse; o.dlaaPreset = o.qualityPreset = o.balancedPreset = o.performancePreset = (DLSSPreset)(dl_model() ? dl_model() : DL.outh <= 1440 ? 13 : 0);   // auto: model M leaves less behind moving cars; 0.3 ms more than NVIDIA's choice at 1440p, but 4 ms at 4K
-         slDLSSSetOptions_(vh, o); sm = dl_model(); so = DL.opt; sw = DL.outw; sh = DL.outh; }
+    using namespace sl; ViewportHandle vh(0); static int so = -1, sm = -1; static uint32_t sw, sh; if (so != DL.opt || sm != dl_preset() || sw != DL.outw || sh != DL.outh) { DLSSOptions o; static const DLSSMode M[5] = {DLSSMode::eOff, DLSSMode::eDLAA, DLSSMode::eMaxQuality, DLSSMode::eBalanced, DLSSMode::eMaxPerformance}; o.mode = M[DL.opt]; o.outputWidth = DL.outw; o.outputHeight = DL.outh; o.colorBuffersHDR = Boolean::eFalse; o.dlaaPreset = o.qualityPreset = o.balancedPreset = o.performancePreset = (DLSSPreset)dl_preset();   // auto: model M leaves less behind moving cars; 0.3 ms more than NVIDIA's choice at 1440p, but 4 ms at 4K
+         slDLSSSetOptions_(vh, o); sm = dl_preset(); so = DL.opt; sw = DL.outw; sh = DL.outh; }
     uint32_t fi = (uint32_t)g_frame; FrameToken* tk = NULL; if (slGetNewFrameToken_(tk, &fi) != Result::eOk || !tk) return NULL;
     Constants c; const float A = g_cam.A, B = g_cam.B; auto set = [](float4x4& m, float a, float b, float d, float e, float f, float g) { m[0] = {a, 0, 0, 0}; m[1] = {0, b, 0, 0}; m[2] = {0, 0, d, e}; m[3] = {0, 0, f, g}; };
     set(c.cameraViewToClip, 1 / g_cam.tx, 1 / g_cam.ty, A, 1, B, 0); set(c.clipToCameraView, g_cam.tx, g_cam.ty, 0, 1 / B, 1, -A / B); set(c.clipToLensClip, 1, 1, 1, 0, 0, 1); set(c.clipToPrevClip, 1, 1, 1, 0, 0, 1); set(c.prevClipToClip, 1, 1, 1, 0, 0, 1);

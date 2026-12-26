@@ -74,12 +74,13 @@ The file explains every setting. The picture ones:
 | `reflex` | 0 | NVIDIA Reflex, less delay between controller and picture, but slower in crowded races: 1 = on, 2 = boost, 0 = off. Needs the same files |
 | `ssx` | 2 | width of the 3D scene: 2 = 5120 columns, 1 = 2560 columns (faster) |
 | `ssy` | 2 | height of the 3D scene: 4 = twice as many lines, smoothest, needs a fast card |
-| `speedguard`, `vramguard` | 1, 1 | the game turns dxr off and lowers ssy, ssx and texup by itself when the graphics card is too slow or its memory is full |
+| `speedguard`, `vramguard` | 1, 1 | the game turns dxr down, picks a faster DLSS model and later lowers ssy, ssx and texup by itself when the graphics card is too slow or its memory is full |
 | `texup` | 1 | road, wall and decal textures enlarged 2x along their edges (up to 1.8 GB of video memory) |
 | `rtgi` | 1 | screen-space ray-traced ambient light, 0 to 3 |
 | `fxaa` | 1 | edge smoothing |
 | `dxr` | 1 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
-| `framegen` | 2 | 1 to 3 generated pictures between two real ones (1 = up to 120 per second, 2 = 180, 3 = 240; never more than your screen shows). The counter shows both: green = on the screen, yellow = the game itself, 60 at most. Needs a screen above 60 Hz, adds a little delay |
+| `maxfps` | 1 | frame rate limit in races: 1 = automatic (suits your screen and `framegen`, 120 at most), or 60, 75, 100, 120, 125, 150, 200. Car speed and lap times stay the same. Menus keep 60 |
+| `framegen` | 2 | 1 to 3 generated pictures between two real ones, never more than your screen shows. The counter shows both: green = on the screen, yellow = the game itself. Needs a screen above 60 Hz, adds a little delay |
 | `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
 | `texpack` | 1 | sharper textures from `texpack.pak`, if you have made one |
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |

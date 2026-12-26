@@ -70,7 +70,7 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 - **1080p, 1440p or 4K picture** with smoother edges.
 - **NVIDIA DLSS and DLAA** (optional, RTX cards): calm, clean edges on fences, signs and cars, for less work than drawing the scene at double size. **Reflex** shortens the way from your controller to the screen. You add NVIDIA's files yourself, [here is how](release/README.md#dlss-and-reflex-files-from-nvidia).
 - **AI-upscaled textures** (optional): roads, grass, walls, adverts, cars and the baked track shadows at up to four times the size. You make the pack yourself, [see below](#sharper-textures).
-- **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds pictures between the real ones, so a 60 fps race shows about 120 or 180 on a fast screen. The counter shows both rates: green is what reaches your screen, yellow is the game itself. Gauges, text and menus come from the real picture, so they stay sharp.
+- **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds pictures between the real ones, so a 100 fps race shows about 200 on a fast screen. The counter shows both rates: green is what reaches your screen, yellow is the game itself. Gauges, text and menus come from the real picture, so they stay sharp.
 - **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
 - **Natural sun shadows.** The shadow map has 16 times the detail of the original. A shadow is crisp where a car touches the road and gets softer further away.
 - **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
@@ -95,14 +95,15 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 
 ### How fast is it?
 
-Measured on a Ryzen 5 7500F and an RTX 5060 Ti at 1440p, with DLSS, full ray tracing and one generated picture for every real one:
+Measured on a Ryzen 5 7500F and an RTX 5060 Ti at 1440p, with DLSS, ray tracing and one generated picture for every real one. In busy scenes the game lowered the ray tracing by one step and picked a faster DLSS model by itself:
 
 | | Game speed | On screen with frame generation |
 |---|:---:|:---:|
-| Open road, a few cars in view | 60 fps | about 120 |
-| London, all 12 cars close together at the start | about 59 fps on average, with short dips | about 118 |
+| London, once the race is moving | about 100 fps | about 200 |
+| Suzuka, first half minute of driving | 72 to 98 fps | about 145 to 195 |
+| The camera flight before a start, all cars in view | 45 to 60 fps, with short dips | about 90 to 120 |
 
-The game itself tops out at 60, just as it did on the console. With that cap lifted for a test, the crowded London scene runs at 82 with the new picture, or 68 with ray tracing on top.
+The console version stops at 60. Here races can go further: `maxfps=1` matches your screen, and you can also pick a number such as 100, 120 or 200. Car speed, steering and the race clock keep their real pace. Menus stay at 60.
 If your card cannot keep up, the game turns ray tracing off by itself.
 Frame generation adds a little delay; turn it off with `framegen=0`.
 

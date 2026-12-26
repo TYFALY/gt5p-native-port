@@ -492,11 +492,13 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
 // needs one is skipped for a frame or two instead of stalling the whole game ~85 ms per new shader.
 #include "shpack.inc"
 struct CJob { char* src; size_t n; char target[8]; uint64_t h; void* volatile* slot; ID3DBlob* code; bool stand; };   // code: already compiled (from the pack), only the driver has to take it
+static CJob g_soft[1024]; static volatile long g_sh, g_st; static HANDLE g_ssem;   // soft shadow programs: nobody waits for them (their hard-edged form is drawn meanwhile), and they are built only while no sunlit scene is on the screen (menus, loading). In a race even one idle-priority thread cost 5-8 fps, four normal ones 14 (Daytona 59 -> 46)
+static volatile ULONGLONG g_sun_ms;   // when a draw last read the sun's shadow map
 static CJob g_jobs[2048]; static volatile long g_jh, g_jt; static CRITICAL_SECTION g_jcs; static HANDLE g_jsem;
-static DWORD WINAPI compile_worker(void*) {
+static DWORD WINAPI compile_worker(void* soft) {
     for (;;) {
-        WaitForSingleObject(g_jsem, INFINITE);
-        EnterCriticalSection(&g_jcs); CJob j = g_jobs[g_jh++ & 2047]; LeaveCriticalSection(&g_jcs);
+        WaitForSingleObject(soft ? g_ssem : g_jsem, INFINITE); if (soft) while (GetTickCount64() - g_sun_ms < 1500) Sleep(100);
+        EnterCriticalSection(&g_jcs); CJob j = soft ? g_soft[g_sh++ & 1023] : g_jobs[g_jh++ & 2047]; LeaveCriticalSection(&g_jcs);
         ID3DBlob *code = NULL, *err = NULL; void* sh = NULL;
         code = j.code;
         if (code || SUCCEEDED(D3DCompile(j.src, j.n, NULL, NULL, NULL, "main", j.target, D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err))) {
@@ -539,6 +541,7 @@ static void warm_start() {
 static void r_async(int on) {
     if (on && !g_jsem) { InitializeCriticalSection(&g_jcs); g_jsem = CreateSemaphoreA(NULL, 0, 1 << 20, NULL);
         SYSTEM_INFO si; GetSystemInfo(&si); for (int i = 0; i < (si.dwNumberOfProcessors >= 8 ? 4 : 2); i++) { HANDLE t = CreateThread(NULL, 0, compile_worker, NULL, 0, NULL); if (t) CloseHandle(t); } }   // normal priority: below-normal starved behind spinning game threads on 4 cores (black picture)
+    if (on && !g_ssem) { g_ssem = CreateSemaphoreA(NULL, 0, 1 << 20, NULL); for (int i = 0; i < 4; i++) { HANDLE t = CreateThread(NULL, 0, compile_worker, (void*)1, CREATE_SUSPENDED, NULL); if (t) { SetThreadPriority(t, THREAD_PRIORITY_LOWEST); ResumeThread(t); CloseHandle(t); } } }
     g_async = on != 0; if (on) warm_start();
 }
 static bool job_put(const char* src, size_t n, const char* target, uint64_t h, void* volatile* slot, ID3DBlob* code, bool stand = false) {   // pixel shaders come from the renderer thread, vertex shaders from the RSX thread
@@ -557,12 +560,14 @@ static void job_wait(void* volatile* slot, char kind) {
 }
 // A program that reads the shadow map, built for the first time with the soft shadow: until it is ready (up to seconds) its old form with the hard edge stands in, if the pack has that one.
 // Without this whole roads and cars were missing at the first race. The old form = the same text without SOFT_SRC and with txc for txs.
-static void soft_standin(const char* src, size_t n, size_t k0, const char* target, void* volatile* slot) {
-    static const char A[] = "#define SEARCH ", E[] = "//endsoft\n", X[] = "remap[3][1], IN.pos.xy)"; const char *e = src + n, *a = std::search(src, e, A, A + sizeof A - 1), *b = std::search(a, e, E, E + sizeof E - 1); if (b == e) return; b += sizeof E - 1;
+static bool soft_standin(const char* src, size_t n, size_t k0, uint64_t h0, const char* target, void* volatile* slot) {
+    static const char A[] = "#define SEARCH ", E[] = "//endsoft\n", X[] = "remap[3][1], IN.pos.xy)"; const char *e = src + n, *a = std::search(src, e, A, A + sizeof A - 1), *b = std::search(a, e, E, E + sizeof E - 1); if (b == e) return false; b += sizeof E - 1;
     std::string o(src + k0, a); o.append(b, e); for (size_t p = 0; (p = o.find("txs(13, ", p)) != std::string::npos; p += 3) o[p + 2] = 'c'; for (size_t p = 0; (p = o.find(X, p)) != std::string::npos; ) o.replace(p, sizeof X - 1, "remap[3][1])");
     uint64_t h = 1469598103934665603ull; for (char c : o) h = (h ^ (uint8_t)c) * 1099511628211ull; static int got, no;
-    if (warm_take(h, target[0], slot)) got++; else if (ID3DBlob* c = sp_get(h, target[0])) { got++; if (job_put(NULL, 0, target, h, slot, c, true)) job_wait(slot, target[0]); else c->Release(); } else no++;
+    if (warm_take(h, target[0], slot)) got++; else if (ID3DBlob* c = sp_get(h, target[0])) { got++; if (job_put(NULL, 0, target, h, slot, c, true)) job_wait(slot, target[0]); else c->Release(); } else { no++; if (!job_put(o.data(), o.size(), target, h, slot, NULL, true)) return false; }   // never seen: build the short old form first
+    EnterCriticalSection(&g_jcs); bool ok = g_st - g_sh < 1000; if (ok) { CJob& j = g_soft[g_st++ & 1023]; j.src = (char*)malloc(n); memcpy(j.src, src, n); j.n = n; strcpy(j.target, target); j.h = h0; j.slot = slot; j.code = NULL; j.stand = false; } LeaveCriticalSection(&g_jcs); if (ok) ReleaseSemaphore(g_ssem, 1, NULL);
     static int nl; if (nl++ < 400 && nl % 20 == 1) logf_("[GPU] soft shadow programs being built: %d with their old form meanwhile, %d without\n", got, no);
+    return true;
 }
 static ID3DBlob* compile(const char* src, size_t n, const char* target, void* volatile* slot = NULL) {
     static char dir[MAX_PATH]; if (!dir[0]) { GetModuleFileNameA(NULL, dir, MAX_PATH - 32); char* q = strrchr(dir, '\\'); strcpy(q ? q + 1 : dir, "shadercache"); if (getenv("GT5P_HLSL")) CreateDirectoryA(dir, NULL); }
@@ -578,7 +583,7 @@ static ID3DBlob* compile(const char* src, size_t n, const char* target, void* vo
     sp_open(); if (slot && g_async && warm_take(h, target[0], slot)) return NULL;
     ID3DBlob* code = sp_get(h, target[0]);
     if (code) { if (!slot || !g_async || !job_put(NULL, 0, target, h, slot, code)) return code; job_wait(slot, target[0]); return NULL; }   // NULL: the worker fills the slot
-    if (slot && g_async && target[0] == 'p') soft_standin(src, n, k0, target, slot);
+    if (slot && g_async && target[0] == 'p' && soft_standin(src, n, k0, h, target, slot)) return NULL;
     if (slot && g_async && job_put(src, n, target, h, slot, NULL)) return NULL;
     ID3DBlob* err = NULL;
     HRESULT hr = D3DCompile(src, n, NULL, NULL, NULL, "main", target, D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
@@ -747,11 +752,12 @@ static const char* SOFT_SRC = R"HLSL(
 float ssoft(Texture2D<float> t, SamplerState sm, float3 c, float2 dx, float2 dy, float2 dz, float4 ts, float2 sp) { uint f = (uint)ts.z; float w, h; t.GetDimensions(w, h); float r = saturate(c.z), str = floor(ts.w - 1) / 16, G = 1.0 / 1024;
   float det = dx.x * dy.y - dx.y * dy.x; float2 g = abs(det) < 1e-16 ? 0 : float2(dy.y * dz.x - dx.y * dz.y, dx.x * dz.y - dy.x * dz.x) / det; g = clamp(g, -0.6, 0.6);
   float a = 6.2831853 * frac(52.9829189 * frac(dot(sp, float2(0.06711056, 0.00583715))) + frac(ts.w)), n = 0, dist = 0, s, q; float2 cs, o; sincos(a, cs.y, cs.x);
-  [unroll] for (int i = 0; i < 12; i++) { sincos(i * 2.3999632, s, q); o = sqrt((i + 0.5) / 12) * SEARCH * str * G * float2(q * cs.x - s * cs.y, q * cs.y + s * cs.x); float2 u = c.xy + o; if (any(u < 0) || any(u > 1)) continue; float z = t.Load(int3(int2(u * float2(w, h)), 0)), rr = saturate(r + dot(g, o)); if (zcmp(f, rr, z) == 0) { n++; dist += abs(rr - z); } }
+  [loop] for (int i = 0; i < 8; i++) { sincos(i * 2.3999632, s, q); o = sqrt((i + 0.5) / 8) * SEARCH * str * G * float2(q * cs.x - s * cs.y, q * cs.y + s * cs.x); float2 u = c.xy + o; float z = t.Load(int3(int2(saturate(u) * (float2(w, h) - 1)), 0)), rr = saturate(r + dot(g, o)); if (all(u == saturate(u)) && zcmp(f, rr, z) == 0) { n++; dist += abs(rr - z); } }
+  [branch] if (n == 0 || n == 8) return n == 0;   // most of the picture is fully lit or fully in the shade: done
   float pen = n > 0 ? clamp(dist / n * WIDEN * str, 0.5, SEARCH * str) * G : 0.5 * G, l = 0;
-  [unroll] for (int k = 0; k < 16; k++) { sincos(k * 2.3999632, s, q); o = sqrt((k + 0.5) / 16) * pen * float2(q * cs.x - s * cs.y, q * cs.y + s * cs.x); float2 u = c.xy + o; if (any(u < 0) || any(u > 1)) { l++; continue; } float rr = saturate(r + dot(g, o)); float4 z = t.GatherRed(sm, u); float2 fr = frac(u * float2(w, h) - 0.5);
-    float4 e = float4(zcmp(f, rr, z.x), zcmp(f, rr, z.y), zcmp(f, rr, z.z), zcmp(f, rr, z.w)); l += lerp(lerp(e.w, e.z, fr.x), lerp(e.x, e.y, fr.x), fr.y); }
-  return l / 16; }
+  [loop] for (int k = 0; k < 10; k++) { sincos(k * 2.3999632, s, q); o = sqrt((k + 0.5) / 10) * pen * float2(q * cs.x - s * cs.y, q * cs.y + s * cs.x); float2 u = c.xy + o; float rr = saturate(r + dot(g, o)); float4 z = t.GatherRed(sm, u); float2 fr = frac(u * float2(w, h) - 0.5);
+    float4 e = float4(zcmp(f, rr, z.x), zcmp(f, rr, z.y), zcmp(f, rr, z.z), zcmp(f, rr, z.w)); l += any(u != saturate(u)) ? 1 : lerp(lerp(e.w, e.z, fr.x), lerp(e.x, e.y, fr.x), fr.y); }
+  return l / 10; }
 float4 txs(uint u, Texture2D t, SamplerState sm, Texture2D<float> z, TextureCube tc, Texture3D tv, float3 c, float4 ts, uint rm, float2 sp) { float2 uv = c.xy * ts.xy, dx = ddx(uv), dy = ddy(uv), dz = float2(ddx(c.z), ddy(c.z));
   [branch] if (((pad3.x >> u) & 1) && ts.w >= 2) return ssoft(z, sm, float3(uv, c.z), dx, dy, dz, ts, sp).xxxx; return txc(u, t, sm, z, tc, tv, c, ts, rm); }
 //endsoft
@@ -1291,6 +1297,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
                 zv[u] = zs->zsrv; S.pad3[0] |= 1u << u;
                 S.tscale[u * 4] = un ? 1.f / w : 1.f; S.tscale[u * 4 + 1] = un ? 1.f / h : 1.f;
                 S.tscale[u * 4 + 2] = (float)((g_tex[u][2] >> 28) & 7); S.tscale[u * 4 + 3] = ((g_tex[u][5] >> 24) & 0xF) == 2 ? 1.f : 0.f;
+                if (u == 13) g_sun_ms = GetTickCount64();
                 if (u == 13 && softsh() > 0 && S.tscale[u * 4 + 3] > 0) S.tscale[u * 4 + 3] = 1 + rnd(softsh() * 16) + (dl_on() ? (g_frame & 7) / 8.f : 0);   // see SOFT_SRC
                 static int nl; if (nl++ < 40) logf_("[SHADOW] u%d depth tex %08x %ux%u zfunc %u lin %g surf %ux%u addr %08x ctl0 %08x ctl1 %08x filt %08x border %08x fp %08x\n", u, toff, w, h, (unsigned)S.tscale[u * 4 + 2], S.tscale[u * 4 + 3], zs->w, zs->h, g_tex[u][2], g_tex[u][3], g_tex[u][4], g_tex[u][5], g_tex[u][7], g_reg[0x8E4 / 4]);
                 if (getenv("GT5P_SHDUMP")) { static int dumped; if (!dumped++) {   // debug: write the shadow depth map as shadowmap.pgm (24-bit depth -> 8 bit) + stats

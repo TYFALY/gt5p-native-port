@@ -334,7 +334,14 @@ static HWND own_window() {   // by class and process: FindWindow alone picks up 
     for (HWND h = NULL; (h = FindWindowExA(NULL, h, "gt5p", NULL));) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); if (pid == GetCurrentProcessId()) return h; }
     return NULL;
 }
-static int pres_ngen() { int n = P.fg, m = P_hz > 0 ? (P_hz + 5) / 60 - 1 : n; return n > m ? m > 1 ? m : 1 : n; }   // never more pictures than the screen can show
+// Added pictures per real one, never more than the screen can show. Races can run above 60 (--maxfps), so the real rate counts; a new number has to hold for 40 pictures, or the output would jump.
+static int g_ngen = -1;
+static void pres_ngen_tick() {
+    static int want = -1, held = 0; int n = P.fg;
+    if (P_hz > 0) { int m = P.ema > 0 && P.ema < 1 / 62.0 ? (int)(P_hz * 1.06 * P.ema) - 1 : (P_hz + 5) / 60 - 1; if (m < 1 && !(P.ema > 0 && P.ema < 1 / 62.0)) m = 1; if (m < 0) m = 0; if (n > m) n = m; }
+    if (n != want) { want = n; held = 0; } else if (++held >= 40 || g_ngen < 0) g_ngen = n;
+}
+static int pres_ngen() { return g_ngen < 0 || g_ngen > P.fg ? P.fg : g_ngen; }
 static bool pres_init() {
     P.tried = true;
     const char* cl = opts();
@@ -438,7 +445,7 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
     if (sw != P.sw || sh != P.sh || !P.color[0]) { if (!pres_make_src(sw, sh, hs, vs)) return; }
     uint64_t now = qpc(); LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
     double dt = P.lastFlip ? (double)(now - P.lastFlip) / fq.QuadPart : 0; P.lastFlip = now;
-    if (dt > 0.0 && dt < 0.2) P.ema = P.ema ? P.ema * 0.8 + dt * 0.2 : dt; if (dt > 0.0 && dt < 0.05) P.period = P.period ? P.period * 0.95 + dt * 0.05 : dt; g_pace = P.ema;
+    if (dt > 0.0 && dt < 0.2) P.ema = P.ema ? P.ema * 0.8 + dt * 0.2 : dt; if (dt > 0.0 && dt < 0.05) P.period = P.period ? P.period * 0.95 + dt * 0.05 : dt; g_pace = P.ema; pres_ngen_tick();
     int cur = P.parity, prev = cur ^ 1; P.parity ^= 1; P.frames++; P.baseOk[cur] = P.baseNew && P.baseOff == s.off; P.baseNew = false;
     const bool split = P.baseOk[cur] && P.baseOk[prev], exact = split && DL_mvok == g_frame && DL.msrv && DL_zsrv && !g_nofx; P.xdOk[cur] = false;   // split: scene and instruments are known apart; exact: dlss.inc knows how every pixel moved
     static uint32_t xn[5]; xn[exact ? 0 : !split ? (P.baseOk[cur] ? 2 : 1) : DL_mvok != g_frame ? 3 : 4]++; static uint32_t xl; if (g_dbg && g_dbg->knob[9] && !exact && split && xl < 400) { xl++; logf_("[FGX] frame %u base %d %d mv %d last %d began %d scene %d cam %d obj %d pair %d prep %d camframe %d\n", (unsigned)g_frame, P.baseOk[cur], P.baseOk[prev], (int)(DL_mvok - g_frame), (int)(DL.last - g_frame), (int)(DL.began - g_frame), (int)(DL.frame - g_frame), DL.camok[0], DL.n[DL.cur], DL.matched, (int)(DL_prep - g_frame), (int)(g_cam.frame - g_frame)); }

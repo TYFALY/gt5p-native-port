@@ -723,7 +723,7 @@ State: in recomp/build and release/ since 2026-12-23 17:01 (previous release: re
 
 ## (an) Race start, frame generation, controllers, hardware ray tracing (2026-12-23 late night)
 - Why the start ran at exactly 30 fps: the game asks for 2 vblanks per picture in show scenes (004D9DB0 writes app+0x1C), and 009605C0 makes the next four pictures as slow as the slowest one. rt_pace (gcm.cpp) sets the
-  interval to 1 and skips the smoother; `--ps3pace=1` = as on the console. The game clock follows real time, so nothing runs faster.
+  interval to 1 and skips the smoother; `--ps3pace=1` = as on the console. (Wrong: "the game clock follows real time". A race makes one step per vblank, see NOTES bd.)
 - The RSX thread waited 6.4 ms per picture for the 512x128 car reflection map: it now gets the previous picture's copy (surf_readback_late, gpu.cpp; `GT5P_NOFIX=y` = wait).
 - Idle SPU workers polled with Sleep(0). They now sleep, and one watcher thread wakes them when a line they polled changes (spu.cpp park_watch; `--spupark=2` = old). Start: 47 -> 53 fps. Not used with fewer than 8 logical CPUs.
 - The game code was built with -O1 and the compiler had to assume that a store to guest memory changes the guest registers. PPU_FAST (ppu.h): `__restrict` context, volatile guest accesses, one check for tracing, -O2. Start: 53 -> 55 fps.
@@ -1037,3 +1037,13 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - tools/glitch.py: look at glitch_*_seen.png first. The first full run filmed the race intro, so its low counts prove nothing. The corrected version (waits 12 s) has not been run yet.
 - A new option must not begin with the name of an existing one (strstr): --softshadow switched on --soft. `gt5.py pause` does not redraw: compare settings in the game's own pause menu or in a replay.
 - Open: run glitch.py on all tracks, look at the cockpit's side windows in generated pictures after the present.inc change, launcher settings (written and built, not tested or installed).
+
+## (bd) Races above 60 fps, speed fix (2026-12-26)
+- **Why races were slow:** the graphics card, 91-98 % busy in race starts; bounced light (rtgi) and dxr cost the most. The soft shadow programs of (bc) are now cheaper and built in their own low-priority queue. `speedguard` acts sooner in races (vram.inc speed_quick): over 17.2 ms per picture = dxr level 1, then the faster DLSS model K. Daytona start 45.6 -> 59.2, London 53.0 -> 59.0 fps, both under the 60 limit.
+- **maxfps:** a race makes one step per vblank of a fixed 1/60 s. gcm.cpp race_rate() changes together: vblank period, 25 stored 1/60 constants (+ 1001/60000 at 00F84090 and 00F7D140), 50.0 at 00F80400, 59.94 at 00F801E8, and the race clock (hooks in build.sh: 005A4BA8 race timer, 0057A480 per car, 00590FC0 steps to ms, 004EF088 shows). Only while the race timer counts; menus and the grid page stay at 60 (raised there, button presses were missed). app+0x190 cannot tell a race from a menu.
+- `maxfps=1` = screen Hz / (framegen + 1), 60 to 120. 200 Hz screen with framegen=1: 100 real + 100 added. framegen adds fewer pictures when the real rate leaves no room (present.inc pres_ngen).
+- **Proof:** Daytona clock against real time equal at 60, 120 and 200, same speed at the same place. Steering at High Speed Ring: half lock after 0.50 s, 90 % after 0.92-0.98 s at 60 and at 120. Whole races on Daytona, full gas: player 3'21.561 (60), 3'21.142 (100), 3'19.209 (120); winner 2'16.793 / 2'16.614 / 2'16.419; first lap 1'44.509 / 1'44.977 / 1'45.082. Rivals in the middle of the field differ by up to about 15 s between runs; bias or chance not settled. Results page, grid page and check.py (8 same) fine.
+- **Speed with maxfps=1 at the user's settings:** London about 100 once moving (50-63 in the intro), Suzuka 72-98 (one run disturbed by other programs: 10-64), Daytona 83 on average. 200 steps per second cost so much processor time that only 73 were reached.
+- Open: seconds before the player gets control at Suzuka dip to 20-46 fps, at the 60 limit too; varies a lot between runs, other programs were busy. Fuji, Eiger, replays above 60 and long runs with maxfps not tested.
+- tools/userfps.py (speed with the user's own settings), tools/fconst.py (finds stored constants).
+- Leaked DLSS 5 files are not used: unlicensed and from unofficial sources. Wait for NVIDIA's kit.

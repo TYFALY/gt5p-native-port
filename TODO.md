@@ -46,11 +46,15 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 27. Clear-coat car paint with metal flakes (NOTES at).
 - [x] 29. DLSS / DLAA, Reflex, 1440p picture (NOTES au).
 - [ ] 33. Ray Reconstruction (needs the noisy ray tracing signal, normals and roughness per pixel); TAA as the fallback for cards without DLSS.
-- [ ] 30. Depth of field in replays (lens flare and dust: done, NOTES av; fog and sun rays removed again at the user's wish, NOTES aw).
+- [x] 30. Depth of field in replays: done (NOTES bc) (lens flare and dust: done, NOTES av; fog and sun rays removed again at the user's wish, NOTES aw).
 - [ ] 31. Online between two PCs: first experiment = two games on one PC with the game's own host / join code (NOTES at).
 - [ ] 28. One driver crash while saving a test frame after a long pause (NOTES as): the context lock (NOTES aw) did not cure it: seen once more on 2026-12-26 during a long debug pause (NOTES ba).
 - [x] 32. The bottom 2 to 4 lines of the picture showed the top of the picture in races: fixed (NOTES ba).
 - [x] 34. A second D3D11 device for the display: built (`--twodevices`), off by default because London was slower with it (NOTES ax).
+- [x] 38. Races above 60 fps, `maxfps` (NOTES bd).
+- [ ] 39. maxfps: test Fuji, Eiger, replays and 15-minute runs; settle whether the rivals drive differently above 60 (NOTES bd).
+- [ ] 40. Dips just before the player gets control (Suzuka 20-46 fps, NOTES bd).
+- [ ] 41. Run the corrected tools/glitch.py on all six tracks; look at the cockpit side windows in generated pictures.
 - [ ] 36. A car or track effect seen for the first time is missing until its shader is built (a Ford GT without bodywork for a few seconds at Daytona). Ship or prebuild a fuller shader list.
 - [ ] 35. Daytona: about half of the big textures still come late in the first seconds (NOTES aw).
 - [ ] 37. Small dark dashes on the sunlit roof and windscreen edge in the pit garage side view (Evo X), seen live only: compare live with the PS3 settings first (NOTES bb).

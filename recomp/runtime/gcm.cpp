@@ -81,6 +81,52 @@ static void irq_deliver(PPUContext* c) {
         if (g_h_user) kernel_call_guest(*c, g_h_user, arg, 0);
     }
 }
+// --maxfps=N: more than 60 pictures per second in a race. The race makes one step per vblank and takes every step for 1/60 s, so a shorter vblank alone makes it run too fast.
+// While a race runs (its timer 005A4BA8 was called in the last second) the vblank period, the game's stored step lengths (RACE_DT) and the race clock (50 units of 1/3000 s per step, 005A4BA8, 00590FC0 and per car
+// 0057A480, hook in build.sh) all follow the rate. Menus keep 60. The rate must divide 3000 so that the clock stays exact.
+static volatile uint32_t g_race_hz = 60, g_race_seen = 0;
+// g_race_tick: length of a step now. rt_race_step = the race timer moves (on = it counts: a race is really running, not only its grid page). rt_race_units: steps of one race object
+// -> units, each step at the length it had when it was taken (the steps before the start are at 60 per second).
+extern "C++" {
+volatile uint32_t g_race_tick = 50;
+int64_t rt_race_step(uint32_t on) { if (on) g_race_seen = (uint32_t)g_vblank_count | 1; return g_race_tick; }
+int64_t rt_race_units(uint32_t obj, uint32_t n) {
+    static volatile uint32_t lock = 0; static uint32_t o = 0, last = 0; static int64_t sum = 0;
+    while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
+    if (obj != o || n < last) { o = obj; last = 0; sum = 0; }
+    sum += (int64_t)(n - last) * g_race_tick; last = n; int64_t r = sum;
+    __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); return r; }
+int64_t rt_show_tick() { return g_race_tick; }
+}
+static const uint32_t RACE_DT[] = {0x00F69830, 0x00F6C024, 0x00F731F0, 0x00F75A10, 0x00F7D2E8, 0x00F7D454, 0x00F7D678, 0x00F7D7FC, 0x00F7D954, 0x00F7D984, 0x00F7E5D4, 0x00F7E65C, 0x00F7E770, 0x00F7E97C, 0x00F80558, 0x00F80E68, 0x00F81C58, 0x00F81DFC, 0x00F8201C, 0x00F82320, 0x00F826C0, 0x00F827B8, 0x00F828B8, 0x00F8309C, 0x00F831A0};
+extern "C" __declspec(dllimport) void* WINAPI LoadLibraryA(const char*);
+extern "C" __declspec(dllimport) void* WINAPI GetProcAddress(void*, const char*);
+static uint32_t cmdline_opt(const char* key) {   // "--key=5" -> 5, plain "--key" (how key=1 in the ini arrives) -> 1, absent -> 0
+    int kl = 0; while (key[kl]) kl++;
+    for (const char* p = rt_cmdline(); *p; p++) { int i = 0; while (i < kl && p[i] == key[i]) i++; if (i < kl) continue; p += kl; if (*p == ' ' || !*p) return 1; if (*p != '=') continue; uint32_t v = 0; for (p++; *p >= '0' && *p <= '9'; p++) v = v * 10 + (uint32_t)(*p - '0'); return v; }
+    return 0;
+}
+static uint32_t race_hz_auto() {   // --maxfps=1: the screen's rate divided by the pictures shown per real one, so that both keep step; 120 at most (every step costs processor time)
+    int hz = 60; void *u = LoadLibraryA("user32.dll"), *g = LoadLibraryA("gdi32.dll");
+    if (u && g) if (auto dc = (void* (WINAPI*)(void*))GetProcAddress(u, "GetDC")) if (auto cap = (int (WINAPI*)(void*, int))GetProcAddress(g, "GetDeviceCaps")) hz = cap(dc(nullptr), 116);   // VREFRESH
+    uint32_t fg = cmdline_opt("--framegen"), w = ((uint32_t)(hz > 60 ? hz : 60) + 1) / ((fg > 3 ? 3 : fg) + 1);
+    rt_print("[RACE] screen "); rt_print_dec((uint64_t)hz); rt_print(" Hz, race limit "); rt_print_dec(w > 120 ? 120 : w); rt_print("\n");
+    return w > 120 ? 120 : w < 60 ? 60 : w;
+}
+static uint32_t race_hz_want() {
+    static uint32_t opt = 0; if (!opt) { opt = cmdline_opt("--maxfps"); if (opt == 1) opt = race_hz_auto(); if (!opt) opt = 60; }
+    uint32_t w = g_dbg.knob[10] ? g_dbg.knob[10] : opt; static const uint8_t R[] = {60, 75, 100, 120, 125, 150, 200, 250}; uint32_t b = 60; for (uint32_t v : R) if (v <= w) b = v; return b;
+}
+static void race_rate(uint8_t* m, uint32_t hz) {
+    static bool once = false; if (!once) { once = true; float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
+    if (hz == g_race_hz) return;
+    float dt = 1.0f / (float)hz, dv = 1001.0f / 1000.0f / (float)hz; uint32_t a, b; __builtin_memcpy(&a, &dt, 4); __builtin_memcpy(&b, &dv, 4);
+    for (uint32_t ea : RACE_DT) st32(m, ea, a);
+    float tk = 3000.0f / (float)hz; uint32_t t; __builtin_memcpy(&t, &tk, 4); st32(m, 0x00F80400u, t);   // part of a step at which a car crossed the line (005A3730)
+    st32(m, 0x00F84090u, b); st32(m, 0x00F7D140u, b);
+    g_race_tick = 3000 / hz; g_race_hz = hz;
+    rt_print("[RACE] "); rt_print_dec(hz); rt_print(" steps per second\n");
+}
 static DWORD WINAPI vblank_thread(void* p) {
     uint32_t period = cmdline_num("--vbus="); if (!period) period = 16683;
     PPUContext* c = (PPUContext*)p;
@@ -90,7 +136,7 @@ static DWORD WINAPI vblank_thread(void* p) {
     for (;;) {
         // 59.94 Hz
         if (g_dbg.frozen) { Sleep(1); next = us(); continue; }   // debug pause: no vblanks either
-        next += (g_dbg.knob[6] ? g_dbg.knob[6] : period) * 100ull / (g_dbg.on && !g_dbg.knob[0] ? g_dbg.speed : 100);
+        next += (g_dbg.knob[6] ? g_dbg.knob[6] : period * 60 / g_race_hz) * 100ull / (g_dbg.on && !g_dbg.knob[0] ? g_dbg.speed : 100);
         uint64_t now = us();
         if (now > next + 100000) next = now;
         while (now < next && !g_dbg.frozen) {
@@ -732,6 +778,7 @@ extern "C++" void rt_thread_name(const char* n) {
 extern "C++" void rt_pace(uint8_t* m, uint32_t app) {
     static bool once = false; if (!once) { once = true; rt_thread_name("gt-main"); g_free_pace = cmdline_num("--ps3pace=") ? 0 : 1; }
     if (g_free_pace && ld32(m, app + 0x1C) == 2) st32(m, app + 0x1C, 1);
+    race_rate(m, g_race_seen && (int32_t)((uint32_t)g_vblank_count - g_race_seen) < (int32_t)g_race_hz ? race_hz_want() : 60);
 }
 static void h_SetDisplayBuffer(PPUContext& c, uint8_t*) {
     uint32_t id = (uint32_t)c.r[3] & 7;
