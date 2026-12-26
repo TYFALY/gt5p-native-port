@@ -11,7 +11,7 @@ LDF="-nologo -subsystem:console -entry:mainCRTStartup -nodefaultlib -stack:16777
 mkdir -p obj/gen build; cp kernel32.def build/kernel32.def
 
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/kernel32.def -l build/kernel32.lib -m i386:x86-64
-printf "LIBRARY user32.dll\nEXPORTS\nGetAsyncKeyState\nRegisterClassA\nCreateWindowExA\nDefWindowProcA\nPeekMessageA\nDispatchMessageA\nAdjustWindowRect\nGetDC\nReleaseDC\nGetClientRect\nLoadCursorA\nSetProcessDPIAware\nGetSystemMetrics\nSetWindowLongPtrA\nSetWindowPos\nGetWindowRect\nMonitorFromWindow\nGetMonitorInfoA\nShowCursor\nGetPropA\nSetPropA\n" > build/user32.def
+printf "LIBRARY user32.dll\nEXPORTS\nGetAsyncKeyState\nGetForegroundWindow\nGetWindowThreadProcessId\nRegisterClassA\nCreateWindowExA\nDefWindowProcA\nPeekMessageA\nDispatchMessageA\nAdjustWindowRect\nGetDC\nReleaseDC\nGetClientRect\nLoadCursorA\nSetProcessDPIAware\nGetSystemMetrics\nSetWindowLongPtrA\nSetWindowPos\nGetWindowRect\nMonitorFromWindow\nGetMonitorInfoA\nShowCursor\nGetPropA\nSetPropA\n" > build/user32.def
 printf "LIBRARY gdi32.dll\nEXPORTS\nStretchDIBits\nSetStretchBltMode\nPatBlt\n" > build/gdi32.def
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/gdi32.def -l build/gdi32.lib -m i386:x86-64
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/user32.def -l build/user32.lib -m i386:x86-64

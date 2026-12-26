@@ -27,6 +27,12 @@ void rt_watch_range(uint32_t ea, uint32_t size) {
     VirtualAlloc(g_mem + (ea & ~0xFFFFu), ((size + (ea & 0xFFFF) + 0xFFFF) & ~0xFFFFu), MEM_COMMIT, PAGE_READWRITE);
     g_wr_lo = ea; g_wr_hi = ea + size; DWORD old; VirtualProtect(g_mem + ea, size, 0x02, &old);
 }
+extern "C" __declspec(dllimport) int __stdcall GetModuleHandleExA(unsigned long, const char*, void**); extern "C" __declspec(dllimport) DWORD __stdcall GetModuleFileNameA(void*, char*, DWORD);
+static int crash_where(const char* what, uint64_t a) {
+    void* m = nullptr; if (a < 0x10000 || !GetModuleHandleExA(6, (const char*)a, &m) || m == (void*)&__ImageBase) return 0;
+    char f[260]; unsigned long n = GetModuleFileNameA(m, f, 259); f[n] = 0; while (n && f[n - 1] != '\\') n--;
+    rt_print(what); rt_print(f + n); rt_print(" +"); rt_print_hex(a - (uint64_t)m, 8); rt_print("\n"); return 1;
+}
 static long WINAPI guest_fault_handler(EXCEPTION_POINTERS* ep) {
     if (g_wr_hi && ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->ExceptionInformation[0] == 1) {
         uint8_t* p = (uint8_t*)ep->ExceptionRecord->ExceptionInformation[1];
@@ -78,6 +84,8 @@ static long WINAPI guest_fault_handler(EXCEPTION_POINTERS* ep) {
         rt_print(" stack"); for (int i = 0; i < 64; i++) { uint64_t v = ((uint64_t*)rsp)[i];
             uint64_t r = v - (uint64_t)&__ImageBase; if (r < 0x10000000ull && r > 0x1000) { rt_print(" "); rt_print_hex(r + 0x140000000ull, 9); } }
         rt_print("\n");
+        crash_where("[CRASH] in ", *(uint64_t*)(ctx + 0xF8));   // a crash in the renderer, the driver or Windows: which file and where (llvm-addr2line on a SYM=1 build)
+        for (int i = 0, n = 0; i < 400 && n < 24; i++) n += crash_where("[CRASH]   ", ((uint64_t*)rsp)[i]);
         ExitProcess(7);
     }
     return EXCEPTION_CONTINUE_SEARCH;

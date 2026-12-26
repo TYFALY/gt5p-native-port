@@ -19,7 +19,9 @@ static IsoEntry g_iso[256]; static int g_niso = 0;
 static char g_iso_path[520];
 
 static HANDLE iso_open() { return CreateFileA(g_iso_path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); }
+void (*g_disc_read)(uint64_t off, uint32_t n) = nullptr;   // gpu dll: learns which textures follow which parts of the disc (texpack.inc)
 static bool iso_read(HANDLE h, uint64_t off, void* buf, uint32_t n) {
+    if (g_disc_read) g_disc_read(off, n);
     DWORD got = 0; if (!SetFilePointerEx(h, (int64_t)off, nullptr, 0)) return false;
     return ReadFile(h, buf, n, &got, nullptr) && got == n;
 }

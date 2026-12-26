@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <d3dcompiler.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,7 +41,7 @@ static const char* opts() { return g_opts ? g_opts : GetCommandLineA(); }
 extern "C" __declspec(dllexport) void gpu_options(const char* o) { g_opts = o; }
 #include "../runtime/debug.h"
 static GtDbg* g_dbg;                                    // debug menu / pipe (debug.inc); NULL = off
-struct DDraw { uint32_t rt, w, h, z, fp, tris, mask, tex[16]; bool blend; };
+struct DDraw { uint32_t zs[8]; float vz[2], cam[6];  uint32_t rt, w, h, z, fp, tris, mask, tex[16]; bool blend; };
 #include <vector>
 static struct { uint32_t n, last, limit; int rec, lo = 1, hi = 0; uint32_t fp; std::vector<DDraw> log; } g_dbgr;   // draw counter of this / the last frame, skip rules, draw log
 static bool quiet() { static int q = -1; if (q < 0) q = strstr(opts(), "--play") != NULL; return q == 1; }   // --play: no debug output
@@ -93,6 +94,8 @@ static float g_res = 1;   // size of the finished picture: 1 = 1920x1080, 4/3 = 
 static uint32_t rnd(float v) { return (uint32_t)(v + 0.5f); }
 static float res_opt(double v) { float r = v >= 100 ? (float)(v / 1080) : (float)v; return r < 1 ? 1 : r > 2 ? 2 : roundf(r * 3) / 3; }   // --res=1, 2 or the number of lines: 1080, 1440, 1800, 2160
 static uint32_t g_ssx = 1, g_dispw = 1920, g_disph = 1080;   // see scale_of
+static ID3D11Multithread* g_ctxmt;   // lock of the immediate context: the display thread uses it too. D3D takes it by itself, NVIDIA's own calls (optical flow, DLSS) do not
+struct ctx_lock { ctx_lock() { if (g_ctxmt) g_ctxmt->Enter(); } ~ctx_lock() { if (g_ctxmt) g_ctxmt->Leave(); } };
 static uint64_t g_stamp = 1;
 static Surf g_surf[96];
 static bool surf_swz(const Surf& s) { return ((s.sfmt >> 8) & 0xF) == 2; }
@@ -245,7 +248,9 @@ static Surf* target_surface(uint32_t off, uint32_t pitch, uint32_t sfmt, uint32_
 static Surf* depth_surface(uint32_t off, uint32_t w, uint32_t h, float vs, float hs) {
     Surf* slot = NULL;
     for (auto& s : g_surf) {
-        if (s.used && s.depth && s.off == off) { if (s.w == w && s.h == h && surf_vs(s) == vs) { s.hs = hs; return &s; } surf_free(s); }
+        // a helper picture of another size may share the depth memory for a moment (cockpit view: 2048x1023 between the driver and the interior): the scene's
+        // depth must survive that, or the interior covers the driver's hands and everything outside loses its distance. Unused ones go after a few pictures.
+        if (s.used && s.depth && s.off == off) { if (s.w == w && s.h == h && surf_vs(s) == vs) { s.hs = hs; s.drawn = g_frame; return &s; } if (g_frame - s.drawn > 3) surf_free(s); }
         if (!s.used && !slot) slot = &s;
     }
     if (!slot) return NULL;
@@ -258,7 +263,7 @@ static Surf* depth_surface(uint32_t off, uint32_t w, uint32_t h, float vs, float
     D3D11_SHADER_RESOURCE_VIEW_DESC rd; memset(&rd, 0, sizeof rd); rd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; rd.Texture2D.MipLevels = 1;
     rd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; dev->CreateShaderResourceView(n.t, &rd, &n.zsrv);
     rd.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT; dev->CreateShaderResourceView(n.t, &rd, &n.ssrv);
-    n.stamp = ++g_stamp;
+    n.drawn = g_frame; n.stamp = ++g_stamp;
     ctx->ClearDepthStencilView(n.dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.f, 0);
     *slot = n; return slot;
 }
@@ -1144,6 +1149,7 @@ static struct { float tx, ty, A, B, zo, zs; uint64_t frame; uint32_t at; } g_cam
 #include "dxr.inc"
 #include "grade.inc"
 #include "air.inc"
+static void pres_base(Surf& s); static bool pres_based(Surf& s);   // present.inc
 static bool d_drop_later;   // new picture sizes from the next picture on
 #include "dlss.inc"
 static void find_camera() {
@@ -1151,7 +1157,7 @@ static void find_camera() {
     auto d3 = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
     for (uint32_t n = 0; n < 508; n++) { uint32_t i = (hint + n) % 508; const float *a = K + i * 4, *b = a + 4, *c = a + 8, *d = a + 12;
         float dd = d3(d, d); if (!(fabsf(dd - 1) < 1e-3f)) continue;
-        float aa = d3(a, a), bb = d3(b, b); if (!(aa > 0.2f && aa < 400 && bb > 0.2f && bb < 400)) continue;
+        float aa = d3(a, a), bb = d3(b, b); if (!(aa > 0.2f && aa < 40000 && bb > 0.2f && bb < 40000)) continue;   // the TV cameras of the race intro zoom in to a few degrees
         if (fabsf(d3(a, d)) > 2e-3f * sqrtf(aa) || fabsf(d3(b, d)) > 2e-3f * sqrtf(bb) || fabsf(d3(a, b)) > 2e-3f * sqrtf(aa * bb)) continue;
         float A = d3(c, d), e[3] = {c[0] - A * d[0], c[1] - A * d[1], c[2] - A * d[2]}; if (d3(e, e) > 1e-5f) continue;
         float B = c[3] - A * d[3]; if (fabsf(B) < 1e-4f || fabsf(A) < 0.5f) continue;
@@ -1208,7 +1214,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     PSEntry* ps = get_ps(fp, nfp); if (!ps || !ps->ps || !g_drawvs || !g_drawvs->vs) return;
     if (g_dbg) {
         int k = (int)g_dbgr.n++; uint32_t key = (uint32_t)(ps->key ^ ps->key >> 32);
-        if (g_dbgr.rec == 1) { DDraw d; memset(&d, 0, sizeof d); d.rt = off; d.w = cw; d.h = ch; d.z = zbuf ? zoff : 0; d.fp = key; d.tris = ntris; d.mask = ps->texmask; d.blend = g_reg[0x310 / 4] & 1; for (int u = 0; u < 16; u++) d.tex[u] = g_tex[u][0]; g_dbgr.log.push_back(d); }
+        if (g_dbgr.rec == 1) { DDraw d; memset(&d, 0, sizeof d); d.rt = off; d.w = cw; d.h = ch; d.z = zbuf ? zoff : 0; d.fp = key; d.tris = ntris; d.mask = ps->texmask; d.blend = g_reg[0x310 / 4] & 1; { static const uint16_t q[8] = {0xA74, 0xA70, 0xA6C, 0x328, 0x330, 0x334, 0x338, 0x340}; for (int k = 0; k < 8; k++) d.zs[k] = g_reg[q[k] / 4]; memcpy(d.vz, &g_reg[0xA28 / 4], 4); memcpy(d.vz + 1, &g_reg[0xA38 / 4], 4); const float* K = (const float*)g_vconst; auto d3 = [K](int a, int b) { return K[a] * K[b] + K[a + 1] * K[b + 1] + K[a + 2] * K[b + 2]; }; float w = d3(12, 12); if (w > 1e-9f) { float A = d3(8, 12) / w; d.cam[0] = sqrtf(w); d.cam[1] = sqrtf(d3(0, 0) / w); d.cam[2] = sqrtf(d3(4, 4) / w); d.cam[3] = A; d.cam[4] = K[11] - A * K[15]; d.cam[5] = K[15]; } } for (int u = 0; u < 16; u++) d.tex[u] = g_tex[u][0]; g_dbgr.log.push_back(d); }
         if ((k >= g_dbgr.lo && k <= g_dbgr.hi) || (g_dbgr.fp && key == g_dbgr.fp) || (g_dbgr.limit && k >= (int)g_dbgr.limit)) return;
     }
     { static int on = -1; if (on < 0) on = getenv("GT5P_PASSLOG") != NULL; static uint32_t lo = 1, lp, cnt; if (on) {   // debug: one line per run of draws into the same target
@@ -1242,7 +1248,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         if (!(fmt & 4) && ((fmt >> 4) & 0xF) == 3 && !nofix('v')) { uint32_t c3 = g_reg[0x1840 / 4 + u], ea = to_ea((fmt & 3) == 1, toff);
             if (ea && (c3 >> 20) > 1 && (vv[u] = volume_texture(ea, fmt, w, h, c3 >> 20, c3 & 0xFFFFF))) { S.pad3[1] |= 1u << (16 + u); continue; } }
         if ((fmt & 3) == 1 && (ft == 0x10 || ft == 0x11) && shadowcmp_on()) {   // depth-format texture = shadow map: compare against the live depth surface
-            Surf* zs = NULL; for (auto& s : g_surf) if (s.used && s.depth && s.off == toff) { zs = &s; break; }
+            Surf* zs = NULL; for (auto& s : g_surf) if (s.used && s.depth && s.off == toff && (!zs || s.stamp > zs->stamp)) zs = &s;
             if (zs && zs->zsrv) {
                 zv[u] = zs->zsrv; S.pad3[0] |= 1u << u;
                 S.tscale[u * 4] = un ? 1.f / w : 1.f; S.tscale[u * 4 + 1] = un ? 1.f / h : 1.f;
@@ -1263,7 +1269,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         if ((fmt & 3) == 1) for (auto& s : g_surf) if (s.used && !s.depth && s.off == toff) { ts = &s; break; }
         if (ts && !surf_valid(*ts)) ts = NULL;
         if ((fmt & 3) == 1 && ft == 5) {
-            Surf* zs = NULL; for (auto& s : g_surf) if (s.used && s.depth && s.off == toff) { zs = &s; break; }
+            Surf* zs = NULL; for (auto& s : g_surf) if (s.used && s.depth && s.off == toff && (!zs || s.stamp > zs->stamp)) zs = &s;
             if (zs && (!ts || zs->stamp > ts->stamp)) {
                 ID3D11ShaderResourceView* a = depth_alias(*zs);
                 if (a) { srv[u] = a; S.tscale[u * 4] = (un ? 1.f : (float)w) / surf_wg(*zs); S.tscale[u * 4 + 1] = (un ? 1.f : (float)h) / surf_hg(*zs); continue; }
@@ -1377,7 +1383,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         float vsx, vsy; memcpy(&vsx, &g_reg[0xA30 / 4], 4); memcpy(&vsy, &g_reg[0xA34 / 4], 4);
         if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0 && g_drawvs && g_drawvs->car); }   // shop windows and facades have environment maps too: only cars mirror
     if (sl) T2 = ms_now();
-    rctx->DrawIndexed(ntris * 3, g_mib ? 0 : g_ib_pos / 4, (g_mvb ? 0 : (INT)(g_vb_pos / vst)) + g_mbase); if (so) { dxr_end(); g_bound = false; }
+    rctx->DrawIndexed(ntris * 3, g_mib ? 0 : g_ib_pos / 4, (g_mvb ? 0 : (INT)(g_vb_pos / vst)) + g_mbase); if (so) { dxr_end(); g_bound = false; } if (scene0 || (ntris == 2 && gw == g_dispw && gh == g_disph && !(g_reg[0x310 / 4] & 1) && pres_based(*rt))) pres_base(*rt);   // the scene copy only parks the raw scene at the right of the picture; the two opaque full-screen draws after it (exposure and depth effects, glow) make the picture
     if (sl) { double T3 = ms_now(); static int nl_; if (T3 - T0 > 2 && nl_++ < 3000) logf_("[SLOW] frame %llu draw %.1f ms: textures %.1f (%u decoded) buffers and state %.1f DrawIndexed %.1f  ps %016llx vs %p tris %u\n", (unsigned long long)g_frame, T3 - T0, T1 - T0, g_prof.decodes - tex0, T2 - T1, T3 - T2, (unsigned long long)ps->key, (void*)g_drawvs, ntris); }
     if (!g_mvb) g_vb_pos += (vbytes + 15) & ~15u; if (!g_mib) g_ib_pos += (ibytes + 15) & ~15u;
     if (cw && ch) { rt->dirty = true; rt->drawn = g_frame; if (g_reg[0x324 / 4]) rt->stamp = ++g_stamp; if (ds) ds->stamp = ++g_stamp; }
@@ -1411,6 +1417,7 @@ static void r_clear(uint32_t mask) {
     float col[4] = {((v >> 16) & 255) / 255.f, ((v >> 8) & 255) / 255.f, (v & 255) / 255.f, (v >> 24) / 255.f};
     float z = (zv >> 8) / 16777215.f;
     bool full = !cx && !cy && cwid >= rt->w && chei >= rt->h;
+    if (g_dbgr.rec == 1) { DDraw d; memset(&d, 0, sizeof d); d.fp = 0xC1EA0000 | mask; d.rt = g_reg[0x210 / 4]; d.w = cwid; d.h = chei; d.tris = zv; g_dbgr.log.push_back(d); }   // clears in the draw log
     UINT8 wm = 0; if (mask & 0x10) wm |= 1; if (mask & 0x20) wm |= 2; if (mask & 0x40) wm |= 4; if (mask & 0x80) wm |= 8;
     if (surf_bpp(*rt) == 2 && colour) { wm = 15; col[3] = 1; }
     if (colour) { rt->dirty = true; rt->drawn = g_frame; rt->stamp = ++g_stamp; }

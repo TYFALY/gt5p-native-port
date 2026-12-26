@@ -10,8 +10,9 @@ Put `PrologueLauncher.exe` next to `gt5p.exe` and `gt5p_gpu.dll` and start it.
 
 - **First start:** choose (or drop) your disc image or extracted disc folder, then your `EMAIN.elf`, then look at the PC check.
   Only `iso=` and `elf=` are written to `gt5p.ini`. Saves in `data\` are never touched.
-- **Later:** Play, graphics settings with Low to Ultra presets, Verify files (every disc file against its SHA-256),
-  Change disc, Open folder.
+- **Later:** five tiles: Play, Game files (Verify files, Change disc, Open folder), Picture, Effects and Controls
+  (settings with Low to Ultra presets; Save or Cancel). Keys: arrows and Tab move, Left/Right change the selected setting,
+  Page Up/Down change section, Enter presses, Esc goes back.
 - The game reads disc images only, so for a folder the launcher makes `disc\disc.iso` next to the game. The folder is only read.
 - It does not decrypt anything and contains no key or game file. `EMAIN.elf` is checked against the expected SHA-256 and against
   the readable header of `EMAIN.SELF` on your disc.

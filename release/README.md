@@ -85,8 +85,7 @@ The file explains every setting. The picture ones:
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |
 | `cuberes` | 4 | sharpness of the reflections in car paint, glass and chrome (1 = PS3) |
 | `carpaint` | 1 | glossy lacquer on car bodies, fine flakes in metallic colours; 0 = PS3 paint, up to 2 |
-| `grade` | 1 | colour, soft glow and light distance haze; 0 = original look, up to 2 |
-| `fog` | 1 | fog over the ground, lit by the sun, with sun rays; 0 = off, up to 2 |
+| `grade` | 1 | colour and soft glow; 0 = original look, up to 2 |
 | `flare` | 1 | lens flare while the sun is in view; 0 = off, up to 2 |
 | `dust` | 1 | dust behind cars beside the asphalt; 0 = off, up to 2. Works while `dlss` is on |
 | `motionblur` | 1 | road and scenery streak with speed in races, instruments stay sharp; 0 = off, up to 2. NVIDIA RTX cards only |

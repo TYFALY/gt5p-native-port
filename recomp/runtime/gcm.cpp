@@ -351,7 +351,7 @@ static bool gpu_on() {
         void* h = soft ? nullptr : LoadLibraryA("gt5p_gpu.dll");
         if (h) {
             if (auto so = (void (*)(const char*))GetProcAddress(h, "gpu_options")) so(rt_cmdline());   // command line + gt5p.ini
-            dbg_init(); if (auto db = (void (*)(GtDbg*))GetProcAddress(h, "gpu_debug")) db(&g_dbg); g_gpu_idle = (void (*)())GetProcAddress(h, "gpu_idle");
+            dbg_init(); if (auto db = (void (*)(GtDbg*))GetProcAddress(h, "gpu_debug")) db(&g_dbg); g_gpu_idle = (void (*)())GetProcAddress(h, "gpu_idle"); { extern void (*g_disc_read)(uint64_t, uint32_t); g_disc_read = (void (*)(uint64_t, uint32_t))GetProcAddress(h, "gpu_disc_read"); }
             auto init = (int (*)(uint8_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_init");
             p_gpu_draw = (decltype(p_gpu_draw))GetProcAddress(h, "gpu_draw"); p_mesh_new = (decltype(p_mesh_new))GetProcAddress(h, "gpu_mesh_new"); p_mesh_free = (decltype(p_mesh_free))GetProcAddress(h, "gpu_mesh_free"); p_gpu_draw2 = (decltype(p_gpu_draw2))GetProcAddress(h, "gpu_draw2"); p_gpu_clear = (decltype(p_gpu_clear))GetProcAddress(h, "gpu_clear"); p_gpu_flip = (decltype(p_gpu_flip))GetProcAddress(h, "gpu_flip"); p_gpu_vp = (decltype(p_gpu_vp))GetProcAddress(h, "gpu_vp");
             if (init && p_gpu_draw && p_gpu_clear && p_gpu_flip && p_gpu_vp && init(g_mem, g_reg, &g_tex[0][0], g_io2ea, g_vpmem, g_vconst)) { g_gpu = 1; if (!rt_option_has("--replay=")) if (auto th = (int (*)(uint32_t*, uint32_t*, uint32_t*))GetProcAddress(h, "gpu_thread")) if (th(g_reg, &g_tex[0][0], g_vconst)) p_gpu_verts = (void* (*)(uint32_t))GetProcAddress(h, "gpu_verts");

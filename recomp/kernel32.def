@@ -61,3 +61,4 @@ SetThreadPriority
 GetCurrentThread
 GetModuleFileNameA
 GetWriteWatch
+GetModuleHandleExA

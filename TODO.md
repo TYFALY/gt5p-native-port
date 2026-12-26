@@ -46,7 +46,9 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 27. Clear-coat car paint with metal flakes (NOTES at).
 - [x] 29. DLSS / DLAA, Reflex, 1440p picture (NOTES au).
 - [ ] 33. Ray Reconstruction (needs the noisy ray tracing signal, normals and roughness per pixel); TAA as the fallback for cards without DLSS.
-- [ ] 30. Depth of field in replays (sun rays, lens flare, fog and dust: done, NOTES av).
+- [ ] 30. Depth of field in replays (lens flare and dust: done, NOTES av; fog and sun rays removed again at the user's wish, NOTES aw).
 - [ ] 31. Online between two PCs: first experiment = two games on one PC with the game's own host / join code (NOTES at).
-- [ ] 28. One driver crash while saving a test frame after a long pause (NOTES as); not reproduced.
+- [ ] 28. One driver crash while saving a test frame after a long pause (NOTES as): probably fixed by the context lock (NOTES aw), not seen since.
 - [ ] 32. The bottom 2 to 4 lines of the picture show the top of the picture in races (NOTES at).
+- [ ] 34. A second D3D11 device for the display, so that frame generation no longer slows the game (NOTES aw).
+- [ ] 35. Daytona: about half of the big textures still come late in the first seconds (NOTES aw).

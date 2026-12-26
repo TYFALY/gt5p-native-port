@@ -909,3 +909,37 @@ London, paused in the crowd, full 4K settings, 60 fps cap lifted (tools/livelab.
 - recomp/gpu/air.inc: `--fog`, `--flare`, `--dust` (0..2). Height fog and screen-space sun rays from the depth buffer; sun = the light constant of the car paint programs, by majority vote (some materials have their own lamp); world axes from
   the track pieces' matrices. Dust = soft particles carried along with DL.cam, raised by moving objects of dlss.inc where the ground is coloured like soil or grass (so it needs DLSS on). `GT5P_SUNTEST=1` puts the sun ahead, for tests.
 - Not done: Ray Reconstruction (needs noise-free guide pictures from the ray tracer), depth of field in replays.
+
+
+## (aw) 2026-12-26: trails, instruments, hands on the wheel, late textures, a driver crash
+
+- **Trails behind everything (generated pictures).** Three causes in present.inc: the motion picture stored the motion of the surface *behind* an edge (now `ps_dil`: every pixel takes motion and distance of the nearest surface
+  in 3x3 pixels), points outside the new picture were cut off instead of taken from the old one, and frame generation guessed motion although dlss.inc knows it exactly. With DLSS on it now uses that.
+- **Instruments.** Generated pictures take the instruments from one real picture, lifted off with the scene copy made before the game draws them (`pres_base`). White digits over a white road line cannot be told apart in one picture, so `hud()`
+  then looks at the previous one. The constant for that (`tt.z`) must be 0 in real pictures: while the constant buffer was not bound there, real pictures lost digits and showed camouflage patterns in the meters.
+- **"The graphics feel wrong":** the haze, fog and lifted shades of (as)/(av). All removed (`fog` no longer exists); contrast, glow and saturation are lower. The user wants no fog or haze.
+- **Driver's hands.** The game reuses the memory of the scene's depth picture for a smaller one while it draws the cockpit. `depth_surface()` threw the big one away, so the hands failed the depth test everywhere. Two sizes at one address now live side by side.
+- **Late textures = the pop-in.** The pack was read through a file mapping: small pieces, two threads, on a USB hard disk (136 MB/s straight, about 50 scattered). Cold start at Suzuka: 330 of 462 big textures late, the last after 8.0 s. Now one read per
+  texture in file order (4.3 s) and `ta_*` in texpack.inc: the game learns per place which textures came and which 64 KB parts of the disc were read in the 45 s before (texpack.use, only hashes and positions). When three parts that belong
+  to one place only are read again, its textures go to the card during the menus and the loading page. Cold start then: 3 textures more than two pictures late. `--texahead=0` = off, `gt5.py status` shows the numbers, `tools/teach.py` drives all tracks once.
+- **Loading time is not the disk:** race start 38 s with a cold cache, 37 s warm, most of it menu pages; the loading page itself takes 1.7 s, the way from it to driving about 4 s.
+- **The game's own detail levels:** scale `S` at 0x01049180 (distance 200, visibility 1.8), written per view by FUN_005dea98 from the track's settings block (+0x20, +0x34; two copies on the heap). Multiplying them by 15 or dividing by 4 changed neither the
+  number of draws nor the picture at Suzuka, so they were left alone. Compare only while driving: the camera before the start moves by itself.
+- **Driver crash:** two threads were inside nvwgf2umx.dll at once. D3D locks the context for its own calls (SetMultithreadProtected), NVIDIA's direct calls (optical flow, slEvaluateFeature) do not take that lock while the display thread copies and presents.
+  They are now wrapped in `ctx_lock` / `g_ctxmt->Enter()`; order: DL_lock first, then the context. Probably also the crash of TODO 28 and the exits without a record. `[CRASH] in <module> +offset` names the module; `addr2line` on a `SYM=1` dll the line.
+- `tools/exitwatch.py FOLDER` = exit code of a game. `gt5.py quit` returns before the process is gone: wait for the pid before the next start, or spawn.py attaches to the dying game.
+- The keyboard only counts while our own window is in front. Launcher: dark, glossy GT5 look.
+- **The clean picture was taken one step too early (the biggest fault, in every race picture).** `pres_base` copied the picture right after the draw that samples the scene (fp 9FF6B857). That draw only parks the raw scene in the right two thirds of the
+  picture as scratch space; the picture itself is made by the two opaque full-screen draws after it (83D60A31 = exposure and depth effects, 4927862E = glow). So the "picture without instruments" was a dark squeezed copy, and motion blur, frame generation and
+  the lifting of the instruments all mixed it in: outlines of the whole picture at two thirds of its width, a vertical line at one third, garbled "Position / Lap". Now every opaque full-screen two-triangle draw into that picture renews the copy.
+- **Car bodies were treated as standing on the road.** The game leaves out hidden triangles, so the triangle counts of a car's 100-200 draws change every picture and dlss.inc did not find them again. `dl_match` now has a second pass by programs, similar
+  size and place (60 of 78 paired before, 108 of 109 after); fast wheels move as a whole without their spin (`dl_nospin`).
+- **The race intro had no camera.** `find_camera()` refused strong zooms (the TV cameras of the intro), so DLSS, ray tracing and exact motion were off for about 240 pictures at every start. Limit raised from 20x to 200x.
+- ps_fx: where the old picture shows something with another motion (the own car) the new picture's pixel is taken (`alien`), shadows stay with their car (`mean9`), pixels that do not change close to the camera stay (cockpit).
+- Instruments for this: `gt5.py knob 9 1`, then `fgshot` also saves the previous picture, the clean picture (fg_b), the blurred ones (fg_mp, fg_mc) and the motion (fg_xd raw); knob 9 = 2 shows the generated picture without instruments, 3 the search error; log
+  lines [DLWHO] and "[FG] exact motion ..., motion missing ...". A fault in a generated picture: look at fg_b first. `skip draw N 5000` = the picture right after draw N-1.
+- Two games with all options at once run out of memory on 16 GB (1 to 40 fps, torn pictures): film with one game.
+- **Frame generation cost the game speed** (Daytona 47 fps with it, 60 without, graphics card only 65-80 % busy): Present ran while holding the slot lock, DL_lock and the context, about 3 ms each, three times per picture. The slot lock is separate now (`P.scs`), the
+  display queue is larger and is asked with DO_NOT_WAIT: Daytona about 51 to 56. London starts vary too much to show it (old 42 and 50, new 44, 48 and 53). What is left is the driver working inside Present with the context locked ("[FG] ... Present x ms each");
+  the cure would be a second D3D11 device for the display, with shared textures and a shared fence.
+- Dust on asphalt at Daytona: the yellow line counted as soil. Strong yellow without green no longer does.

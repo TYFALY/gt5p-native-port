@@ -41,7 +41,9 @@ static const char* remote_tok() {
 }
 #include "debug.h"
 extern GtDbg g_dbg;
-static bool key(int vk) { return !g_dbg.menu && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+extern "C" __declspec(dllimport) void* __stdcall GetForegroundWindow(); extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId(); extern "C" __declspec(dllimport) unsigned long __stdcall GetWindowThreadProcessId(void*, unsigned long*);
+static bool in_front() { unsigned long pid = 0; void* w = GetForegroundWindow(); if (w) GetWindowThreadProcessId(w, &pid); return pid == GetCurrentProcessId(); }   // keys typed into another program are not for the game
+static bool key(int vk) { return !g_dbg.menu && in_front() && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
 // XInput controller (first connected one). Mapping: A cross, B circle, X square, Y triangle, LB/RB L1/R1, sticks, LS/RS L3/R3,
 // Start/Back. Triggers: default = GT5P's own scheme, RT -> Cross pressure (gas), LT -> Square pressure (brake);

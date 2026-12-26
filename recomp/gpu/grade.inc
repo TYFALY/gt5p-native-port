@@ -1,6 +1,6 @@
-// Remaster look (--grade[=0..2], ini grade=1): bloom, distance haze and colour grading of the finished 3D scene, before the game puts its HUD on top.
+// Remaster look (--grade[=0..2], ini grade=1): bloom and colour grading of the finished 3D scene, before the game puts its HUD on top.
 // Works on the picture the game already tone-mapped (8 bit, display-encoded), so it only reshapes it: soft contrast curve, a little more colour in dull areas,
-// slightly warm lights and cool shades. Haze uses the real depth in metres and leaves the sky and the mirror alone. Included by gpu.cpp after dxr.inc.
+// slightly warm lights and cool shades. Included by gpu.cpp after dxr.inc.
 static struct { bool parsed, tried, ok; float str; uint64_t frame; ID3D11PixelShader *down, *app; ID3D11Buffer* cb; ID3D11Texture2D *copy, *small; ID3D11ShaderResourceView *csrv, *ssrv; ID3D11RenderTargetView* srtv; ID3D11SamplerState* tri; uint32_t w, h; } GR;
 static float grade_str() { if (!GR.parsed) { GR.parsed = true; const char* c = strstr(opts(), "--grade"); GR.str = !c ? 0.f : c[7] == '=' ? (float)atof(c + 8) : 1.f; if (!(GR.str >= 0 && GR.str <= 2)) GR.str = 1; } return GR.str; }
 static const char* GR_SRC = R"HLSL(
@@ -14,12 +14,10 @@ float3 soft(float2 uv, float m) { float2 o = exp2(m) * float2(1 / 960.0, 1 / 540
 float3 glow(float3 c) { float l = max(c.r, max(c.g, c.b)); return c * saturate((l - 0.72) / 0.28) ; }
 float4 ps_app(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
   float3 c = S.Load(int3(sp.xy, 0)).rgb; float s = zp.z; bool inm = uv.x > mir.x && uv.y > mir.y && uv.x < mir.z && uv.y < mir.w;
-  if (cam.z > 0 && !inm) { float z = cam.y / min(Z.Load(int3(sp.xy, 0)) - cam.x, -1e-7);
-    if (z > 80 && z < 2500) { float3 air = lum(B.SampleLevel(ln, float2(0.5, 0.4), 8).rgb) * float3(1.16, 1.26, 1.40) + 0.04; c = lerp(c, air, (1 - exp(-(z - 80) / 1100)) * 0.38 * min(s, 1.5) * (1 - smoothstep(900, 2500, z))); } }
-  float3 b = glow(soft(uv, 1)) * 0.30 + glow(soft(uv, 3)) * 0.35 + glow(soft(uv, 4.5)) * 0.35; if (!inm) c = 1 - (1 - c) * (1 - saturate(b * 0.30 * s));
-  float l = lum(c), t = l * l * (3 - 2 * l), nl = lerp(l, t, 0.30 * s); nl = lerp(nl, pow(max(nl, 1e-4), 0.92), s * 0.8);   // contrast, then open the shades again
+  float3 b = glow(soft(uv, 1)) * 0.30 + glow(soft(uv, 3)) * 0.35 + glow(soft(uv, 4.5)) * 0.35; if (!inm) c = 1 - (1 - c) * (1 - saturate(b * 0.16 * s));
+  float l = lum(c), t = l * l * (3 - 2 * l), nl = lerp(l, t, 0.12 * s);   // a little contrast; the shades stay dark
   c *= nl / max(l, 1e-4); float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), sat = (mx - mn) / max(mx, 1e-3);
-  c = lerp(nl.xxx, c, 1 + 0.22 * s * (1 - sat)); c *= lerp(1, lerp(float3(0.975, 1.0, 1.03), float3(1.025, 1.0, 0.975), smoothstep(0.1, 0.8, nl)), s * cam.w);
+  c = lerp(nl.xxx, c, 1 + 0.14 * s * (1 - sat)); c *= lerp(1, lerp(float3(0.975, 1.0, 1.03), float3(1.025, 1.0, 0.975), smoothstep(0.1, 0.8, nl)), s * cam.w);
   float n = frac(52.9829189 * frac(dot(sp.xy, float2(0.06711056, 0.00583715)))) - 0.5;   // hides steps in the sky
   return float4(saturate(c + n / 255), 1); }
 )HLSL";

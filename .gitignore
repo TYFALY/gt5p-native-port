@@ -68,3 +68,4 @@ launch_test/
 launcher/build/
 recomp/optest/bin/
 texpack.pak
+texpack.use
