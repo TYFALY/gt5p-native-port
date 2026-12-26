@@ -259,6 +259,7 @@ void rt_dump(const char* path, uint32_t ea, uint32_t size) {
 // Functions already found, by address: the search through the 40,000 functions of the game took 3 % of the main thread. Filled as the calls come (a pointer is written in one go,
 // two threads can only write the same one), so only the pages of functions that are really called take memory.
 static PPUFunc* g_fast_fn; static const uint32_t FAST_LO = 0x10000, FAST_N = (0x00F40000u - FAST_LO) >> 2;
+#include "mypage.inc"
 void ppu_call_indirect(PPUContext& c, uint8_t* m, uint32_t addr) {
     if (__builtin_expect(g_script_on, 0) && c.thread_id == g_sctid) sc_frame(c, m, addr);
     if (__builtin_expect(g_script_on, 0) && ((uint32_t)c.lr == 0x007E7370u || (uint32_t)c.lr == 0x007E6B68u)) sc_event(c, m, addr);
@@ -317,7 +318,7 @@ static int dbg_threads(char* o, int cap) {   // one line per guest thread: call 
 extern "C" void rt_hits_start();
 GtDbg g_dbg;
 void dbg_init() {
-    g_fast_fn = (PPUFunc*)VirtualAlloc(nullptr, (size_t)FAST_N * 8, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    g_fast_fn = (PPUFunc*)VirtualAlloc(nullptr, (size_t)FAST_N * 8, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); mp_init();
     for (const char* p = rt_cmdline(); *p; p++) { const char* k = "--debug"; int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) g_dbg.on = 1; }
     g_dbg.size = sizeof g_dbg; g_dbg.speed = 100; g_dbg.mem = g_mem; g_dbg.hits = &g_hits; g_dbg.hits_start = rt_hits_start; g_dbg.threads = dbg_threads; g_dbg.script = sc_cmd; g_script_on = g_dbg.on;
 }

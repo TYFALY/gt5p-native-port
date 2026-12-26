@@ -983,3 +983,14 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - user_profile: cash (config.cash_limit 2000000), garage.pool[150] (1216 bytes a car: code at 0x34, colour byte 0x40, obtain id u16 at 0x4b0), garage.car_num / obtain_id / riding_id (the obtain id of the current car), record.events[64].result (0 gold, 1 silver, 2 bronze, -1 none), can_buy_f2007_07, can_watch_ending, quicktune_available; branch.can_you_try_race_s.
 - S class and the laurels appear when all results are set. Factory data of a car: setCarCode on the showroom object, then read its 1216-byte block.
 - Never call an engine function on a guessed object address: the game closes.
+
+## (az) My Page gadgets, dust removed, new launcher, 2026-12-26
+- The calendar, clock, map and weather of My Page were missing because the game asks its server for them. runtime/mypage.inc answers those questions itself
+  (`online.weather` = "1", `online.gtnews.enable`) and switches on the two script flags for calendar and weather. The date was wrong (1943) until syscalls 144/145 and cellRtc
+  returned the real clock.
+- Weather is made from typical values for the 21 towns (mypage_weather.h), by month and local hour. It is not live.
+- data/mypage.bmp: the scene without the menu, taken at the first blended draw after the scene copy, 8 s after the page was built. At 3 s the page is still dark (fade-in).
+- Dust effect removed everywhere; an old `dust=1` in gt5p.ini is ignored.
+- Launcher redrawn after My Page and the Options page: launcher/src/app.cpp (1600x900 units), map outlines in worldmap.h. All shapes are drawn by the program; the only game picture is the
+  player's own data/mypage.bmp.
+- Checked: 8 saved pictures same, launcher tests, window driven by keys and clicks, My Page after a visit to the dealerships, `--mypage=0`, one Daytona start (50 fps at the moment of reading, no errors).

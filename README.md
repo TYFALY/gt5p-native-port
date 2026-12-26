@@ -64,7 +64,7 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 - **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
 - **Richer picture:** gentle colour grading and a soft glow around bright spots. One switch brings back the original look.
 - **Clear-coat car paint:** bodywork gets a glossy lacquer layer, and metallic colours get fine flakes up close. `carpaint=0` brings back the PS3 paint.
-- **Lens flare and dust.** The lens flares when you face the sun, and cars that leave the asphalt raise dust (`flare`, `dust`; dust needs DLSS on).
+- **Lens flare.** The lens flares when you face the sun (`flare`).
 - **No more late textures.** After your first race on a track, the game knows its big textures and loads them while the loading screen is still up, even from a slow hard disk.
 - **Motion blur** on NVIDIA RTX cards: the road streaks past at speed while the gauges and your own car stay sharp. `motionblur=0` turns it off.
 - **Hands on the wheel.** The driver's hands are back in the cockpit view; earlier versions of this port left them out.
@@ -98,7 +98,7 @@ Frame generation adds a little delay; turn it off with `framegen=0`.
 There is no ready-made download, because the program is built from your own copy of the game.
 
 Once it is built, the launcher does the rest. Show it your disc image or disc folder and your `EMAIN.elf`. It checks both, remembers them, and gives you
-picture presets and a Play button.
+picture presets and a Play button. It looks like the game's own My Page, with your car behind it.
 
 <img src="docs/img/launcher.png" width="70%" alt="The launcher, ready to play">
 

@@ -381,6 +381,27 @@ static void pres_dump(ID3D11Texture2D* t, const char* name) {
 }
 // the game has just copied its finished 3D scene into the picture and is about to draw the instruments
 static bool pres_based(Surf& s) { return P.baseNew && P.baseOff == s.off; }   // the scene has arrived in this picture
+// A picture of My Page without the menu over it, for the launcher's background: data\mypage.bmp, 1600x900, each time the page has been open for eight seconds (it fades in slowly).
+extern "C" __declspec(dllexport) void gpu_mypage() { SNAP.at = (GetTickCount() + 8000) | 1; }
+static void snap_take(Surf& s) {
+    int late = SNAP.at ? (int)(GetTickCount() - SNAP.at) : -1; if (late > 4000) SNAP.at = 0;   // another page by now
+    if (late < 0 || late > 4000 || s.w < P.sw || s.h < P.sh || P.sw < 1600) return;
+    if (!SNAP.t || SNAP.w != P.sw || SNAP.h != P.sh) { if (SNAP.t) SNAP.t->Release(); SNAP.t = NULL; D3D11_TEXTURE2D_DESC d; s.t->GetDesc(&d); d.Width = P.sw; d.Height = P.sh; d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; if (FAILED(dev->CreateTexture2D(&d, NULL, &SNAP.t))) { SNAP.at = 0; return; } SNAP.w = P.sw; SNAP.h = P.sh; }
+    D3D11_BOX b = {0, 0, 0, P.sw, P.sh, 1}; ctx->CopySubresourceRegion(SNAP.t, 0, 0, 0, 0, s.t, 0, &b); SNAP.taken = true;
+}
+static DWORD WINAPI snap_write(LPVOID p) {   // area average down to 1600x900, then a 24-bit bmp
+    uint8_t* v = (uint8_t*)p; uint32_t w, h; memcpy(&w, v, 4); memcpy(&h, v + 4, 4); const uint8_t* s = v + 8; const uint32_t W = 1600, H = 900; std::vector<uint8_t> o(54 + W * H * 3);
+    uint32_t sz = (uint32_t)o.size(); o[0] = 'B'; o[1] = 'M'; memcpy(&o[2], &sz, 4); o[10] = 54; o[14] = 40; memcpy(&o[18], &W, 4); int32_t nh = -(int32_t)H; memcpy(&o[22], &nh, 4); o[26] = 1; o[28] = 24;
+    for (uint32_t y = 0; y < H; y++) for (uint32_t x = 0; x < W; x++) { uint32_t x0 = x * w / W, x1 = (x + 1) * w / W, y0 = y * h / H, y1 = (y + 1) * h / H, c[3] = {}, n = 0; if (x1 <= x0) x1 = x0 + 1; if (y1 <= y0) y1 = y0 + 1;
+        for (uint32_t j = y0; j < y1; j++) for (uint32_t i = x0; i < x1; i++, n++) for (int k = 0; k < 3; k++) c[k] += s[(j * w + i) * 4 + k]; for (int k = 0; k < 3; k++) o[54 + (y * W + x) * 3 + k] = (uint8_t)(c[2 - k] / n); }
+    if (FILE* f = fopen("data\\mypage.tmp", "wb")) { bool ok = fwrite(o.data(), 1, o.size(), f) == o.size(); ok = !fclose(f) && ok; if (ok) MoveFileExA("data\\mypage.tmp", "data\\mypage.bmp", MOVEFILE_REPLACE_EXISTING); }
+    free(v); return 0;
+}
+static void snap_flip() {   // the picture is finished: what was copied last is the scene as it looks under the menu
+    if (!SNAP.taken) return; SNAP.taken = false; SNAP.at = 0; D3D11_MAPPED_SUBRESOURCE m; if (FAILED(ctx->Map(SNAP.t, 0, D3D11_MAP_READ, 0, &m))) return;
+    uint8_t* v = (uint8_t*)malloc(8 + (size_t)SNAP.w * SNAP.h * 4); if (v) { memcpy(v, &SNAP.w, 4); memcpy(v + 4, &SNAP.h, 4); for (uint32_t y = 0; y < SNAP.h; y++) memcpy(v + 8 + (size_t)y * SNAP.w * 4, (const uint8_t*)m.pData + (size_t)y * m.RowPitch, SNAP.w * 4); }
+    ctx->Unmap(SNAP.t, 0); if (v) { HANDLE t = CreateThread(NULL, 0, snap_write, v, 0, NULL); if (t) CloseHandle(t); else free(v); }
+}
 static void pres_base(Surf& s) {
     if (!P.sc || !P.base[P.parity] || (!P.fg && mblur_str() <= 0) || s.w < P.sw || s.h < P.sh) return; D3D11_BOX b = {0, 0, 0, P.sw, P.sh, 1};
     ctx->CopySubresourceRegion(P.base[P.parity], 0, 0, 0, 0, s.t, 0, &b); P.baseOff = s.off; P.baseNew = true;
@@ -388,7 +409,7 @@ static void pres_base(Surf& s) {
 // called from gpu_flip with the display surface texture; dw x dh is the display size in guest rows, vs the surface's vertical supersampling
 static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
     static bool bad; if (bad) return; if (!P.tried && !pres_init()) { if (P.tried) { bad = true; if (P.sc) { P.sc->Release(); P.sc = NULL; } } return; }   // set-up failed for good: the window thread keeps its plain copy
-    if (!P.sc || !dw || !dh || !s.t) return;
+    if (!P.sc || !dw || !dh || !s.t) return; snap_flip();
     uint32_t sw = rnd(dw * hs), sh = rnd(dh * vs); if (sw > s.w) sw = s.w; if (sh > s.h) sh = s.h;
     RECT rc; GetClientRect(P.hwnd, &rc); uint32_t cw = rc.right, ch = rc.bottom; if (!cw || !ch) return;
     if (cw != P.scw || ch != P.sch) {      // window resized: wait for the presenter to drain, then rebuild the swapchain buffers and slots

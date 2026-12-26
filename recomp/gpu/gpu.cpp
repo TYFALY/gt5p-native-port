@@ -1149,7 +1149,8 @@ static struct { float tx, ty, A, B, zo, zs; uint64_t frame; uint32_t at; } g_cam
 #include "dxr.inc"
 #include "grade.inc"
 #include "air.inc"
-static void pres_base(Surf& s); static bool pres_based(Surf& s);   // present.inc
+static void pres_base(Surf& s); static struct { volatile uint32_t at; ID3D11Texture2D* t; uint32_t w, h, pic; bool taken; } SNAP; static void snap_take(Surf& s);   // present.inc: a picture of My Page for the launcher
+static bool pres_based(Surf& s);   // present.inc
 static bool d_drop_later;   // new picture sizes from the next picture on
 #include "dlss.inc"
 static void find_camera() {
@@ -1227,7 +1228,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (g_kc_dirty) { put(g_cbc, g_vconst, 512 * 16); g_kc_dirty = false; }
 
     // shader resources
-    bool scene0 = false;   // unit 0 is the 3D scene being copied to the picture
+    bool scene0 = false, scene1 = false;   // unit 0 is the 3D scene being copied to the picture
     ID3D11ShaderResourceView *zv[16] = {}, *cv[16] = {}, *vv[16] = {}; ID3D11ShaderResourceView* srv[16]; ID3D11SamplerState* smp[16]; ID3D11Texture2D* tmp[16]; ID3D11ShaderResourceView* tmpv[16]; int ntmp = 0;
     struct { uint32_t remap[16]; float tscale[64]; uint32_t afunc; float aref; uint32_t out32, pad, nodiff, pad3[3]; } S; memset(&S, 0, sizeof S);
     for (int u = 0; u < 16; u++) {
@@ -1277,7 +1278,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         }
         if (ts && !((ft == 5 && surf_bpp(*ts) == 4) || (ft == 4 && surf_bpp(*ts) == 2))) { surf_readback(*ts); ts = NULL; }
         if (ts) {
-            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); air_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
+            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); air_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { scene1 = true; rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
             if (ts == rt) {   // feedback: sample a copy
                 D3D11_TEXTURE2D_DESC d; ts->t->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
@@ -1383,6 +1384,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         float vsx, vsy; memcpy(&vsx, &g_reg[0xA30 / 4], 4); memcpy(&vsy, &g_reg[0xA34 / 4], 4);
         if (fabsf(vsx) * 2 * ax >= 0.9f * cw && fabsf(vsy) * 2 * ay >= 0.9f * ch) so = dxr_begin(rt, ds, ntris, zw && !(g_reg[0x310 / 4] & 1) && S.afunc == 7 && g_reg[0x324 / 4], (S.pad3[1] & 0xFFFF) != 0 && g_drawvs && g_drawvs->car); }   // shop windows and facades have environment maps too: only cars mirror
     if (sl) T2 = ms_now();
+    if (scene1) SNAP.pic = SNAP.at ? rt->off + 1 : 0; else if (SNAP.pic == rt->off + 1 && (g_reg[0x310 / 4] & 1)) { snap_take(*rt); SNAP.pic = 0; }   // the first blended draw is the menu
     rctx->DrawIndexed(ntris * 3, g_mib ? 0 : g_ib_pos / 4, (g_mvb ? 0 : (INT)(g_vb_pos / vst)) + g_mbase); if (so) { dxr_end(); g_bound = false; } if (scene0 || (ntris == 2 && gw == g_dispw && gh == g_disph && !(g_reg[0x310 / 4] & 1) && pres_based(*rt))) pres_base(*rt);   // the scene copy only parks the raw scene at the right of the picture; the two opaque full-screen draws after it (exposure and depth effects, glow) make the picture
     if (sl) { double T3 = ms_now(); static int nl_; if (T3 - T0 > 2 && nl_++ < 3000) logf_("[SLOW] frame %llu draw %.1f ms: textures %.1f (%u decoded) buffers and state %.1f DrawIndexed %.1f  ps %016llx vs %p tris %u\n", (unsigned long long)g_frame, T3 - T0, T1 - T0, g_prof.decodes - tex0, T2 - T1, T3 - T2, (unsigned long long)ps->key, (void*)g_drawvs, ntris); }
     if (!g_mvb) g_vb_pos += (vbytes + 15) & ~15u; if (!g_mib) g_ib_pos += (ibytes + 15) & ~15u;

@@ -131,12 +131,8 @@ static bool dl_make(Surf& scene) {
     logf_("[DLSS] %s: scene %ux%u -> picture %ux%u\n", DL.opt == 1 ? "DLAA" : DL.opt == 2 ? "quality" : DL.opt == 3 ? "balanced" : "performance", scene.w, scene.h, w, h); return DL.ps && DL.psv && DL.cb && DL.vs;
 }
 static float DL_cb[835][4]; static uint64_t DL_prep;
-static void dl_prepare() {   // pairs the objects once per picture; the dust (air.inc) needs the result before the scene is finished
+static void dl_prepare() {   // pairs the objects once per picture
     if (DL_prep == g_frame || !dl_on() || DL.began != g_frame || g_cam.frame != g_frame) return; DL_prep = g_frame; memset(DL_cb[771], 0, 64 * 16); dl_match(DL_cb + 2);
-    static float car[64][4]; int nc = 0, all = 0; const DObj* C = DL.obj[DL.cur]; const int n = DL.n[DL.cur];
-    auto moving = [&](const DObj& o) { float w = o.m[11]; double v = o.vel[0] * o.vel[0] + o.vel[1] * o.vel[1] + o.vel[2] * o.vel[2]; return !o.mir && o.link >= 0 && w > 1.5f && w < 130 && v > 0.12 * 0.12 && v < 4; };   // 26 km/h and more
-    for (int i = 1; i <= n; i++) all += moving(C[i]); for (int i = 1; i <= n; i++) if (moving(C[i]) && nc < 40) { AIR.rnd = AIR.rnd * 1664525u + 1013904223u; if (all > 40 && (AIR.rnd >> 8) % all >= 40) continue; car[nc][0] = C[i].m[3]; car[nc][1] = C[i].m[7]; car[nc][2] = C[i].m[11]; nc++; }
-    air_dust(DL.cam[0], DL.camok[0] && DL.last + 1 == g_frame, car, nc);
 }
 static void dl_who() {   // log: how the objects of this picture were paired (knob 9 with fgshot)
     logf_("[DLWHO] frame %u objects %d paired %d new %d\n", (unsigned)g_frame, DL.n[DL.cur], DL.matched, DL.fresh);

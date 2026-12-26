@@ -10,9 +10,11 @@ Put `PrologueLauncher.exe` next to `gt5p.exe` and `gt5p_gpu.dll` and start it.
 
 - **First start:** choose (or drop) your disc image or extracted disc folder, then your `EMAIN.elf`, then look at the PC check.
   Only `iso=` and `elf=` are written to `gt5p.ini`. Saves in `data\` are never touched.
-- **Later:** five tiles: Play, Game files (Verify files, Change disc, Open folder), Picture, Effects and Controls
-  (settings with Low to Ultra presets; Save or Cancel). Keys: arrows and Tab move, Left/Right change the selected setting,
-  Page Up/Down change section, Enter presses, Esc goes back.
+- **Later:** a main page laid out like the game's own My Page, with calendar, clock, world map and weather, and seven icons: Play, Picture,
+  Effects, Controls (settings with Low to Ultra presets; OK or Cancel), Game Files (Verify Files, Change Disc, Open Folder), Verify and Folder.
+  Keys: arrows and Tab move, Left/Right change the selected setting, Page Up/Down change section, Enter presses, Esc goes back.
+- The car behind the page is your own: the game saves `data\mypage.bmp` about 8 seconds after it shows My Page. Until then the page has a plain
+  dark background. The weather is typical for the town, month and hour. It is not a live forecast, and nothing is sent or fetched.
 - The game reads disc images only, so for a folder the launcher makes `disc\disc.iso` next to the game. The folder is only read.
 - It does not decrypt anything and contains no key or game file. `EMAIN.elf` is checked against the expected SHA-256 and against
   the readable header of `EMAIN.SELF` on your disc.

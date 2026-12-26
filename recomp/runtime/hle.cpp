@@ -71,11 +71,13 @@ extern const HleReg g_pad_handlers[]; extern const size_t g_pad_handler_count;
 extern const HleReg g_kernel_handlers[]; extern const size_t g_kernel_handler_count;
 extern const HleReg g_spurs_handlers[]; extern const size_t g_spurs_handler_count;
 extern const HleReg g_savedata_handlers[]; extern const size_t g_savedata_handler_count;
+extern const HleReg g_clock_handlers[]; extern const size_t g_clock_handler_count;
 static HleFn find_handler(const char* name) {
     for (size_t i = 0; i < g_audio_handler_count; i++) if (streq(g_audio_handlers[i].name, name)) return g_audio_handlers[i].fn;
     for (size_t i = 0; i < g_pad_handler_count; i++) if (streq(g_pad_handlers[i].name, name)) return g_pad_handlers[i].fn;
     for (auto& h : g_handlers) if (streq(h.name, name)) return h.fn;
     for (size_t i = 0; i < g_gcm_handler_count; i++) if (streq(g_gcm_handlers[i].name, name)) return g_gcm_handlers[i].fn;
+    for (size_t i = 0; i < g_clock_handler_count; i++) if (streq(g_clock_handlers[i].name, name)) return g_clock_handlers[i].fn;
     for (size_t i = 0; i < g_savedata_handler_count; i++) if (streq(g_savedata_handlers[i].name, name)) return g_savedata_handlers[i].fn;
     for (size_t i = 0; i < g_spurs_handler_count; i++) if (streq(g_spurs_handlers[i].name, name)) return g_spurs_handlers[i].fn;
     for (size_t i = 0; i < g_kernel_handler_count; i++) if (streq(g_kernel_handlers[i].name, name)) return g_kernel_handlers[i].fn;
