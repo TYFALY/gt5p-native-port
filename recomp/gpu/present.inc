@@ -86,6 +86,8 @@ static const char* PRES_SRC =
 "int2 med(Texture2D<int2> T, int2 p) { int2 c = fl(T, p); return md3(md3(fl(T, p + int2(1, 0)), c, fl(T, p - int2(1, 0))), c, md3(fl(T, p + int2(0, 1)), c, fl(T, p - int2(0, 1)))); }\n"   // single wrong vectors go
 "float ins(float2 u) { return all(u > 0.002) && all(u < 0.998) ? 1 : 0; }\n"
 "float3 dif(float3 x, float3 y) { return abs(x - y); }\n"
+// Did anything change around here? Asked pixel by pixel the answer was yes and no in turns along a bright edge that moved a little, and the edge came out as a row of dots (dark dashes on a sunlit roof).
+"float chg(float2 x) { float m = 0; [unroll] for (int k = 0; k < 9; k++) { float2 u = x + float2(k % 3 - 1, k / 3 - 1) * 1.6 / float2(1920, 1080); m = max(m, dot(dif(Cur.SampleLevel(lin, u, 0).rgb, Prev.SampleLevel(lin, u, 0).rgb), 1)); } return m; }\n"
 "float3 hud(float3 c, float2 x) { float3 f = Full.SampleLevel(lin, x, 0).rgb, b = Base.SampleLevel(lin, x, 0).rgb, b0 = Base0.SampleLevel(lin, x, 0).rgb;\n"
 // f = b * k + colour of the instrument. k from one picture: 0 when it is lighter than the scene, f / b when darker. Where the scene behind changed since the picture before, the two give k exactly
 // (white digits on a white number plate cannot be told apart in one picture).
@@ -129,15 +131,16 @@ static const char* PRES_SRC =
 "  float bw0 = xd(saturate(by)).w;\n"
 "  float3 c = 0; bool got = false; if (tt.y != 1 && pw(x) > 0 && (!ok || (near < 0.75 * bw && length((nv - xm(by)) * px) > 2.5 && ((crack && br >= 2.2) || !same(by + xm(by), bw0))))) { float2 b0 = ok ? by : x - (1 - t) * fv, z0 = ok ? by + xm(by) : x + t * fv; float w = ok ? bw : far; float2 m = ok ? xm(by) : fv;\n"   // shown by one picture only. Near and far moving alike uncover nothing: there the search only brought specks from beside
 "    static const float2 R[21] = {float2(0,0), float2(3,0), float2(-3,0), float2(0,3), float2(0,-3), float2(5,5), float2(-5,5), float2(5,-5), float2(-5,-5), float2(9,0), float2(-9,0), float2(0,9), float2(0,-9), float2(15,0), float2(-15,0), float2(0,15), float2(0,-15), float2(24,0), float2(-24,0), float2(0,24), float2(0,-24)};\n"
-"    if (ins(b0) + ins(z0) > 0) [loop] for (int k = 0; k < 21 && !got; k++) { float2 b = b0 + R[k] / px, a = z0 + R[k] / px; if (clr(b, w, m, nv)) { c = Cur.SampleLevel(lin, b, 0).rgb; got = true; } else if (clp(a, w, m, nv)) { c = Prev.SampleLevel(lin, a, 0).rgb; got = true; } } }\n"
+"    if (ins(b0) + ins(z0) > 0) [loop] for (int k = 0; k < (near < 1.5 ? 9 : 21) && !got; k++) { float2 b = b0 + R[k] / px, a = z0 + R[k] / px; if (clr(b, w, m, nv)) { c = Cur.SampleLevel(lin, b, 0).rgb; got = true; } else if (clp(a, w, m, nv)) { c = Prev.SampleLevel(lin, a, 0).rgb; got = true; } } }\n"
 "  if (got) {}\n"
 "  else if (ok && any(by != saturate(by))) { float2 z = by + xm(by); if (tt.y != 1 && alien(z, xm(by))) { c = Cur.SampleLevel(lin, x, 0).rgb; bw = 1e9; } else if (all(z > 0.002) && z.x < 0.998 && z.y < 0.998) c = Prev.SampleLevel(lin, z, 0).rgb; else c = Cur.SampleLevel(lin, saturate(by), 0).rgb; }\n"   // already out of the new picture: the old one has it
 "  else if (ok) { float2 v = xm(by), z = by + v; float3 n = Cur.SampleLevel(lin, by, 0).rgb, o = Prev.SampleLevel(lin, z, 0).rgb; float e = dot(dif(n, o), 1); c = lerp(n, lerp(o, n, t), ins(z) * (1 - smoothstep(0.08, 0.25, e)) * (same(z, bw0) ? 1 : 0));\n"
 "    if (tt.y != 1 && near < 0.75 * bw && same(z, bw0) && ins(z) > 0) { bool cn = clr(by, bw, v, nv), co = clp(z, bw, v, nv); if (co && !cn) c = o; else if (cn && !co) c = n; } }\n"   // motion blur smears a car some pixels onto the road: take the picture that is clean here, or the smear stays behind as a line of its own   // was hidden or changed since: only the new picture knows it
+"  else if (tt.y != 1 && near < 1.5 && (xz0 > 1.5 || pw(x) > 1.5)) c = xz0 > 1.5 ? Cur.SampleLevel(lin, x, 0).rgb : Prev.SampleLevel(lin, x, 0).rgb;\n"   // a side window narrower than the way of the landscape behind it: neither picture shows this point. Whole pieces of one picture, no search for crumbs
 "  else { float2 z = x + t * fv, zc = x - (1 - t) * fv; c = tt.y != 1 && alien(z, fv) ? Cur.SampleLevel(lin, x, 0).rgb : ins(z) ? Prev.SampleLevel(lin, z, 0).rgb : Cur.SampleLevel(lin, saturate(x - (1 - t) * fv), 0).rgb; }\n"   // only the old picture shows this place: background that is being covered
 "  float3 a0 = Cur.SampleLevel(lin, x, 0).rgb; float keep = 0, lm = length(xm(x) * px); [branch] if (lm > 4 && bw > 0.9 * xz0 && still < 0.3 * lm) { float3 mA = mean9(Cur, x), mC = ok ? mean9(Cur, saturate(by)) : c; float moved = tt.y == 1 ? 1 : smoothstep(0.04, 0.12, dot(dif(mC, mA), 1)) * smoothstep(4, 10, lm);\n"   // averages: single pixels of moving asphalt made the edge of a shadow fray
 "    [branch] if (moved > 0) keep = (1 - smoothstep(0.02, 0.07, dot(dif(mA, mean9(Prev, x)), 1))) * moved * (1 - smoothstep(0.35, 0.6, dot(dif(c, a0), 1))); }\n"   // a shadow stays with its car (something near here that hardly moves on the screen; while the camera pans nothing does, and the rule tore windows and walls), not with the road it lies on: same brightness here in both pictures, another one where the road point came from
-"  if (tt.y != 1 && (xz0 < 1.5 || max(xw(saturate(x + float2(0, 60 / px.y))), xw(saturate(x - float2(0, 60 / px.y)))) < 1.5)) keep = max(keep, 1 - smoothstep(0.02, 0.07, dot(dif(a0, Prev.SampleLevel(lin, x, 0).rgb), 1)));\n"   // the cockpit (its screens write no depth, so look above and below too): what did not change there did not move either
+"  if (tt.y != 1 && (xz0 < 1.5 || max(xw(saturate(x + float2(0, 60 / px.y))), xw(saturate(x - float2(0, 60 / px.y)))) < 1.5)) keep = max(keep, 1 - smoothstep(0.03, 0.09, chg(x)));\n"   // the cockpit (its screens write no depth, so look above and below too): what did not change there did not move either
 "  if (tt.y == 2) return float4(c, 1); if (tt.y == 3) return float4(got ? 1 : crack ? 0.5 : 0, ok ? (same(by + xm(by), bw0) ? 0 : 0.5) : 1, keep, 1);\n"
 "  c = lerp(c, a0, keep);\n"
 "  return float4(hud(c, x), 1); }\n"
@@ -151,7 +154,7 @@ static const char* PRES_SRC =
 "  float o1 = saturate(1.6 - r1 * 0.35) * ins(y + fy), o2 = saturate(1.6 - r2 * 0.35) * ins(z + fz); e1 += 3 * (1 - ins(y)); e2 += 3 * (1 - ins(z));\n"   // nothing to take from beyond the edge of the screen
 "  float3 m1 = lerp(c1, lerp(p1, c1, t), o1), m2 = lerp(p2, lerp(p2, c2, t), o2);\n"   // no counterpart in the other picture: use the one that has it
 "  float w1 = 1 / (0.02 + e1 * e1), w2 = 1 / (0.02 + e2 * e2); float3 c = (m1 * w1 + m2 * w2) / (w1 + w2);\n"
-"  float3 a0 = Cur.SampleLevel(lin, x, 0).rgb, b0 = Prev.SampleLevel(lin, x, 0).rgb; float s = dot(dif(a0, b0), 1); c = lerp(a0, c, smoothstep(0.015, 0.05, s)); if (tt.w > 0) c = hud(c, x);\n"   // unchanged pixels (instruments, menus) stay as they are
+"  float3 a0 = Cur.SampleLevel(lin, x, 0).rgb; c = lerp(a0, c, smoothstep(0.02, 0.06, chg(x))); if (tt.w > 0) c = hud(c, x);\n"   // unchanged pixels (instruments, menus) stay as they are
 "  return float4(c, 1); }\n"
 // ---- motion blur (--motionblur[=0..2], ini motionblur=1): every pixel is averaged along its own way since the last picture, as a film camera with a half-open shutter sees it.
 // What stands still on the screen (instruments, the own car) stays sharp and does not smear into the rest. tt.x = shutter, 0.5 = half of the time between two pictures.
@@ -185,6 +188,13 @@ static struct {
     // The pictures are shared; fence fA: picture ready (game -> display), fB: picture copied (display -> game). d2 == dev when the system cannot do that.
     ID3D11Device* d2; ID3D11DeviceContext* c2; ID3D11DeviceContext4 *c4, *c24; ID3D11Fence *fA, *fA2, *fB, *fB2; HANDLE fe; uint64_t nA, nB; double period; bool xdOk[2];
 } P;
+// Debug command "presload FILE": the shaders of this file from a text file into the running game (tools/presload.py writes it from present.inc). Seconds instead of a build and a race start.
+static void pres_reload(const char* file, std::string& o) {
+    std::string t; if (FILE* f = fopen(file, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); } if (t.empty()) { o += "error: no such file\n"; return; }
+    struct { const char* e; ID3D11PixelShader** p; } L[] = {{"ps_blit", &P.blit}, {"ps_flow", &P.flow}, {"ps_fi", &P.fi}, {"ps_mblur", &P.mblur}, {"ps_fx", &P.fx}, {"ps_hud", &P.hud}, {"ps_dil", &P.dil}};
+    for (auto& l : L) { ID3DBlob *c = NULL, *e = NULL; ID3D11PixelShader* q = NULL; if (FAILED(D3DCompile(t.data(), t.size(), NULL, NULL, NULL, l.e, "ps_5_0", 0, 0, &c, &e))) { o += std::string("error: ") + l.e + " " + (e ? (char*)e->GetBufferPointer() : "?") + "\n"; continue; }
+        if (SUCCEEDED(dev->CreatePixelShader(c->GetBufferPointer(), c->GetBufferSize(), NULL, &q))) { *l.p = q; o += std::string(l.e) + " "; } c->Release(); } o += "loaded\n";   // the old ones stay: the display may still use them
+}
 static int g_nofps = -1; static bool g_nofx = false;   // g_nofx: optical flow even where the exact motion is known (comparison)
 // How much of the blur to keep: when the game skips a moment (a hiccup) or cuts, the camera jumps and one picture would be smeared from edge to edge. Way of five points 40 m ahead, in 1920x1080 pixels, against what it was before.
 static float mblur_calm() {

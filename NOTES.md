@@ -1026,3 +1026,14 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - One game can now write several captures (gcm.cpp g_cap_on).
 - A paused menu is not redrawn: settings changed during `pause` do not show. Compare live, taking turns between settings.
 - Open: small dark dashes on the sunlit roof and windscreen edge of the Evo X in the garage's side view, seen live only. Not DLSS, motion blur, ray tracing, shadowres or cuberes (each switched off live, still there). Not yet compared live with the PS3 settings, so it may be original.
+
+## (bc) Soft shadows, sharpening, replay blur, glitch finder (2026-12-26)
+- DLSS 5: the public Streamline kit 2.14.16 names the feature (`sl.dlss_nr`, id 1004) but holds no dll, header or guide for it. Nothing to integrate until NVIDIA publishes it. The inputs it needs (colour, motion) exist in dlss.inc.
+- post.inc = finishing pass on the DLSS picture before the instruments: `sharpen`, `dof` (only with a narrow replay camera, focus on the car nearest the middle). gpu.cpp SOFT_SRC = soft sun shadow (`shadowsoft`).
+- DLSS model `aimodel`: automatic = M up to 1440p (about 0.3 ms), NVIDIA's choice at 4K (M costs 4 ms there).
+- Dashes behind and under moving cars = DLSS (gone with dlss=0). Fixed with dlss.inc `passed()` (was a moving thing on this spot?) together with model M. Not separated: model 0 with passed() was never photographed at the right moment.
+- London crowd at 4K: soft shadows 0.7 ms, sharpening and blur 0.4 ms (PC not free, a browser used 2 cores).
+- New shader text = new cache keys = missing roads at the first race. soft_standin() draws with the old form until the new one is built (Suzuka and Fuji checked with an old pack).
+- tools/glitch.py: look at glitch_*_seen.png first. The first full run filmed the race intro, so its low counts prove nothing. The corrected version (waits 12 s) has not been run yet.
+- A new option must not begin with the name of an existing one (strstr): --softshadow switched on --soft. `gt5.py pause` does not redraw: compare settings in the game's own pause menu or in a replay.
+- Open: run glitch.py on all tracks, look at the cockpit's side windows in generated pictures after the present.inc change, launcher settings (written and built, not tested or installed).

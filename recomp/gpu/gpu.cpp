@@ -491,7 +491,7 @@ static ID3D11ShaderResourceView* mem_texture(int u, uint32_t ea, uint32_t fmt, u
 // Uncached shaders compile on worker threads while the game runs (--replay/--capture stay synchronous): the draw that
 // needs one is skipped for a frame or two instead of stalling the whole game ~85 ms per new shader.
 #include "shpack.inc"
-struct CJob { char* src; size_t n; char target[8]; uint64_t h; void* volatile* slot; ID3DBlob* code; };   // code: already compiled (from the pack), only the driver has to take it
+struct CJob { char* src; size_t n; char target[8]; uint64_t h; void* volatile* slot; ID3DBlob* code; bool stand; };   // code: already compiled (from the pack), only the driver has to take it
 static CJob g_jobs[2048]; static volatile long g_jh, g_jt; static CRITICAL_SECTION g_jcs; static HANDLE g_jsem;
 static DWORD WINAPI compile_worker(void*) {
     for (;;) {
@@ -507,7 +507,7 @@ static DWORD WINAPI compile_worker(void*) {
             code->Release();
         } else logf_("[GPU] shader compile failed: %.1500s\n", err ? (char*)err->GetBufferPointer() : "?");
         if (err) err->Release();
-        if (sh) InterlockedExchangePointer((void* volatile*)j.slot, sh);
+        if (sh && !j.stand) InterlockedExchangePointer((void* volatile*)j.slot, sh); else if (sh && InterlockedCompareExchangePointer((void* volatile*)j.slot, sh, NULL)) ((IUnknown*)sh)->Release();   // a stand-in never replaces the real one
         free(j.src);
     }
     return 0;
@@ -541,9 +541,9 @@ static void r_async(int on) {
         SYSTEM_INFO si; GetSystemInfo(&si); for (int i = 0; i < (si.dwNumberOfProcessors >= 8 ? 4 : 2); i++) { HANDLE t = CreateThread(NULL, 0, compile_worker, NULL, 0, NULL); if (t) CloseHandle(t); } }   // normal priority: below-normal starved behind spinning game threads on 4 cores (black picture)
     g_async = on != 0; if (on) warm_start();
 }
-static bool job_put(const char* src, size_t n, const char* target, uint64_t h, void* volatile* slot, ID3DBlob* code) {   // pixel shaders come from the renderer thread, vertex shaders from the RSX thread
+static bool job_put(const char* src, size_t n, const char* target, uint64_t h, void* volatile* slot, ID3DBlob* code, bool stand = false) {   // pixel shaders come from the renderer thread, vertex shaders from the RSX thread
     EnterCriticalSection(&g_jcs); bool ok = g_jt - g_jh < 2000;
-    if (ok) { CJob& j = g_jobs[g_jt & 2047]; j.src = NULL; if (!code) { j.src = (char*)malloc(n); memcpy(j.src, src, n); } j.n = n; strcpy(j.target, target); j.h = h; j.slot = slot; j.code = code; g_jt++; }
+    if (ok) { CJob& j = g_jobs[g_jt & 2047]; j.src = NULL; if (!code) { j.src = (char*)malloc(n); memcpy(j.src, src, n); } j.n = n; strcpy(j.target, target); j.h = h; j.slot = slot; j.code = code; j.stand = stand; g_jt++; }
     LeaveCriticalSection(&g_jcs); if (ok) ReleaseSemaphore(g_jsem, 1, NULL); return ok;
 }
 // A shader from the pack still has to be translated by the graphics driver: well under 1 ms when the driver has it in its own cache, up to 2 s when not (a race start on Suzuka stood
@@ -554,6 +554,15 @@ static void job_wait(void* volatile* slot, char kind) {
     LONGLONG lim = 8 * ms - used[k]; if (lim > 4 * ms) lim = 4 * ms; b = a;
     while (!*slot && b.QuadPart - a.QuadPart < lim) { SwitchToThread(); QueryPerformanceCounter(&b); }
     used[k] += b.QuadPart - a.QuadPart;
+}
+// A program that reads the shadow map, built for the first time with the soft shadow: until it is ready (up to seconds) its old form with the hard edge stands in, if the pack has that one.
+// Without this whole roads and cars were missing at the first race. The old form = the same text without SOFT_SRC and with txc for txs.
+static void soft_standin(const char* src, size_t n, size_t k0, const char* target, void* volatile* slot) {
+    static const char A[] = "#define SEARCH ", E[] = "//endsoft\n", X[] = "remap[3][1], IN.pos.xy)"; const char *e = src + n, *a = std::search(src, e, A, A + sizeof A - 1), *b = std::search(a, e, E, E + sizeof E - 1); if (b == e) return; b += sizeof E - 1;
+    std::string o(src + k0, a); o.append(b, e); for (size_t p = 0; (p = o.find("txs(13, ", p)) != std::string::npos; p += 3) o[p + 2] = 'c'; for (size_t p = 0; (p = o.find(X, p)) != std::string::npos; ) o.replace(p, sizeof X - 1, "remap[3][1])");
+    uint64_t h = 1469598103934665603ull; for (char c : o) h = (h ^ (uint8_t)c) * 1099511628211ull; static int got, no;
+    if (warm_take(h, target[0], slot)) got++; else if (ID3DBlob* c = sp_get(h, target[0])) { got++; if (job_put(NULL, 0, target, h, slot, c, true)) job_wait(slot, target[0]); else c->Release(); } else no++;
+    static int nl; if (nl++ < 400 && nl % 20 == 1) logf_("[GPU] soft shadow programs being built: %d with their old form meanwhile, %d without\n", got, no);
 }
 static ID3DBlob* compile(const char* src, size_t n, const char* target, void* volatile* slot = NULL) {
     static char dir[MAX_PATH]; if (!dir[0]) { GetModuleFileNameA(NULL, dir, MAX_PATH - 32); char* q = strrchr(dir, '\\'); strcpy(q ? q + 1 : dir, "shadercache"); if (getenv("GT5P_HLSL")) CreateDirectoryA(dir, NULL); }
@@ -569,6 +578,7 @@ static ID3DBlob* compile(const char* src, size_t n, const char* target, void* vo
     sp_open(); if (slot && g_async && warm_take(h, target[0], slot)) return NULL;
     ID3DBlob* code = sp_get(h, target[0]);
     if (code) { if (!slot || !g_async || !job_put(NULL, 0, target, h, slot, code)) return code; job_wait(slot, target[0]); return NULL; }   // NULL: the worker fills the slot
+    if (slot && g_async && target[0] == 'p') soft_standin(src, n, k0, target, slot);
     if (slot && g_async && job_put(src, n, target, h, slot, NULL)) return NULL;
     ID3DBlob* err = NULL;
     HRESULT hr = D3DCompile(src, n, NULL, NULL, NULL, "main", target, D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
@@ -731,12 +741,30 @@ static const char* HAZE_SRC = "float4 hznoise(Texture2D t, SamplerState sm, floa
 // Screen effects (the game's speed blur, heat haze, bloom) read pictures from a scratch area that holds several one below the other. The hardware clamps at the edge of the picture, D3D11 only at the
 // edge of the whole area: the lowest lines showed the top of the next picture. gpu_draw puts the last place that may be read into tscale.zw. Only these programs, so that all other shaders stay as they are.
 static bool sub_prog(uint32_t k) { static const uint32_t K[] = {0x83D60A31, HAZE_KEY, 0x5BCF8A16, 0xB2FD4D5B, 0xCA743534, 0xF6DA182B, 0xB06D1011, 0x164C9811, 0x9FF6B857}; for (uint32_t x : K) if (x == k) return true; return false; }
+// Soft edges of the sun's shadow (--shadowsoft=0..2, ini shadowsoft): close to what throws it a shadow is sharp, further away it gets wider (PCSS). Only programs that read the shadow map (unit 13) get this text,
+// all others keep theirs and stay valid in the shader cache. ts.w >= 2: soft, its fraction = turn of the pattern in this picture (DLSS averages the grain away).
+static const char* SOFT_SRC = R"HLSL(
+float ssoft(Texture2D<float> t, SamplerState sm, float3 c, float2 dx, float2 dy, float2 dz, float4 ts, float2 sp) { uint f = (uint)ts.z; float w, h; t.GetDimensions(w, h); float r = saturate(c.z), str = floor(ts.w - 1) / 16, G = 1.0 / 1024;
+  float det = dx.x * dy.y - dx.y * dy.x; float2 g = abs(det) < 1e-16 ? 0 : float2(dy.y * dz.x - dx.y * dz.y, dx.x * dz.y - dy.x * dz.x) / det; g = clamp(g, -0.6, 0.6);
+  float a = 6.2831853 * frac(52.9829189 * frac(dot(sp, float2(0.06711056, 0.00583715))) + frac(ts.w)), n = 0, dist = 0, s, q; float2 cs, o; sincos(a, cs.y, cs.x);
+  [unroll] for (int i = 0; i < 12; i++) { sincos(i * 2.3999632, s, q); o = sqrt((i + 0.5) / 12) * SEARCH * str * G * float2(q * cs.x - s * cs.y, q * cs.y + s * cs.x); float2 u = c.xy + o; if (any(u < 0) || any(u > 1)) continue; float z = t.Load(int3(int2(u * float2(w, h)), 0)), rr = saturate(r + dot(g, o)); if (zcmp(f, rr, z) == 0) { n++; dist += abs(rr - z); } }
+  float pen = n > 0 ? clamp(dist / n * WIDEN * str, 0.5, SEARCH * str) * G : 0.5 * G, l = 0;
+  [unroll] for (int k = 0; k < 16; k++) { sincos(k * 2.3999632, s, q); o = sqrt((k + 0.5) / 16) * pen * float2(q * cs.x - s * cs.y, q * cs.y + s * cs.x); float2 u = c.xy + o; if (any(u < 0) || any(u > 1)) { l++; continue; } float rr = saturate(r + dot(g, o)); float4 z = t.GatherRed(sm, u); float2 fr = frac(u * float2(w, h) - 0.5);
+    float4 e = float4(zcmp(f, rr, z.x), zcmp(f, rr, z.y), zcmp(f, rr, z.z), zcmp(f, rr, z.w)); l += lerp(lerp(e.w, e.z, fr.x), lerp(e.x, e.y, fr.x), fr.y); }
+  return l / 16; }
+float4 txs(uint u, Texture2D t, SamplerState sm, Texture2D<float> z, TextureCube tc, Texture3D tv, float3 c, float4 ts, uint rm, float2 sp) { float2 uv = c.xy * ts.xy, dx = ddx(uv), dy = ddy(uv), dz = float2(ddx(c.z), ddy(c.z));
+  [branch] if (((pad3.x >> u) & 1) && ts.w >= 2) return ssoft(z, sm, float3(uv, c.z), dx, dy, dz, ts, sp).xxxx; return txc(u, t, sm, z, tc, tv, c, ts, rm); }
+//endsoft
+)HLSL";
+static float g_softsh = -1; static float softsh();
+static bool g_soft_src;   // the program being built reads the shadow map
 static bool g_resolve_src;   // the program being built has a floor: its unit 0 taps can be the scene copy
 static void tex_expr(char* o, uint32_t u, const char* c, bool ex) {
     if (g_pskey == HAZE_KEY && u == 1) { sprintf(o, "hznoise(T[1], SM[1], (%s).xy)", c); return; }
     char sub[900]; if (!ex && sub_prog(g_pskey)) { snprintf(sub, sizeof sub, "float3(tscale[%u].z > 0 ? min((%s).xy, tscale[%u].zw) : (%s).xy, (%s).z)", u, c, u, c, c); c = sub; }
     char lim[1200]; if (g_pskey == HAZE_KEY && u == 2) { snprintf(lim, sizeof lim, "float3(clamp((%s).xy, 0.0012, 0.9988), 0)", c); c = lim; }
     if (u == 0 && g_resolve_src && !ex) { sprintf(o, "((pad3.z >> 16) ? rsamp((%s).xy * tscale[0].xy, remap[0][0]) : txc(0, T[0], SM[0], TZ[0], TC[0], TV[0], %s, tscale[0], remap[0][0]))", c, c); return; }
+    if (u == 13 && !ex && g_soft_src) { sprintf(o, "txs(13, T[13], SM[13], TZ[13], TC[13], TV[13], %s, tscale[13], remap[3][1], IN.pos.xy)", c); return; }
     o += sprintf(o, "%stxc(%u, T[%u], SM[%u], TZ[%u], TC[%u], TV[%u], %s, tscale[%u], remap[%u][%u])", ex ? "bx2(" : "", u, u, u, u, u, u, c, u, u >> 2, u & 3);
     if (ex) sprintf(o, ", remap[%u][%u])", u >> 2, u & 3);
 }
@@ -746,6 +774,8 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
     { static char* longhead; if (np > 512 && !longhead) { size_t n = strlen(PS_HEAD); const char* q = strstr(PS_HEAD, "K[512]"); longhead = (char*)malloc(n + 2); size_t a = (size_t)(q - PS_HEAD);   // short programs keep their old text: the shader cache stays valid
         memcpy(longhead, PS_HEAD, a); memcpy(longhead + a, "K[2048]", 7); memcpy(longhead + a + 7, q + 6, n - a - 6 + 1); }
       s.f("// fp %08x key %08X\n%s", g_reg[0x8E4 / 4], g_pskey, np > 512 ? longhead : PS_HEAD); }   // first line: not part of the cache key
+    g_soft_src = false; for (int pc = 0; pc < np; pc++) { uint32_t op = (prog[pc].w[0] >> 24) & 0x3F; if ((op == 23 || op == 24 || op == 25 || op == 47 || op == 49) && ((prog[pc].w[0] >> 17) & 15) == 13) g_soft_src = true; if (prog[pc].w[0] & 1) break; }
+    if (g_soft_src) s.f("#define SEARCH 5\n#define WIDEN 400\n%s", SOFT_SRC);
     if (has_floor(prog, np) || g_pskey == MENUCOPY_KEY) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC); const bool paint = paint_prog(prog, np); if (paint) { int k = paint_sun(prog, np); s.f("#define KEY 0x%08X\n#define KIND %d\n", g_pskey, paint_kind(prog, np)); if (k >= 0) s.f("#define SUN K[%d].xyz\n", k); else s.f("#define SUN float3(0, 0, 0)\n"); s.f("%s", paint_src()); }
     bool wpos = false; for (int pc = 0; pc < np; pc++) { const FPIns& I = prog[pc]; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 1 && ((I.w[0] >> 13) & 0xF) == 0) wpos = true; if (I.w[0] & 1) break; }
     s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / (float2(pad3.z & 255, (pad3.z >> 8) & 255) / 48)" : ""); if (paint) s.f(" p_init(f);\n");   // pad3.z: render scale, so the program sees guest pixels
@@ -1183,6 +1213,7 @@ static void find_camera() {
 static int g_shres = -1, g_cuberes = -1; static bool cube_face(uint32_t off, uint32_t cw);
 static int opt_scale(int& v, const char* key, int def) { if (v < 0) { const char* p = strstr(opts(), key); size_t n = strlen(key); v = !p ? def : p[n] == '=' ? atoi(p + n + 1) : 1; if (v < 1) v = 1; if (v > 4) v = 4; } return v; }
 static int shadowres() { return opt_scale(g_shres, "--shadowres", 4); }
+static float softsh() { if (g_softsh < 0) g_softsh = opt_real("--shadowsoft", 0, 1, 2); return g_softsh; }
 static int cuberes() { return opt_scale(g_cuberes, "--cuberes", 4); }
 static bool shadow_pass() { uint32_t f = g_reg[0x208 / 4]; return !((f >> 12) & 0xF) && g_reg[0x200 / 4] >> 16 == 1024 && g_reg[0x204 / 4] >> 16 == 1024 && ((g_reg[0x220 / 4] & 0xF) == 0 || ((g_reg[0x20C / 4] & 0xFFFFFF) <= 64 && ((f >> 8) & 0xF) != 2)); }
 static void scale_of(float* hs, float* vs) {
@@ -1260,6 +1291,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
                 zv[u] = zs->zsrv; S.pad3[0] |= 1u << u;
                 S.tscale[u * 4] = un ? 1.f / w : 1.f; S.tscale[u * 4 + 1] = un ? 1.f / h : 1.f;
                 S.tscale[u * 4 + 2] = (float)((g_tex[u][2] >> 28) & 7); S.tscale[u * 4 + 3] = ((g_tex[u][5] >> 24) & 0xF) == 2 ? 1.f : 0.f;
+                if (u == 13 && softsh() > 0 && S.tscale[u * 4 + 3] > 0) S.tscale[u * 4 + 3] = 1 + rnd(softsh() * 16) + (dl_on() ? (g_frame & 7) / 8.f : 0);   // see SOFT_SRC
                 static int nl; if (nl++ < 40) logf_("[SHADOW] u%d depth tex %08x %ux%u zfunc %u lin %g surf %ux%u addr %08x ctl0 %08x ctl1 %08x filt %08x border %08x fp %08x\n", u, toff, w, h, (unsigned)S.tscale[u * 4 + 2], S.tscale[u * 4 + 3], zs->w, zs->h, g_tex[u][2], g_tex[u][3], g_tex[u][4], g_tex[u][5], g_tex[u][7], g_reg[0x8E4 / 4]);
                 if (getenv("GT5P_SHDUMP")) { static int dumped; if (!dumped++) {   // debug: write the shadow depth map as shadowmap.pgm (24-bit depth -> 8 bit) + stats
                     D3D11_TEXTURE2D_DESC dd; zs->t->GetDesc(&dd); dd.Usage = D3D11_USAGE_STAGING; dd.BindFlags = 0; dd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; ID3D11Texture2D* st = NULL;

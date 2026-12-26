@@ -83,11 +83,15 @@ The file explains every setting. The picture ones:
 | `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
 | `texpack` | 1 | sharper textures from `texpack.pak`, if you have made one |
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |
+| `shadowsoft` | 1.5 | sun shadows are sharp where things touch the ground and softer further away; 0 = hard edges, up to 2 |
 | `cuberes` | 4 | sharpness of the reflections in car paint, glass and chrome (1 = PS3) |
 | `carpaint` | 1 | glossy lacquer on car bodies, fine flakes in metallic colours; 0 = PS3 paint, up to 2 |
 | `grade` | 1 | brighter shade, colour and soft glow; 0 = original look, up to 2 |
 | `flare` | 1 | lens flare while the sun is in view; 0 = off, up to 2 |
 | `motionblur` | 1 | road and scenery streak with speed in races, instruments stay sharp; 0 = off, up to 2. NVIDIA RTX cards only |
+| `dof` | 1 | in replays the scenery nearest and furthest from the camera is a little out of focus; 0 = off, up to 2. Needs DLSS on |
+| `sharpen` | 0.6 | sharpening after DLSS, 0 to 1 |
+| `aimodel` | 0 | DLSS model: 0 = automatic (M up to 1440p, NVIDIA's choice above), 10 to 13 = J, K, L, M |
 | `fogfix` | 1 | coloured, shaded grandstand crowds (the fog factor the PS3 hands to shader programs) |
 | `crowdres` | 4 | size of the picture the crowd figures are drawn from (1 = PS3 size, up to 4) |
 | `debug` | 1 | F1 menu and the local pipe for `tools/gt5.py`; 0 turns both off |

@@ -27,6 +27,7 @@ static const DOpt D_OPT[] = {
     {"rtview", "  show the light alone", 0, 1, 1, [] { return (double)g_rtview; }, [](double v) { g_rtview = v > 0; }},
     {"ssao", "Simple ambient occlusion", 0, 2, 0.25, [] { return (double)SSAO.str; }, [](double v) { SSAO.str = (float)v; }},
     {"shadows", "Sun shadows", 0, 1, 1, [] { return (double)g_shadowcmp; }, [](double v) { g_shadowcmp = v > 0; }},
+    {"shadowsoft", "  soft edges", 0, 2, 0.25, [] { return (double)softsh(); }, [](double v) { g_softsh = (float)v; }},
     {"shadowres", "  shadow sharpness (1 = PS3)", 1, 4, 1, [] { return (double)shadowres(); }, [](double v) { g_shres = (int)v; d_drop_surfaces(); }},
     {"cuberes", "Car reflection sharpness (1 = PS3)", 1, 4, 1, [] { return (double)cuberes(); }, [](double v) { g_cuberes = (int)v; d_drop_surfaces(); }},
     {"carpaint", "Clear-coat car paint", 0, 2, 0.25, [] { return (double)paint_str(); }, [](double v) { g_paint = (float)v; }},
@@ -35,6 +36,9 @@ static const DOpt D_OPT[] = {
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
     {"crowdres", "Crowd sharpness (1-4)", 1, 4, 1, [] { return (double)crowdres(); }, [](double v) { g_crowdres = (int)v; d_drop_surfaces(); }},
     {"dlss", "NVIDIA DLSS (1 DLAA, 2 quality - 4 fast)", 0, 4, 1, [] { return (double)dl_opt(); }, [](double v) { DL.opt = (int)v; d_drop_later = true; }},
+    {"aimodel", "  model (0 auto, 12 = L, 13 = M)", 0, 13, 1, [] { return (double)dl_model(); }, [](double v) { DL_model = v >= 10 ? (int)v : v > 0 && dl_model() == 0 ? 10 : 0; }},
+    {"sharpen", "Sharpening after DLSS", 0, 1, 0.1, [] { return (double)sharp_str(); }, [](double v) { PO.sharp = (float)v; }},
+    {"dof", "Background blur in replays", 0, 2, 0.25, [] { return (double)dof_str(); }, [](double v) { PO.dof = (float)v; }},
     {"fgflow", "  guess the motion (test)", 0, 1, 1, [] { return (double)g_nofx; }, [](double v) { g_nofx = v > 0; }},
     {"dlssview", "  show the motion", 0, 2, 1, [] { return (double)DL.view; }, [](double v) { DL.view = (int)v; }},
     {"reflex", "NVIDIA Reflex (2 = boost)", 0, 2, 1, [] { return (double)dl_reflex(); }, [](double v) { DL.rfx = (int)v; }},
@@ -54,7 +58,7 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"dlss", "dlss"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"dlss", "dlss"}, {"aimodel", "aimodel"}, {"sharpen", "sharpen"}, {"dof", "dof"}, {"shadowsoft", "shadowsoft"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
         char v[64]; double w = vr_want(o.name, o.get()); if (!strcmp(o.name, "res")) w = w == 1080 ? 1 : w == 2160 ? 2 : w; snprintf(v, sizeof v, "%s=%g", k[1], w); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }
@@ -142,6 +146,8 @@ static void d_exec(const std::string& line, std::string& o) {
     else if (c == "shot" && a.size() > 1) { std::string f = a[1]; bool win = a.size() > 2; d_job(o, [f, win](std::string& q) {
         if (win) { if (!P.sc) { q += "error: no swapchain\n"; return; } pres_dump(P.slot[P.lastslot].tC, f.c_str()); } else { if (!D.disp || !D.disp->t) { q += "error: no picture yet\n"; return; } pres_dump(D.disp->t, f.c_str()); } dadd(q, "saved %s\n", f.c_str()); }); }
     else if (c == "fgshot") { if (g_dbg->paused) { P.dumpNow = true; g_dbg->step = 1; } else d_job(o, [](std::string&) { P.dumpNow = true; }); for (int i = 0; i < 400 && P.dumpNow; i++) Sleep(5); o += P.dumpNow ? "error: no generated pictures\n" : "fg_i.bmp (generated) fg_r.bmp (real) in the game's folder\n"; }
+    else if (c == "postload") { const std::string f = a.size() > 1 ? line.substr(line.find(a[1])) : ""; d_job(o, [f](std::string& q) { std::string t; if (FILE* h = fopen(f.c_str(), "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, h)) > 0) t.append(b, n); fclose(h); } if (ID3D11PixelShader* p = po_compile(t.data(), t.size(), &q)) { PO.ps = p; q += "loaded\n"; } }); }
+    else if (c == "presload") { const std::string f = a.size() > 1 ? line.substr(line.find(a[1])) : ""; d_job(o, [f](std::string& q) { pres_reload(f.c_str(), q); }); }
     else if (c == "film") {   // film N [folder]: raw BGRA/RGBA files, tools/film.py makes the contact sheet
         int n = num(1, 60); if (n > 240) n = 240; std::string dir = a.size() > 2 ? line.substr(line.find(a[2])) : "."; FM.n = 0; FM.want = n; for (int i = 0; i < 4000 && FM.n < FM.want; i++) Sleep(5); n = FM.n; FM.want = 0; Sleep(30);
         std::string idx; for (int i = 0; i < n; i++) { char nm[32]; snprintf(nm, sizeof nm, "/film%03d.raw", i); const std::string fn = dir + nm; ID3D11Texture2D* t = FM.t[i]; const int g = FM.gen[i]; const double at = FM.at[i] - FM.at[0];
@@ -233,7 +239,7 @@ static void dbg_keys() {
 // RSX thread, once per flip and ~60 times a second while paused
 static void dbg_tick(bool flip) {
     if (!g_dbg) return;
-    static bool first; if (!first) { first = true; rt_parse(); ssao_parse(); texup_parse(); tp_on(); shadowcmp_on(); fogfix_on(); crowdres(); shadowres(); cuberes(); paint_str(); grade_str(); air_parse(); dl_opt(); dl_reflex(); if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL; }   // options that are otherwise read at first use: the menu shows and saves them
+    static bool first; if (!first) { first = true; rt_parse(); ssao_parse(); texup_parse(); tp_on(); shadowcmp_on(); fogfix_on(); crowdres(); shadowres(); cuberes(); paint_str(); grade_str(); air_parse(); dl_opt(); dl_model(); sharp_str(); dof_str(); softsh(); dl_reflex(); if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL; }   // options that are otherwise read at first use: the menu shows and saves them
     if (flip) { static uint64_t t0; static uint32_t n; uint64_t t = qpc(); LARGE_INTEGER f; QueryPerformanceFrequency(&f); n++; if (t - t0 > (uint64_t)f.QuadPart / 2) { if (t0) D.fps = (float)(n * (double)f.QuadPart / (t - t0)); t0 = t; n = 0; }
         if (g_dbgr.n) { g_dbgr.last = g_dbgr.n; g_dbgr.n = 0; if (g_dbgr.rec) g_dbgr.rec--; } }   // some screens flip twice per drawn frame
     dbg_keys(); std::vector<std::shared_ptr<DJob>> j; EnterCriticalSection(&D.cs); j.swap(D.jobs); for (auto& l : D.locks) d_wr(l.ea, l.v.data(), l.v.size()); LeaveCriticalSection(&D.cs);
