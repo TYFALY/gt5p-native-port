@@ -33,7 +33,7 @@ static const DOpt D_OPT[] = {
     {"cuberes", "Car reflection sharpness (1 = PS3)", 1, 4, 1, [] { return (double)cuberes(); }, [](double v) { g_cuberes = (int)v; d_drop_surfaces(); }},
     {"carpaint", "Clear-coat car paint", 0, 2, 0.25, [] { return (double)paint_str(); }, [](double v) { g_paint = (float)v; }},
     {"grade", "Colour and glow", 0, 2, 0.25, [] { return (double)grade_str(); }, [](double v) { GR.parsed = true; GR.str = (float)v; }},
-    {"physics", "Driving: 0 console, 1 realistic, 2 no aids (next race)", 0, 2, 1, [] { return phys_opt(); }, [](double v) { g_dbg->knob[11] = (uint32_t)v + 1; }},
+    {"physics", "Realistic driving (2 = no aids, next race)", 0, 2, 1, [] { return phys_opt(); }, [](double v) { g_dbg->knob[11] = (uint32_t)v + 1; }},
     {"flare", "Lens flare", 0, 2, 0.25, [] { return (double)flare_str(); }, [](double v) { AIR.flare = (float)v; }},
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
     {"crowdres", "Crowd sharpness (1-4)", 1, 4, 1, [] { return (double)crowdres(); }, [](double v) { g_crowdres = (int)v; d_drop_surfaces(); }},
