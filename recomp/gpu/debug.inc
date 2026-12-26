@@ -141,7 +141,7 @@ static void d_exec(const std::string& line, std::string& o) {
     else if (c == "menu") { D.open = a.size() > 1 ? a[1] == "on" : !D.open; g_dbg->menu = D.open; dadd(o, "menu %s\n", D.open ? "on" : "off"); }
     else if (c == "shot" && a.size() > 1) { std::string f = a[1]; bool win = a.size() > 2; d_job(o, [f, win](std::string& q) {
         if (win) { if (!P.sc) { q += "error: no swapchain\n"; return; } pres_dump(P.slot[P.lastslot].tC, f.c_str()); } else { if (!D.disp || !D.disp->t) { q += "error: no picture yet\n"; return; } pres_dump(D.disp->t, f.c_str()); } dadd(q, "saved %s\n", f.c_str()); }); }
-    else if (c == "fgshot") { d_job(o, [](std::string&) { P.dumpNow = true; }); for (int i = 0; i < 400 && P.dumpNow; i++) Sleep(5); o += P.dumpNow ? "error: no generated pictures\n" : "fg_i.bmp (generated) fg_r.bmp (real) in the game's folder\n"; }
+    else if (c == "fgshot") { if (g_dbg->paused) { P.dumpNow = true; g_dbg->step = 1; } else d_job(o, [](std::string&) { P.dumpNow = true; }); for (int i = 0; i < 400 && P.dumpNow; i++) Sleep(5); o += P.dumpNow ? "error: no generated pictures\n" : "fg_i.bmp (generated) fg_r.bmp (real) in the game's folder\n"; }
     else if (c == "film") {   // film N [folder]: raw BGRA/RGBA files, tools/film.py makes the contact sheet
         int n = num(1, 60); if (n > 240) n = 240; std::string dir = a.size() > 2 ? line.substr(line.find(a[2])) : "."; FM.n = 0; FM.want = n; for (int i = 0; i < 4000 && FM.n < FM.want; i++) Sleep(5); n = FM.n; FM.want = 0; Sleep(30);
         std::string idx; for (int i = 0; i < n; i++) { char nm[32]; snprintf(nm, sizeof nm, "/film%03d.raw", i); const std::string fn = dir + nm; ID3D11Texture2D* t = FM.t[i]; const int g = FM.gen[i]; const double at = FM.at[i] - FM.at[0];
@@ -241,5 +241,5 @@ static void dbg_tick(bool flip) {
 }
 extern "C" __declspec(dllexport) void gpu_debug(GtDbg* d) { if (!d->on || g_dbg) return; InitializeCriticalSection(&D.cs); g_dbg = d; HANDLE t = CreateThread(NULL, 0, d_pipe, NULL, 0, NULL); if (t) CloseHandle(t); }
 static void r_idle() {   // paused: keep menu, commands and the picture alive
-    dbg_tick(false); if (D.disp && D.disp->used && D.disp->t && D.disp->off == D.dispoff) { P.prevValid = false; pres_flip(*D.disp, g_dispw, g_disph, surf_vs(*D.disp), surf_hs(*D.disp)); }
+    dbg_tick(false); if (D.disp && D.disp->used && D.disp->t && D.disp->off == D.dispoff) { P.prevValid = false; P_idle = true; pres_flip(*D.disp, g_dispw, g_disph, surf_vs(*D.disp), surf_hs(*D.disp)); P_idle = false; }
 }

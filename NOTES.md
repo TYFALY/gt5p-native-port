@@ -994,3 +994,24 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Launcher redrawn after My Page and the Options page: launcher/src/app.cpp (1600x900 units), map outlines in worldmap.h. All shapes are drawn by the program; the only game picture is the
   player's own data/mypage.bmp.
 - Checked: 8 saved pictures same, launcher tests, window driven by keys and clicks, My Page after a visit to the dealerships, `--mypage=0`, one Daytona start (50 fps at the moment of reading, no errors).
+
+## (ba) 2026-12-26: picture faults, brighter shade, Eiger GIF
+- **Bottom lines / right column showed the top of the picture** (TODO 32): the game's screen effects read a small texture that lies inside a
+  larger surface and rely on clamping at the texture's own edge. `sub_prog()` in gpu.cpp lists those programs; `tex_expr` clamps their
+  coordinates to the last valid texel (`tscale.zw`). The old 0.988 workaround in ps_fx / ps_mblur is gone.
+- **Car windows** kept no object number because blended draws were skipped, so DLSS and the added pictures moved them wrongly. Blended draws now
+  write the number too, if they test depth.
+- **Scratches on walls and pillars** in generated pictures: the rule "a shadow stays with its car" fired on any wall. It now also needs something
+  near that hardly moves on the screen (`still` in ps_fx).
+- **White specks along bright roofs**: ps_mblur left pixels alone that looked like the previous picture. With exact motion and a picture without
+  instruments nothing has to be guessed, so `mv8` = 1 there (`tt.z`).
+- **Look** (grade.inc `local()`): local brightness with an edge-preserving base, a multiplication, so black stays black; LIFT / DETAIL / SHARP at the
+  top of the file. Runs on the race scene before DLSS. Sharpening only without DLSS (DLSS has its own). The raw London street is very dark
+  (the exposure is applied later), hence the low start of the smoothstep.
+- **One smeared picture after a hiccup**: when the game skips a moment the camera moves several pictures' worth at once and ps_mblur smeared the whole screen.
+  `mblur_calm()` compares the camera's way (five points, 40 m ahead) with the picture before and holds the blur near its previous strength ("[MBLUR] jump" in the log).
+- **Films without instruments**: `knob 9 5` + `film N dir` = every third real picture, live. Do not film the race intro step by step: its camera follows the real clock
+  and jumps. `fgshot` works while paused too (redraws of a paused game no longer answer it). The GIF is ffmpeg palettegen / paletteuse (96 colours, 640 wide, 86 pictures, 9.8 MB).
+- Speed (livelab, London crowd, 4 rounds): grade=1 51.5 fps, grade=0 52.3 fps.
+- Open: one crash inside the NVIDIA driver (nvwgf2umx, called from pres_flip in r_idle) while the game was held by the debug pause for over a minute with menu key presses sent to it.
+  A second long pause, resume and pause did not repeat it. Only the F2 / debug pause uses this path (TODO 28).

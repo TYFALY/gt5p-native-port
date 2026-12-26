@@ -727,10 +727,14 @@ static const char* HAZE_SRC = "float4 hznoise(Texture2D t, SamplerState sm, floa
 "  float2 w0 = g * g * g / 6, w1 = 2.0 / 3 - 0.5 * f * f * (2 - f), w3 = f * f * f / 6, w2 = 1 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3, x = (i - 0.5 + w1 / a) / 128, y = (i + 1.5 + w3 / b) / 128;\n"
 "  float v = (t.SampleLevel(sm, x, 0).g * a.x + t.SampleLevel(sm, float2(y.x, x.y), 0).g * b.x) * a.y + (t.SampleLevel(sm, float2(x.x, y.y), 0).g * a.x + t.SampleLevel(sm, y, 0).g * b.x) * b.y; return (0.5 + (v - 0.72) * 1.5).xxxx; }\n";
 #include "paint.inc"
+// Screen effects (the game's speed blur, heat haze, bloom) read pictures from a scratch area that holds several one below the other. The hardware clamps at the edge of the picture, D3D11 only at the
+// edge of the whole area: the lowest lines showed the top of the next picture. gpu_draw puts the last place that may be read into tscale.zw. Only these programs, so that all other shaders stay as they are.
+static bool sub_prog(uint32_t k) { static const uint32_t K[] = {0x83D60A31, HAZE_KEY, 0x5BCF8A16, 0xB2FD4D5B, 0xCA743534, 0xF6DA182B, 0xB06D1011, 0x164C9811, 0x9FF6B857}; for (uint32_t x : K) if (x == k) return true; return false; }
 static bool g_resolve_src;   // the program being built has a floor: its unit 0 taps can be the scene copy
 static void tex_expr(char* o, uint32_t u, const char* c, bool ex) {
     if (g_pskey == HAZE_KEY && u == 1) { sprintf(o, "hznoise(T[1], SM[1], (%s).xy)", c); return; }
-    char lim[700]; if (g_pskey == HAZE_KEY && u == 2) { snprintf(lim, sizeof lim, "float3(clamp((%s).xy, 0.0012, 0.9988), 0)", c); c = lim; }
+    char sub[900]; if (!ex && sub_prog(g_pskey)) { snprintf(sub, sizeof sub, "float3(tscale[%u].z > 0 ? min((%s).xy, tscale[%u].zw) : (%s).xy, (%s).z)", u, c, u, c, c); c = sub; }
+    char lim[1200]; if (g_pskey == HAZE_KEY && u == 2) { snprintf(lim, sizeof lim, "float3(clamp((%s).xy, 0.0012, 0.9988), 0)", c); c = lim; }
     if (u == 0 && g_resolve_src && !ex) { sprintf(o, "((pad3.z >> 16) ? rsamp((%s).xy * tscale[0].xy, remap[0][0]) : txc(0, T[0], SM[0], TZ[0], TC[0], TV[0], %s, tscale[0], remap[0][0]))", c, c); return; }
     o += sprintf(o, "%stxc(%u, T[%u], SM[%u], TZ[%u], TC[%u], TV[%u], %s, tscale[%u], remap[%u][%u])", ex ? "bx2(" : "", u, u, u, u, u, u, c, u, u >> 2, u & 3);
     if (ex) sprintf(o, ", remap[%u][%u])", u >> 2, u & 3);
@@ -787,7 +791,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
             const char* sat = t != 1 && ((I.w[2] >> (19 + 3 * k)) & 7) == 4 && !nofix('s') ? "saturate" : "";
             s.f(" %s = %s(%s(%s(%s.%c%c%c%c)));\n", N[k], (v >> 17) & 1 ? "-" : "", ab, sat, base, X[(v >> 9) & 3], X[(v >> 11) & 3], X[(v >> 13) & 3], X[(v >> 15) & 3]);
         }
-        bool wr = true; const char* e = NULL; char tb[400]; const char *x0 = (w0 >> 21) & 1 && !nofix('e') ? "bx2(" : "";
+        bool wr = true; const char* e = NULL; char tb[2000]; const char *x0 = (w0 >> 21) & 1 && !nofix('e') ? "bx2(" : "";
         uint32_t u = (w0 >> 17) & 0xF;
         switch (op) {
         case 0: wr = false; break;
@@ -1147,6 +1151,7 @@ static bool cube_face(uint32_t off, uint32_t cw) { if (cw != 256) return false; 
 static struct { float tx, ty, A, B, zo, zs; uint64_t frame; uint32_t at; } g_cam;   // depth buffer value = zoff + zscl * (A + B / viewz)
 #include "rtgi.inc"
 #include "dxr.inc"
+static bool dl_on();
 #include "grade.inc"
 #include "air.inc"
 static void pres_base(Surf& s); static struct { volatile uint32_t at; ID3D11Texture2D* t; uint32_t w, h, pic; bool taken; } SNAP; static void snap_take(Surf& s);   // present.inc: a picture of My Page for the launcher
@@ -1284,6 +1289,8 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
             } else srv[u] = dl_picture(*ts);
             S.tscale[u * 4] = (un ? 1.f : (float)w) / surf_wg(*ts); S.tscale[u * 4 + 1] = (un ? 1.f : (float)h) / surf_hg(*ts);
+            if (ntris <= 6 && (w < (uint32_t)surf_wg(*ts) || h < (uint32_t)surf_hg(*ts)) && (g_tex[u][2] & 0xF) == 3 && ((g_tex[u][2] >> 8) & 0xF) == 3) {   // see sub_prog
+                const float lx = (float)w - 0.5f * surf_wg(*ts) / ts->w, ly = (float)h - 0.5f * surf_hg(*ts) / ts->h; S.tscale[u * 4 + 2] = un ? lx : lx / w; S.tscale[u * 4 + 3] = un ? ly : ly / h; }
             { static const char* want = getenv("GT5P_TDBG"); static int nt; if (want && strtoul(want, NULL, 16) == g_reg[0x8E4 / 4] && nt++ < 8) logf_("[TDBG] vp %016llx u%d surf %08x %dx%d (tex %ux%u) ts==rt %d tscale %g %g\n", g_drawvs ? (unsigned long long)g_drawvs->key : 0ull, u, ts->off, ts->w, ts->h, w, h, ts == rt, S.tscale[u * 4], S.tscale[u * 4 + 1]); }
         } else {
             { static const char* want = getenv("GT5P_TDBG"); static int nt; if (want && strtoul(want, NULL, 16) == g_reg[0x8E4 / 4] && nt++ < 8) logf_("[TDBG] u%d no surface for %08x fmt %08x (%ux%u) ctl0 %08x\n", u, toff, fmt, w, h, g_tex[u][3]); }
@@ -1358,7 +1365,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
       static const char* nf = getenv("GT5P_NOFIX"); if (nf && strchr(nf, 'b')) bf[0] = bf[1] = bf[2] = bf[3] = 1;
       ID3D11BlendState* bs = blend_state(g_reg[0x324 / 4] != 0, surf_bpp(*rt) == 2);
       if (all || bs != B.bs || memcmp(bf, B.bf, 16)) { rctx->OMSetBlendState(bs, bf, 0xFFFFFFFF); B.bs = bs; memcpy(B.bf, bf, 16); } }
-    { ID3D11DepthStencilState* q = ds_state(zt && ds, zw, st && ds, tag >= 0 && zt && zw && ds && !st && !(g_reg[0x310 / 4] & 1)); UINT ref = tag >= 0 && !st ? (UINT)tag : g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF; if (all || q != B.dss || ref != B.sref) { rctx->OMSetDepthStencilState(q, ref); B.dss = q; B.sref = ref; } }
+    { ID3D11DepthStencilState* q = ds_state(zt && ds, zw, st && ds, tag >= 0 && zt && zw && ds && !st);   /* transparent parts too: a car window that writes its distance but not its number moved with the road behind it (torn windows in generated pictures) */ UINT ref = tag >= 0 && !st ? (UINT)tag : g_reg[((g_reg[0x348 / 4] & 1) ? 0x354 : 0x334) / 4] & 0xFF; if (all || q != B.dss || ref != B.sref) { rctx->OMSetDepthStencilState(q, ref); B.dss = q; B.sref = ref; } }
     { ID3D11RasterizerState* q = rs_state(); if (all || q != B.rs) { rctx->RSSetState(q); B.rs = q; } }
     if (all || B.vw != (float)rt->w || B.vh != (float)rt->h) { D3D11_VIEWPORT vp = {0, 0, (float)rt->w, (float)rt->h, 0, 1}; rctx->RSSetViewports(1, &vp); B.vw = vp.Width; B.vh = vp.Height; }
     D3D11_RECT sr = {0, 0, (LONG)cw, (LONG)ch};

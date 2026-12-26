@@ -118,9 +118,9 @@ static const char* PRES_SRC =
 "bool clr(float2 u, float w, float2 m, float2 n) { bool r = ins(u) > 0; [unroll] for (int k = 0; k < 4; k++) r = r && bgm(xd(u + float2(k & 1 ? 3 : -3, k & 2 ? 3 : -3) / float2(1920, 1080)), w, m, n); return r; }\n"
 "bool clp(float2 u, float w, float2 m, float2 n) { bool r = ins(u) > 0; [unroll] for (int k = 0; k < 4; k++) r = r && bgm(pd(u + float2(k & 1 ? 3 : -3, k & 2 ? 3 : -3) / float2(1920, 1080)), w, m, n); return r; }\n"
 "float3 mean9(Texture2D T, float2 u) { float3 s = 0; [unroll] for (int k = 0; k < 9; k++) s += T.SampleLevel(lin, u + float2(k % 3 - 1, k / 3 - 1) * 2.5 / float2(1920, 1080), 0).rgb; return s / 9; }\n"
-"float4 ps_fx(VO i) : SV_Target { float t = tt.x; float2 x = i.uv, px = float2(1920, 1080), by = x; float bw = 1e9, far = -1, near = 1e9; float2 fv = 0, nv = 0, bn = x; float br = 1e9; float2 bv = 0; bool ok = false, crack = false;\n"
+"float4 ps_fx(VO i) : SV_Target { float t = tt.x; float2 x = i.uv, px = float2(1920, 1080), by = x; float bw = 1e9, far = -1, near = 1e9; float2 fv = 0, nv = 0, bn = x; float br = 1e9; float2 bv = 0; bool ok = false, crack = false; float still = 1e9, xz0 = xw(x);\n"
 "  static const float2 O[19] = {float2(0,0), float2(6,0), float2(-6,0), float2(0,6), float2(0,-6), float2(20,8), float2(-20,8), float2(20,-8), float2(-20,-8), float2(48,0), float2(-48,0), float2(0,36), float2(0,-36), float2(110,0), float2(-110,0), float2(200,0), float2(-200,0), float2(0,90), float2(0,-90)};\n"
-"  [loop] for (int k = 0; k < 19; k++) { float2 u = saturate(x + O[k] / px), v = xm(u); float w = xw(u); if (k < 9 && w > far) { far = w; fv = v; } if (k < 13 && w < near) { near = w; nv = v; }\n"
+"  [loop] for (int k = 0; k < 19; k++) { float2 u = saturate(x + O[k] / px), v = xm(u); float w = xw(u); if (k < 9 && w > far) { far = w; fv = v; } if (k < 13 && w < near) { near = w; nv = v; } if (w < 1.15 * xz0) still = min(still, length(v * px));\n"
 "    if (k > 12 && length(v * px) < 40) continue; if (ok && length((v - bv) * px) < 1.5) continue;\n"   // moves like what was found already: leads to the same place, and that is nearly every pixel; the far ones only for something fast right in front of the camera
 "    float2 y = x - (1 - t) * v; y = x - (1 - t) * xm(y); y = x - (1 - t) * xm(y); y = x - (1 - t) * xm(y); float2 q = xm(y); float r = length((y + (1 - t) * q - x) * px);\n"
 "    if (r < 0.9 + 0.02 * length(q * px) && all(y >= -0.2) && all(y <= 1.2)) { float yw = xw(y); if (yw < bw * 0.98) { bw = yw; by = y; bv = q; ok = true; } }\n"   // close and fast surfaces stretch: a little more room there
@@ -131,12 +131,12 @@ static const char* PRES_SRC =
 "    static const float2 R[21] = {float2(0,0), float2(3,0), float2(-3,0), float2(0,3), float2(0,-3), float2(5,5), float2(-5,5), float2(5,-5), float2(-5,-5), float2(9,0), float2(-9,0), float2(0,9), float2(0,-9), float2(15,0), float2(-15,0), float2(0,15), float2(0,-15), float2(24,0), float2(-24,0), float2(0,24), float2(0,-24)};\n"
 "    if (ins(b0) + ins(z0) > 0) [loop] for (int k = 0; k < 21 && !got; k++) { float2 b = b0 + R[k] / px, a = z0 + R[k] / px; if (clr(b, w, m, nv)) { c = Cur.SampleLevel(lin, b, 0).rgb; got = true; } else if (clp(a, w, m, nv)) { c = Prev.SampleLevel(lin, a, 0).rgb; got = true; } } }\n"
 "  if (got) {}\n"
-"  else if (ok && (any(by != saturate(by)) || by.y > 0.988)) { float2 z = by + xm(by); if (tt.y != 1 && alien(z, xm(by))) { c = Cur.SampleLevel(lin, x, 0).rgb; bw = 1e9; } else if (all(z > 0.002) && z.x < 0.998 && z.y < 0.988) c = Prev.SampleLevel(lin, z, 0).rgb; else c = Cur.SampleLevel(lin, min(saturate(by), float2(1, 0.988)), 0).rgb; }\n"   // the lowest lines are not part of the scene (TODO 32); already out of the new picture: the old one has it
+"  else if (ok && any(by != saturate(by))) { float2 z = by + xm(by); if (tt.y != 1 && alien(z, xm(by))) { c = Cur.SampleLevel(lin, x, 0).rgb; bw = 1e9; } else if (all(z > 0.002) && z.x < 0.998 && z.y < 0.998) c = Prev.SampleLevel(lin, z, 0).rgb; else c = Cur.SampleLevel(lin, saturate(by), 0).rgb; }\n"   // already out of the new picture: the old one has it
 "  else if (ok) { float2 v = xm(by), z = by + v; float3 n = Cur.SampleLevel(lin, by, 0).rgb, o = Prev.SampleLevel(lin, z, 0).rgb; float e = dot(dif(n, o), 1); c = lerp(n, lerp(o, n, t), ins(z) * (1 - smoothstep(0.08, 0.25, e)) * (same(z, bw0) ? 1 : 0));\n"
 "    if (tt.y != 1 && near < 0.75 * bw && same(z, bw0) && ins(z) > 0) { bool cn = clr(by, bw, v, nv), co = clp(z, bw, v, nv); if (co && !cn) c = o; else if (cn && !co) c = n; } }\n"   // motion blur smears a car some pixels onto the road: take the picture that is clean here, or the smear stays behind as a line of its own   // was hidden or changed since: only the new picture knows it
 "  else { float2 z = x + t * fv, zc = x - (1 - t) * fv; c = tt.y != 1 && alien(z, fv) ? Cur.SampleLevel(lin, x, 0).rgb : ins(z) ? Prev.SampleLevel(lin, z, 0).rgb : Cur.SampleLevel(lin, saturate(x - (1 - t) * fv), 0).rgb; }\n"   // only the old picture shows this place: background that is being covered
-"  float3 a0 = Cur.SampleLevel(lin, x, 0).rgb; float xz0 = xw(x), keep = 0, lm = length(xm(x) * px); [branch] if (lm > 4 && bw > 0.9 * xz0) { float3 mA = mean9(Cur, x), mC = ok ? mean9(Cur, saturate(by)) : c; float moved = tt.y == 1 ? 1 : smoothstep(0.04, 0.12, dot(dif(mC, mA), 1)) * smoothstep(4, 10, lm);\n"   // averages: single pixels of moving asphalt made the edge of a shadow fray
-"    [branch] if (moved > 0) keep = (1 - smoothstep(0.02, 0.07, dot(dif(mA, mean9(Prev, x)), 1))) * moved * (1 - smoothstep(0.35, 0.6, dot(dif(c, a0), 1))); }\n"   // a shadow stays with its car, not with the road it lies on: same brightness here in both pictures, another one where the road point came from
+"  float3 a0 = Cur.SampleLevel(lin, x, 0).rgb; float keep = 0, lm = length(xm(x) * px); [branch] if (lm > 4 && bw > 0.9 * xz0 && still < 0.3 * lm) { float3 mA = mean9(Cur, x), mC = ok ? mean9(Cur, saturate(by)) : c; float moved = tt.y == 1 ? 1 : smoothstep(0.04, 0.12, dot(dif(mC, mA), 1)) * smoothstep(4, 10, lm);\n"   // averages: single pixels of moving asphalt made the edge of a shadow fray
+"    [branch] if (moved > 0) keep = (1 - smoothstep(0.02, 0.07, dot(dif(mA, mean9(Prev, x)), 1))) * moved * (1 - smoothstep(0.35, 0.6, dot(dif(c, a0), 1))); }\n"   // a shadow stays with its car (something near here that hardly moves on the screen; while the camera pans nothing does, and the rule tore windows and walls), not with the road it lies on: same brightness here in both pictures, another one where the road point came from
 "  if (tt.y != 1 && (xz0 < 1.5 || max(xw(saturate(x + float2(0, 60 / px.y))), xw(saturate(x - float2(0, 60 / px.y)))) < 1.5)) keep = max(keep, 1 - smoothstep(0.02, 0.07, dot(dif(a0, Prev.SampleLevel(lin, x, 0).rgb), 1)));\n"   // the cockpit (its screens write no depth, so look above and below too): what did not change there did not move either
 "  if (tt.y == 2) return float4(c, 1); if (tt.y == 3) return float4(got ? 1 : crack ? 0.5 : 0, ok ? (same(by + xm(by), bw0) ? 0 : 0.5) : 1, keep, 1);\n"
 "  c = lerp(c, a0, keep);\n"
@@ -155,15 +155,15 @@ static const char* PRES_SRC =
 "  return float4(c, 1); }\n"
 // ---- motion blur (--motionblur[=0..2], ini motionblur=1): every pixel is averaged along its own way since the last picture, as a film camera with a half-open shutter sees it.
 // What stands still on the screen (instruments, the own car) stays sharp and does not smear into the rest. tt.x = shutter, 0.5 = half of the time between two pictures.
-"float mv8(float2 u) { return smoothstep(0.02, 0.06, dot(dif(Cur.SampleLevel(lin, u, 0).rgb, Prev.SampleLevel(lin, u, 0).rgb), 1)); }\n"
+"float mv8(float2 u) { return tt.z > 0 ? 1 : smoothstep(0.02, 0.06, dot(dif(Cur.SampleLevel(lin, u, 0).rgb, Prev.SampleLevel(lin, u, 0).rgb), 1)); }\n"
 "float4 ps_mblur(VO i) : SV_Target { float2 x = i.uv, px = float2(1920, 1080); float3 c0 = Cur.SampleLevel(lin, x, 0).rgb; float4 f = FV.SampleLevel(lin, x, 0); if (tt.y > 0) f = float4(xm(x), 0, 0); float2 d = f.xy * tt.x; float l = length(d * px);\n"
 "  if (l < 0.6) return float4(c0, 1);\n"
 "  float trust = tt.y > 0 ? 1 : saturate(1.6 - length((f.xy + FV.SampleLevel(lin, x + f.xy, 0).zw) * px) * 0.2) ; d *= min(1, 36 / l) * lerp(0.35, 1, trust); l = length(d * px);\n"   // long and doubtful ways are shortened
 "  float n = frac(52.9829189 * frac(dot(i.p.xy, float2(0.06711056, 0.00583715)))) - 0.5; float me = mv8(x); if (me <= 0) return float4(c0, 1); float3 s = c0; float w = 1;\n"
-"  [loop] for (int k = 0; k < 11; k++) { float2 u = x + d * ((k + 0.5 + n) / 11 - 0.5); if (any(u < 0) || any(u > 1) || (u.y > 0.988 && x.y < 0.988)) continue; float a = saturate(length((tt.y > 0 ? xm(u) : FV.SampleLevel(lin, u, 0).xy) * tt.x * px) / l * 1.5 - 0.25) * mv8(u); s += Cur.SampleLevel(lin, u, 0).rgb * a; w += a; }\n"
+"  [loop] for (int k = 0; k < 11; k++) { float2 u = x + d * ((k + 0.5 + n) / 11 - 0.5); if (any(u < 0) || any(u > 1)) continue; float a = saturate(length((tt.y > 0 ? xm(u) : FV.SampleLevel(lin, u, 0).xy) * tt.x * px) / l * 1.5 - 0.25) * mv8(u); s += Cur.SampleLevel(lin, u, 0).rgb * a; w += a; }\n"
 "  return float4(lerp(c0, s / w, me), 1); }\n";
 
-static uint64_t P_tidyT;
+static uint64_t P_tidyT; static bool P_idle;   // P_idle: a redraw of a paused game, not a new picture
 enum { NSLOT = 4, NGEN = 3 };
 struct PSlot { ID3D11Texture2D *tI[NGEN], *tC, *dI[NGEN], *dC; int hasI; bool busy; float interval; uint64_t made, shown; };   // hasI: generated pictures in this slot
 static struct {
@@ -186,6 +186,12 @@ static struct {
     ID3D11Device* d2; ID3D11DeviceContext* c2; ID3D11DeviceContext4 *c4, *c24; ID3D11Fence *fA, *fA2, *fB, *fB2; HANDLE fe; uint64_t nA, nB; double period; bool xdOk[2];
 } P;
 static int g_nofps = -1; static bool g_nofx = false;   // g_nofx: optical flow even where the exact motion is known (comparison)
+// How much of the blur to keep: when the game skips a moment (a hiccup) or cuts, the camera jumps and one picture would be smeared from edge to edge. Way of five points 40 m ahead, in 1920x1080 pixels, against what it was before.
+static float mblur_calm() {
+    static float was; static uint64_t at; const double* m = DL.cam[0]; double sum = 0; static const float U[5][2] = {{0.5f, 0.5f}, {0.2f, 0.5f}, {0.8f, 0.5f}, {0.5f, 0.2f}, {0.5f, 0.8f}};
+    for (int i = 0; i < 5; i++) { double q[3], w = 40, x = U[i][0] * w, y = U[i][1] * w; for (int k = 0; k < 3; k++) q[k] = m[k * 4] * x + m[k * 4 + 1] * y + m[k * 4 + 2] * w + m[k * 4 + 3]; if (q[2] < 1) return 0; double dx = (q[0] / q[2] - U[i][0]) * 1920, dy = (q[1] / q[2] - U[i][1]) * 1080; sum += sqrt(dx * dx + dy * dy); }
+    const float way = (float)(sum / 5), top = g_frame - at < 8 ? 1.3f * was + 3 : 6; at = g_frame; was = way < top ? way : top; static int nl; if (way > top * 2 && nl < 30) { nl++; logf_("[MBLUR] jump: %.0f pixels, %.0f expected\n", way, top); } return way > top ? top / way : 1;
+}
 static float mblur_str() { if (P.mb < 0) { const char* q = strstr(opts(), "--motionblur"); P.mb = !q ? 0 : q[12] == '=' ? (float)atof(q + 13) : 1; if (!(P.mb >= 0 && P.mb <= 2)) P.mb = 1; } return P.mb; }
 
 static bool pres_dev2(IDXGIAdapter* ad) {
@@ -277,7 +283,7 @@ static void pres_present_tex(ID3D11Texture2D* t, int gen = 0) {
     EnterCriticalSection(&P.scs);
     ID3D11Texture2D* bb = NULL;
     if (P.sc && SUCCEEDED(P.sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) {
-        P.c2->CopyResource(bb, t); bb->Release(); if (FM.want) film_add(t, gen);
+        P.c2->CopyResource(bb, t); bb->Release(); if (FM.want && !(g_dbg && g_dbg->knob[9] == 5)) film_add(t, gen);
         // vsync (ini / F9, window.cpp): without the tearing flag the desktop shows whole frames only, the newest one, and Present does not block
         const UINT fl = (P.scflags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && GetPropA(P.hwnd, "gt5p_novsync") ? DXGI_PRESENT_ALLOW_TEARING : 0;
         for (int i = 0;; i++) {
@@ -473,7 +479,7 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
         if (P.xdR[cur]) { pass(P.xdR[cur], P.dil, q.Width, q.Height, 0, 0, (float)q.Width, (float)q.Height, false); c->PSSetShaderResources(11, 1, &DL_zsrv); c->PSSetShaderResources(12, 1, &DL.msrv); c->Draw(3, 0); P.xdOk[cur] = true; }
         extra[2] = P.xdS[cur]; }
     if ((of || exact) && flow && mb && pres_mb_target(cur)) {
-        float t[4] = {0.5f * mblur_str() / (fg ? pres_ngen() + 1 : 1), exact ? 1.f : 0.f, 0, 0};   // the shutter belongs to the pictures on the screen, not to those of the game
+        float t[4] = {0.5f * mblur_str() * (exact ? mblur_calm() : 1) / (fg ? pres_ngen() + 1 : 1), exact ? 1.f : 0.f, exact && split ? 1.f : 0.f, 0};   // z: exact motion and no instruments in the picture, so nothing has to be guessed from equal pixels (that left specks at bright edges). The shutter belongs to the pictures on the screen, not to those of the game
         c->UpdateSubresource(P.mbcb, 0, NULL, t, 0, 0);
         pass(P.mbR[cur], P.mblur, sw, sh, 0, 0, (float)sw, (float)sh, false); c->PSSetConstantBuffers(2, 1, &P.mbcb);
         ID3D11ShaderResourceView* s2[2] = {raw, raw0}; c->PSSetShaderResources(0, 2, s2); c->PSSetShaderResources(7, 1, &P.fvSrv); c->PSSetShaderResources(8, 4, extra); c->Draw(3, 0); P.mbOk[cur] = true;
@@ -512,7 +518,8 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
     if (cl) { ctx->ExecuteCommandList(cl, TRUE); cl->Release(); }
     if (P.d2 != dev) { P.c4->Signal(P.fA, sl.made = ++P.nA); ctx->Flush(); pres_tidy(); }
     P.prevValid = true;
-    if (P.dumpNow && g_dbg && g_dbg->knob[9] == 5) { pres_dump(P.baseOk[cur] ? P.base[cur] : P.color[cur], "fg_b.bmp"); P.dumpNow = false; logf_("[FG] clean photo, frame %u\n", P.frames); }   // tools/photo.py: the scene without instruments
+    if (FM.want && g_dbg && g_dbg->knob[9] == 5 && !P_idle && P.frames % 3 == 0 && P.baseOk[cur]) film_add(P.mbOk[cur] ? P.mbT[cur] : P.base[cur], false);   // knob 9 5: film the scene without instruments, 20 pictures a second (README animation)
+    if (P.dumpNow && !P_idle && g_dbg && g_dbg->knob[9] == 5) { pres_dump(P.baseOk[cur] ? P.base[cur] : P.color[cur], "fg_b.bmp"); P.dumpNow = false; logf_("[FG] clean photo, frame %u\n", P.frames); }   // tools/photo.py: the scene without instruments
     if (P.dumpNow && sl.hasI) { pres_dump(sl.tI[0], "fg_i.bmp"); if (g_dbg && g_dbg->knob[9] && sl.hasI > 1) pres_dump(sl.tI[1], "fg_i1.bmp"); pres_dump(sl.tC, "fg_r.bmp"); if (g_dbg && g_dbg->knob[9]) { pres_dump(P.color[prev], "fg_p.bmp"); if (exact) { dl_dump(P.xd[cur], "fg_xd", 16); dl_who(); if (P.mbOk[prev]) pres_dump(P.mbT[prev], "fg_mp.bmp"); pres_dump(P.mbT[cur], "fg_mc.bmp"); pres_dump(P.base[cur], "fg_b.bmp"); } } P.dumpNow = false; logf_("[FG] dumped now, frame %u generated %d\n", P.frames, (int)sl.hasI); }
     if (P.dumpAt && (int)P.frames >= P.dumpAt && (P.frames - P.dumpAt) % 200 == 0 && P.frames - P.dumpAt < 1800) { char n[48]; snprintf(n, sizeof n, "fg_interp_%u.bmp", P.frames); if (sl.hasI) pres_dump(sl.tI[0], n); snprintf(n, sizeof n, "fg_real_%u.bmp", P.frames); pres_dump(sl.tC, n); logf_("[FG] dumped frame %u\n", P.frames); }
     EnterCriticalSection(&P.cs); P.q[P.qn++] = slot; LeaveCriticalSection(&P.cs); SetEvent(P.ev);

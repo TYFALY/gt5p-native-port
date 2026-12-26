@@ -26,7 +26,13 @@ All **72 cars** and **6 tracks** are there, along with Arcade, Time Trial, Drift
 
 ## Take a look
 
-Every picture here was taken in the port, not on a PS3. Click a large one to see it at 3840 x 2160.
+<img src="docs/img/eiger.gif" width="100%" alt="A white Mercedes-Benz SL 55 AMG races past the crowd and the Hotel Bellevue at Eiger Nordwand">
+
+<div align="center"><sub>A Mercedes-Benz SL 55 AMG at Eiger Nordwand, Switzerland</sub></div>
+
+<br>
+
+Everything here was recorded in the port, not on a PS3. Click a large photo to see it at 3840 x 2160.
 
 <img src="docs/img/suzuka.jpg" width="100%" alt="The grid under the Suzuka Circuit bridge">
 
@@ -62,7 +68,7 @@ Every picture here was taken in the port, not on a PS3. Click a large one to see
 - **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
 - **Sharp sun shadows.** The shadow map has 16 times the detail of the original.
 - **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
-- **Richer picture:** gentle colour grading and a soft glow around bright spots. One switch brings back the original look.
+- **Daylight that looks like daylight:** roads, trees and shaded car bodies were nearly black on the PS3. They are now lit the way your eye would see them, while real black stays black. Gentle colour grading and a soft glow round it off, and one switch (`grade=0`) brings back the original look.
 - **Clear-coat car paint:** bodywork gets a glossy lacquer layer, and metallic colours get fine flakes up close. `carpaint=0` brings back the PS3 paint.
 - **Lens flare.** The lens flares when you face the sun (`flare`).
 - **No more late textures.** After your first race on a track, the game knows its big textures and loads them while the loading screen is still up, even from a slow hard disk.
