@@ -17,6 +17,7 @@ static bool d_wr(uint32_t ea, const void* p, size_t n) { SIZE_T g = 0; bool ok =
 static void d_drop_surfaces() { for (auto& s : g_surf) if (s.used) { if (!s.depth && s.dirty) surf_readback(s); surf_free(s); } g_scene_ds = NULL; D.disp = NULL; }
 static void d_drop_textures() { for (auto& e : g_tc) { if (e.srv) tex_drop(&e); e.decoded = 0; } }
 struct DOpt { const char *name, *label; double lo, hi, step; double (*get)(); void (*set)(double); };
+static double phys_opt() { static float v = -1; return g_dbg->knob[11] ? (double)(g_dbg->knob[11] - 1) : (double)air_opt(v, "--physics"); }   // the runtime reads it (runtime/physics.inc)
 static const DOpt D_OPT[] = {
     {"res", "Picture lines (2160 = 4K)", 1, 2160, 360, [] { return (double)rnd(g_res * 1080); }, [](double v) { g_res = res_opt(v); d_drop_surfaces(); }},
     {"ssx", "3D scene width x", 1, 2, 1, [] { return (double)g_ssx; }, [](double v) { g_ssx = (uint32_t)v; d_drop_surfaces(); }},
@@ -32,6 +33,7 @@ static const DOpt D_OPT[] = {
     {"cuberes", "Car reflection sharpness (1 = PS3)", 1, 4, 1, [] { return (double)cuberes(); }, [](double v) { g_cuberes = (int)v; d_drop_surfaces(); }},
     {"carpaint", "Clear-coat car paint", 0, 2, 0.25, [] { return (double)paint_str(); }, [](double v) { g_paint = (float)v; }},
     {"grade", "Colour and glow", 0, 2, 0.25, [] { return (double)grade_str(); }, [](double v) { GR.parsed = true; GR.str = (float)v; }},
+    {"physics", "Driving: 0 console, 1 realistic, 2 no aids (next race)", 0, 2, 1, [] { return phys_opt(); }, [](double v) { g_dbg->knob[11] = (uint32_t)v + 1; }},
     {"flare", "Lens flare", 0, 2, 0.25, [] { return (double)flare_str(); }, [](double v) { AIR.flare = (float)v; }},
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
     {"crowdres", "Crowd sharpness (1-4)", 1, 4, 1, [] { return (double)crowdres(); }, [](double v) { g_crowdres = (int)v; d_drop_surfaces(); }},
@@ -46,7 +48,6 @@ static const DOpt D_OPT[] = {
     {"texpack", "Replacement textures", 0, 1, 1, [] { return (double)(tp_on() > 0); }, [](double v) { tp_on(); TP.on = v > 0; d_drop_textures(); }},
     {"upscale", "Sharpened window scaling", 0, 1, 1, [] { return (double)P.up; }, [](double v) { P.up = v > 0; }},
     {"motionblur", "Motion blur", 0, 2, 0.25, [] { return (double)mblur_str(); }, [](double v) { P.mb = (float)v; }},
-    {"framegen", "Frame generation (added pictures)", 0, 3, 1, [] { return (double)P.fg; }, [](double v) { P.fg = (int)v; P.prevValid = false; }},
     {"fps", "FPS counter", 0, 1, 1, [] { return (double)!g_nofps; }, [](double v) { g_nofps = v <= 0; }},
     {"drawlimit", "Draw only the first N x100", 0, 100, 1, [] { return g_dbgr.limit / 100.0; }, [](double v) { g_dbgr.limit = (uint32_t)(v * 100); }},
     {"speed", "Game speed %", 10, 400, 10, [] { return (double)g_dbg->speed; }, [](double v) { g_dbg->speed = (uint32_t)v; }},
@@ -58,7 +59,7 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"dlss", "dlss"}, {"aimodel", "aimodel"}, {"sharpen", "sharpen"}, {"dof", "dof"}, {"shadowsoft", "shadowsoft"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"framegen", "framegen"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"dlss", "dlss"}, {"aimodel", "aimodel"}, {"sharpen", "sharpen"}, {"dof", "dof"}, {"shadowsoft", "shadowsoft"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"physics", "physics"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"fps", "fps"}};
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
         char v[64]; double w = vr_want(o.name, o.get()); if (!strcmp(o.name, "res")) w = w == 1080 ? 1 : w == 2160 ? 2 : w; snprintf(v, sizeof v, "%s=%g", k[1], w); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }
@@ -98,7 +99,7 @@ static const char* D_HELP =
 "speed <percent>              slow motion or fast forward (10-400)\n"
 "pad <keys> [flips] [lx ly]   press buttons: C cross O circle T triangle Q square U D L R d-pad S start E select A L1 B R1 G L2 H R2 N none; sticks 0-255\n"
 "texexport <folder>          write every texture in use as RGBA (tools/texpack.py); without a folder: stop\n"
-"get | set <name> <value>     live settings (res ssx texup rtgi ssao shadows fxaa upscale framegen ...)\n"
+"get | set <name> <value>     live settings (res ssx texup rtgi ssao shadows fxaa upscale ...)\n"
 "menu [on|off]                in-game menu (F1)\n"
 "save                         write the picture settings to gt5p.ini (F8)\n"
 "shot <file.bmp> [window]     picture at full resolution; window = as shown, with menu and FPS counter\n"
@@ -145,14 +146,14 @@ static void d_exec(const std::string& line, std::string& o) {
     else if (c == "menu") { D.open = a.size() > 1 ? a[1] == "on" : !D.open; g_dbg->menu = D.open; dadd(o, "menu %s\n", D.open ? "on" : "off"); }
     else if (c == "shot" && a.size() > 1) { std::string f = a[1]; bool win = a.size() > 2; d_job(o, [f, win](std::string& q) {
         if (win) { if (!P.sc) { q += "error: no swapchain\n"; return; } pres_dump(P.slot[P.lastslot].tC, f.c_str()); } else { if (!D.disp || !D.disp->t) { q += "error: no picture yet\n"; return; } pres_dump(D.disp->t, f.c_str()); } dadd(q, "saved %s\n", f.c_str()); }); }
-    else if (c == "fgshot") { if (g_dbg->paused) { P.dumpNow = true; g_dbg->step = 1; } else d_job(o, [](std::string&) { P.dumpNow = true; }); for (int i = 0; i < 400 && P.dumpNow; i++) Sleep(5); o += P.dumpNow ? "error: no generated pictures\n" : "fg_i.bmp (generated) fg_r.bmp (real) in the game's folder\n"; }
+    else if (c == "picshot") { if (g_dbg->paused) { P.dumpNow = true; g_dbg->step = 1; } else d_job(o, [](std::string&) { P.dumpNow = true; }); for (int i = 0; i < 400 && P.dumpNow; i++) Sleep(5); o += P.dumpNow ? "error: no picture\n" : "shot_r.bmp in the game's folder\n"; }
     else if (c == "postload") { const std::string f = a.size() > 1 ? line.substr(line.find(a[1])) : ""; d_job(o, [f](std::string& q) { std::string t; if (FILE* h = fopen(f.c_str(), "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, h)) > 0) t.append(b, n); fclose(h); } if (ID3D11PixelShader* p = po_compile(t.data(), t.size(), &q)) { PO.ps = p; q += "loaded\n"; } }); }
     else if (c == "presload") { const std::string f = a.size() > 1 ? line.substr(line.find(a[1])) : ""; d_job(o, [f](std::string& q) { pres_reload(f.c_str(), q); }); }
     else if (c == "film") {   // film N [folder]: raw BGRA/RGBA files, tools/film.py makes the contact sheet
         int n = num(1, 60); if (n > 240) n = 240; std::string dir = a.size() > 2 ? line.substr(line.find(a[2])) : "."; FM.n = 0; FM.want = n; for (int i = 0; i < 4000 && FM.n < FM.want; i++) Sleep(5); n = FM.n; FM.want = 0; Sleep(30);
-        std::string idx; for (int i = 0; i < n; i++) { char nm[32]; snprintf(nm, sizeof nm, "/film%03d.raw", i); const std::string fn = dir + nm; ID3D11Texture2D* t = FM.t[i]; const int g = FM.gen[i]; const double at = FM.at[i] - FM.at[0];
+        std::string idx; for (int i = 0; i < n; i++) { char nm[32]; snprintf(nm, sizeof nm, "/film%03d.raw", i); const std::string fn = dir + nm; ID3D11Texture2D* t = FM.t[i]; const double at = FM.at[i] - FM.at[0];
             { D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(ctx->Map(t, 0, D3D11_MAP_READ, 0, &m))) { std::vector<uint8_t> b((size_t)d.Width * d.Height * 4); for (uint32_t y = 0; y < d.Height; y++) memcpy(&b[(size_t)y * d.Width * 4], (uint8_t*)m.pData + (size_t)y * m.RowPitch, d.Width * 4); ctx->Unmap(t, 0);
-                FILE* f = fopen(fn.c_str(), "wb"); if (f) { fwrite(b.data(), 1, b.size(), f); fclose(f); } dadd(idx, "%d %d %.4f %u %u\n", i, g, at, d.Width, d.Height); } }
+                FILE* f = fopen(fn.c_str(), "wb"); if (f) { fwrite(b.data(), 1, b.size(), f); fclose(f); } dadd(idx, "%d 0 %.4f %u %u\n", i, at, d.Width, d.Height); } }
             t->Release(); FM.t[i] = NULL; }
         FILE* f = fopen((dir + "/film.txt").c_str(), "wb"); if (f) { fwrite(idx.data(), 1, idx.size(), f); fclose(f); } dadd(o, "%d pictures\n", n); }
     else if (c == "save") o += d_save();
@@ -211,8 +212,8 @@ static bool d_menu_init() {
     return D.ps != NULL;
 }
 static void d_text(int x, int y, COLORREF c, const char* f, ...) { char b[200]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof b, f, a); va_end(a); SetTextColor(D.dc, c); TextOutA(D.dc, x, y, b, n < 200 ? n : 199); }
-// called by pres_flip with the deferred context, after the picture was drawn into rt0 (and rt1, the generated frame)
-static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, ID3D11RenderTargetView** gen, int ngen, float vx, float vy, float vh) {
+// called by pres_flip with the deferred context, after the picture was drawn into rt0
+static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, float vx, float vy, float vh) {
     if (!g_dbg || !D.open || !d_menu_init()) return;
     RECT r = {0, 0, DM_W, dm_h()}; FillRect(D.dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
     d_text(14, 8, RGB(255, 210, 80), "GT5P DEBUG   %.0f fps   flip %u   %u draws%s", D.fps, g_dbg->flips, g_dbgr.last, g_dbg->frozen ? "   PAUSED" : "");
@@ -222,7 +223,7 @@ static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, I
     GdiFlush(); c->UpdateSubresource(D.mt, 0, NULL, D.px, DM_W * 4, 0);
     float k = vh / 1080.f; if (k < 0.75f) k = 0.75f; D3D11_VIEWPORT vp = {vx + 40 * k, vy + 40 * k, DM_W * k, dm_h() * k, 0, 1}; c->RSSetViewports(1, &vp);
     c->OMSetBlendState(D.bs, NULL, 0xFFFFFFFF); c->PSSetShader(D.ps, NULL, 0); c->PSSetShaderResources(0, 1, &D.ms);
-    for (int k = -1; k < ngen; k++) { ID3D11RenderTargetView* t = k < 0 ? rt0 : gen[k]; c->OMSetRenderTargets(1, &t, NULL); c->Draw(3, 0); }
+    c->OMSetRenderTargets(1, &rt0, NULL); c->Draw(3, 0);
     c->OMSetBlendState(NULL, NULL, 0xFFFFFFFF);
 }
 static bool d_key(int vk) { static uint8_t was[256]; bool d = (GetAsyncKeyState(vk) & 0x8000) != 0, e = d && !was[vk]; was[vk] = d; return e; }

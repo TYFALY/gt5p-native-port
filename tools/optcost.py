@@ -3,7 +3,7 @@
 # OPTS=none = only the frame rate, 20 s
 import sys, os, re, subprocess, time
 sys.path.insert(0, 'tools'); d = 'racetest'; os.path.exists(d + '/quiet.txt') and os.remove(d + '/quiet.txt'); g = [sys.executable, 'tools/gt5.py']
-A = '--res=2 --ssx=2 --ssy=2 --texup --rtgi --fxaa --framegen=1 --shadowcmp=1 --speedguard=0'.split()
+A = '--res=2 --ssx=2 --ssy=2 --texup --rtgi --fxaa --shadowcmp=1 --speedguard=0'.split()
 r = subprocess.run(g + ['start', 'race', '--track', sys.argv[1]] + (['--car', sys.argv[2]] if len(sys.argv) > 2 else []) + A, capture_output=True, text=True, env=dict(os.environ, RACE_HUD_TIMEOUT='60')); print(r.stdout.strip()[-300:])
 if r.returncode or 'FAIL' in r.stdout: sys.exit('race not reached')
 open(d + '/quiet.txt', 'w').close(); os.environ['GT5_PID'] = open(d + '/pid.txt').read().strip(); import gt5
@@ -19,7 +19,7 @@ if short:
         m = re.search(r'frames (\d+) draws (\d+) \| draw (\d+)ms', l); a, b, c = map(int, m.groups()); print('  %4d draws per frame, %5.2f ms per frame, %.2f us per draw' % (b / a, c / a, 1000 * c / b))
     for l in [l for l in lg().splitlines() if 'RPROF]' in l][-3:]: print(l[:200])
     gt5.shot('screenshots/optcost.png', True); gt5.cmd('quit'); sys.exit()
-for o, v in (('', 0), ('framegen', 0), ('rtgi', 0), ('ssx', 1), ('res', 1), ('texup', 0), ('shadows', 0), ('', 0)):
+for o, v in (('', 0), ('rtgi', 0), ('ssx', 1), ('res', 1), ('texup', 0), ('shadows', 0), ('', 0)):
     old = re.search(o + r' ([0-9.]+)', gt5.cmd('get ' + o))[1] if o else None
     if o: gt5.cmd(f'set {o} {v}')
     f, u = span(5.5); print('%-10s fps %-34s mean %.1f  gpu %.0f%%' % (f'{o}={v}' if o else 'all on', ' '.join('%.0f' % x for x in f), sum(f) / max(1, len(f)), u), flush=True)

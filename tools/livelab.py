@@ -40,7 +40,7 @@ class Lab:
     def fps(s, sec): a, t = s.flips(); time.sleep(sec); b, u = s.flips(); return (b - a) / (u - t)
 def boot(opt=()):
     q = D + '/quiet.txt'; os.path.exists(q) and os.remove(q); os.environ['RACE_HUD_TIMEOUT'] = '60'
-    subprocess.run([sys.executable, 'tools/gt5.py', 'start', 'race', '--track', os.environ.get('TRACK', 'london'), '--res=2', '--ssx=2', '--ssy=2', '--texup', '--rtgi', '--fxaa', '--framegen=1', '--speedguard=0', *opt], timeout=90, stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, 'tools/gt5.py', 'start', 'race', '--track', os.environ.get('TRACK', 'london'), '--res=2', '--ssx=2', '--ssy=2', '--texup', '--rtgi', '--fxaa', '--speedguard=0', *opt], timeout=90, stdout=subprocess.DEVNULL)
     open(q, 'w').close(); L = Lab(); gt5.cmd('pad C 60000 128 128'); time.sleep(float(os.environ.get('AT', 7.5)))
     if os.environ.get('MOVING'): return L   # MOVING=1: no pause, for profiles of a driving game (AT = seconds after the start)
     gt5.cmd('pad S 4 128 128'); time.sleep(1.2); gt5.cmd('knob 6 4000'); time.sleep(.3); return L   # knob 6: no 60 fps cap, or gains above it stay hidden

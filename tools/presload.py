@@ -1,4 +1,4 @@
-"""Frame generation, motion blur and scaling shaders of recomp/gpu/present.inc into the RUNNING game (2 s, no build): python tools/presload.py"""
+"""Motion blur and scaling shaders of recomp/gpu/present.inc into the RUNNING game (2 s, no build): python tools/presload.py"""
 import sys, os, re; sys.path.insert(0, 'tools'); import gt5
 def text(p='recomp/gpu/present.inc'):   # the C string literal PRES_SRC as plain HLSL
     s = open(p, encoding='utf-8').read(); s = s[s.index('static const char* PRES_SRC ='):]; out = []

@@ -2,10 +2,10 @@
 OUT/<track>_g#.jpg = cars on the grid, _i# = race intro, _d# = driving in the chase view; OUT/sheet.jpg shows them all."""
 import os, sys, time; sys.path.insert(0, 'tools'); import gt5, jump, spawn
 from PIL import Image, ImageDraw
-D = os.environ['RACE_DIR']; O = sys.argv[1]; os.makedirs(O, exist_ok=True); L = []; F = D + '/fg_b.bmp'
+D = os.environ['RACE_DIR']; O = sys.argv[1]; os.makedirs(O, exist_ok=True); L = []; F = D + '/shot_b.bmp'
 def shot(n):
     if os.path.exists(F): os.remove(F)
-    gt5.cmd('fgshot'); e = time.time() + 6; z = -1
+    gt5.cmd('picshot'); e = time.time() + 6; z = -1
     while time.time() < e:
         time.sleep(0.05); y = os.path.getsize(F) if os.path.exists(F) else -1
         if y > 54 and y == z: break
@@ -13,7 +13,7 @@ def shot(n):
     else: print('no photo', n); return None
     im = Image.open(F).convert('RGB'); f = '%s/%s.png' % (O, n); im.save(f, compress_level=1); L.append((n, im.resize((640, 360), Image.LANCZOS))); return im
 def mean(im, b): return im.crop([int(v * im.width / 1920) for v in b]).resize((1, 1), 4).getpixel((0, 0))
-spawn.menu(('--mute', '--nofps', '--res=' + os.environ.get('RES', '2'), '--framegen=1')); gt5.cmd('knob 9 5'); N, M = int(os.environ.get('N', 6)), int(os.environ.get('M', 5))
+spawn.menu(('--mute', '--nofps', '--res=' + os.environ.get('RES', '2'))); gt5.cmd('knob 9 5'); N, M = int(os.environ.get('N', 6)), int(os.environ.get('M', 5))
 try:
     for k, a in enumerate(sys.argv[2:]):
         t, c = (a.split('|') + [None])[:2]; t0 = time.time()

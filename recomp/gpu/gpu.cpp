@@ -1504,7 +1504,7 @@ static void r_clear(uint32_t mask) {
 
 // end of frame: bring the display buffer into guest memory for the window / dumps
 #include "ssao.inc"
-static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, ID3D11RenderTargetView** gen, int ngen, float vx, float vy, float vh);
+static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, float vx, float vy, float vh);
 #include "present.inc"
 #include "debug.inc"
 #include "vram.inc"

@@ -48,7 +48,7 @@ def _(action, functions=''):
     import script_dump; return '\n'.join('%d %s.%s(%s)' % (f, c.strip('()')[:30], n, ', '.join(x[1] for x in a)) for f, t, fn, s, n, c, a in script_dump.calls())
 @tool('time_control', 'Pause, resume, advance single frames, or change the game speed.', ['action'], action=S('', enum=['pause', 'resume', 'step', 'speed']), value=I('step: number of frames; speed: percent 10-400'))
 def _(action, value=None): return gt5.cmd(action + (' %d' % value if value is not None else ''))
-@tool('set_option', 'Change a graphics or debug setting while the game runs (names and ranges: game_status).', ['name', 'value'], name=S('e.g. res, texup, rtgi, rtview, fxaa, shadows, framegen, drawlimit'), value=N('new value'))
+@tool('set_option', 'Change a graphics or debug setting while the game runs (names and ranges: game_status).', ['name', 'value'], name=S('e.g. res, texup, rtgi, rtview, fxaa, shadows, drawlimit'), value=N('new value'))
 def _(name, value): return gt5.cmd('set %s %g' % (name, value))
 @tool('memory_read', 'Guest memory as hex, text and floats (big-endian).', ['address'], True, address=S('hex, e.g. 40656C60'), size=I('bytes (default 64)'))
 def _(address, size=64): return gt5.hexdump(int(address, 16), gt5.read(int(address, 16), min(size, 65536)))

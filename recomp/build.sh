@@ -59,6 +59,9 @@ grep -q rt_show_tick $f || sed -i -e '/^PPU_FUNC(004EF088)/,/^}/s/(int64_t)c.r\[
 # 005A4BA8 is the main race timer (lap times), it counts when its first byte is set; its only caller 00595AC0 hands it 50 per step
 f=$(grep -l '^PPU_FUNC(005A4BA8)' gen/*.cpp)
 grep -q rt_race_step $f || sed -i 's|^PPU_FUNC(005A4BA8) {.*|&\n  { extern int64_t rt_race_step(uint32_t); c.r[4] = rt_race_step(ld8(m, (uint32_t)c.r[3])); }|' $f
+# 0061E498 builds a race car: driver aids and physics mode (runtime/physics.inc, --physics)
+f=$(grep -l '^PPU_FUNC(0061E498)' gen/*.cpp)
+grep -q rt_car_setup $f || sed -i 's|^PPU_FUNC(0061E498) {.*|&\n  { extern void rt_car_setup(uint8_t*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); rt_car_setup(m, (uint32_t)c.r[3], (uint32_t)c.r[4], (uint32_t)c.r[5], (uint32_t)c.r[7], (uint32_t)c.r[8]); }|' $f
 # The game code that is really built is gen/ after a second pass that keeps the guest registers in local variables (ppulocal.py -> genl/, NOTES aq); only changed files are
 # compiled. OLDGEN=1 = without that pass (to compare; difftest/ proves both do the same).
 G=obj/genl; [ -z "$OLDGEN" ] || G=obj/gen

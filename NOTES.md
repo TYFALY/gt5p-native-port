@@ -1047,3 +1047,14 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Open: seconds before the player gets control at Suzuka dip to 20-46 fps, at the 60 limit too; varies a lot between runs, other programs were busy. Fuji, Eiger, replays above 60 and long runs with maxfps not tested.
 - tools/userfps.py (speed with the user's own settings), tools/fconst.py (finds stored constants).
 - Leaked DLSS 5 files are not used: unlicensed and from unofficial sources. Wait for NVIDIA's kit.
+
+## (be) Frame generation removed, realistic driving (2026-12-26)
+- **Frame generation is gone** at the user's wish (torn and doubled pieces in the added pictures): option, launcher entry, optical flow use for it, texts. `maxfps=1` = up to 100 on a 200 Hz screen, 120 on 120/144/240 Hz. `fgshot` is now `picshot`. nvof.inc stays for motion blur.
+- **`--physics`** (runtime/physics.inc, called from the hook on 0061E498 in build.sh = builds one race car): 0 console, 1 realistic (release default), 2 also without traction control and stability aid. Read when a race starts; live: `knob 11 N+1` or the F1 menu.
+- What the game does: driver block of 13 bytes, [8] = Professional. Arcade races ask for 0 = Standard. Tuning table at 0103E234: +0xb = 50 (% larger friction circle of the player in Standard = side and length force TOGETHER, 0060F530; not more side force alone), +0xd = 20 (% of the other cars, in both modes). Realistic sets [8] = 1 and +0xd = 0.
+- Professional also runs 0061FF90: factor +0xa8 per wheel. Measured: 0.60 on grass, 0.80 to 0.93 on the road with dirty tyres (+0xa4 = dirt), recovering as they clean. In Standard that code returns before it sets anything but 1.
+- Car: state = *(car+0xc), +0x698 speed, +0x6a0 velocity, +9 professional; wheels at state+0x74+i*0x114: +0x68 grip, +0x58 load in N, +0xe9 off the road, +0xe5 surface.
+- Measured with tools/drivetest.py at High Speed Ring: grip 1.50 / 1.00 / 1.00 for levels 0 / 1 / 2; braking in a straight line the same in all three (1.24 to 1.28 g).
+- Steady circle at full lock on Daytona's straight (about 25 km/h, one run each): 1.06 g console, 0.99 g realistic on the road; about 1.0 g against 0.6 g with wheels on the grass. So the difference is felt when turning under brakes or power and off the road, much less in a steady corner. Turning under brakes itself was read from the code, not measured.
+- Other cars, first 35 s at High Speed Ring: nobody off the road with either tyre rule, 1260 to 1609 m driven (console) and 1452 to 1741 m (realistic). One run each, so the difference in distance proves nothing.
+- Level 0 is unchanged: a whole Daytona race at 60 fps gave the same times to the millisecond as before the hook (player 3'21.561, winner 2'16.793). check.py: all 8 pictures same; launcher tests passed.

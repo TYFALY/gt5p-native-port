@@ -1,5 +1,5 @@
 """Every picture that goes to the screen, one after another: python tools/film.py N [folder] [first] [step] [crop x0 y0 x1 y1 in 0..1]  (game running) -> folder/film###.raw + screenshots/film.png
-Red corner = picture made by frame generation. film.sheet(folder, picks, crop, out) draws a sheet of an existing film."""
+film.sheet(folder, picks, crop, out) draws a sheet of an existing film."""
 import sys, os; sys.path.insert(0, 'tools'); import gt5
 from PIL import Image, ImageDraw
 def take(n, d):

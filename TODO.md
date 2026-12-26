@@ -52,9 +52,11 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 32. The bottom 2 to 4 lines of the picture showed the top of the picture in races: fixed (NOTES ba).
 - [x] 34. A second D3D11 device for the display: built (`--twodevices`), off by default because London was slower with it (NOTES ax).
 - [x] 38. Races above 60 fps, `maxfps` (NOTES bd).
+- [x] 42. Realistic driving, `physics` (NOTES be). Frame generation removed.
+- [ ] 43. physics: longer races on every track, pace of the other cars against the console mode, feel of brakes and steering (not changed so far).
 - [ ] 39. maxfps: test Fuji, Eiger, replays and 15-minute runs; settle whether the rivals drive differently above 60 (NOTES bd).
 - [ ] 40. Dips just before the player gets control (Suzuka 20-46 fps, NOTES bd).
-- [ ] 41. Run the corrected tools/glitch.py on all six tracks; look at the cockpit side windows in generated pictures.
+- [ ] 41. Run the corrected tools/glitch.py on all six tracks; look at the cockpit side windows.
 - [ ] 36. A car or track effect seen for the first time is missing until its shader is built (a Ford GT without bodywork for a few seconds at Daytona). Ship or prebuild a fuller shader list.
 - [ ] 35. Daytona: about half of the big textures still come late in the first seconds (NOTES aw).
 - [ ] 37. Small dark dashes on the sunlit roof and windscreen edge in the pit garage side view (Evo X), seen live only: compare live with the PS3 settings first (NOTES bb).

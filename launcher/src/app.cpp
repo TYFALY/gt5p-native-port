@@ -64,8 +64,8 @@ static const Opt OPTS[] = {
     {"fxaa", L"Edge smoothing", L"Softens jagged edges", ONOFF, "0"},
     {"upscale", L"Sharp scaling", L"Sharper fit to your window", ONOFF, "0"},
     {"shadowcmp", L"Sun shadows", L"Sunlit road and real shadows", ONOFF, "1"},
-    {"framegen", L"Frame generation", L"Extra pictures, a little delay", {{"0", L"Off"}, {"1", L"2x"}, {"2", L"3x"}, {"3", L"4x"}}, "0"},
     {"maxfps", L"Race frame rate", L"Above 60 needs a faster screen", {{"60", L"60"}, {"1", L"Match screen"}, {"100", L"100"}, {"120", L"120"}, {"200", L"200"}}, "1"},
+    {"physics", L"Driving physics", L"Realistic: true tyre grip, slippery grass", {{"0", L"Console"}, {"1", L"Realistic"}, {"2", L"No aids"}}, "1"},
     {"fullscreen", L"Fullscreen", L"Alt+Enter switches in game", ONOFF, "0"},
     {"vsync", L"V-sync", L"No tearing", ONOFF, "1"},
     {"scale", L"Window size", L"When not fullscreen", {{"", L"Fit screen"}, {"1.0", L"720p"}, {"1.5", L"1080p"}, {"2", L"1440p"}}, ""},
@@ -90,9 +90,9 @@ static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 8;   // prese
 static const wchar_t* PRESET_NAME[] = {L"Low", L"Medium", L"High", L"Ultra"};
 // which settings each section of the menu lists, top to bottom
 static const std::vector<const char*> SECTION_KEYS[3] = {
-    {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "framegen", "speedguard"},
+    {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "speedguard"},
     {"rtgi", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texup", "texpack", "grade", "flare", "motionblur", "dof"},
-    {"padicons", "reflex", "fps"}};
+    {"physics", "padicons", "reflex", "fps"}};
 static int opt_index(const char* key) { for (int i = 0; i < NOPT; i++) if (!strcmp(OPTS[i].key, key)) return i; return -1; }
 static const char* PRESET[4][NPRESET_KEYS] = {
     {"1", "1", "2", "0", "0", "1", "0", "1"},

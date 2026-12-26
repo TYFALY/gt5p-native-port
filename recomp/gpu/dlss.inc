@@ -115,7 +115,7 @@ static void dl_match(float (*R)[4]) {
         for (; r < nr && cp[r].c == i; r++) { const DObj& q = Q[cp[r].p]; double dw = w[2] - q.m[11], d[3] = {(w[0] - q.m[3] - 0.5 * dw) * tx, (w[1] - q.m[7] - 0.5 * dw) * ty, dw}, e = 0; for (int k = 0; k < 3; k++) e += (d[k] - q.vel[k]) * (d[k] - q.vel[k]); if (dl_diff(cr[r], cam) < 4e-4) e = -1; if (e < best) { best = e; br = r; memcpy(bv, d, 24); } }   // how far the object went on its own since the picture before, in the game's metres
         if (br >= 0 && best < 64) { dl_nospin(cr[br], cam, C[i], Q[cp[br].p]); store(i, cr[br]); memcpy(C[i].vel, bv, 24); C[i].link = cp[br].p; used[cp[br].p] = true; DL.matched++; } else lost[nl++] = (short)i; }
     // The game drops hidden triangles of a car before it draws it, so a body has other counts in every picture and no key fits. Same programs, about as many draws, no turn, nearest place: that is it.
-    // Without this most cars moved like the road for DLSS and the generated pictures: a trail behind each of them.
+    // Without this most cars moved like the road for DLSS: a trail behind each of them.
     for (int n = 0; n < nl; n++) { const int i = lost[n]; const double* cam = DL.cam[C[i].mir]; double w[3], best = 9, bR[12], bv[3]; int bp = -1; for (int k = 0; k < 3; k++) w[k] = cam[k * 4] * C[i].m[3] + cam[k * 4 + 1] * C[i].m[7] + cam[k * 4 + 2] * C[i].m[11] + cam[k * 4 + 3];
         for (int j = 1; j <= np; j++) { const DObj& q = Q[j]; if (used[j] || q.mir != C[i].mir || q.draws * 2 < C[i].draws || C[i].draws * 2 < q.draws) continue; bool same = false; for (int a = 0; a < C[i].nkey; a++) for (int b = 0; b < q.nkey; b++) same |= C[i].wk[a] == q.wk[b]; if (!same) continue;
             double dw = w[2] - q.m[11], d[3] = {(w[0] - q.m[3] - 0.5 * dw) * tx, (w[1] - q.m[7] - 0.5 * dw) * ty, dw}, e = 0, R1[12]; for (int k = 0; k < 3; k++) e += (d[k] - q.vel[k]) * (d[k] - q.vel[k]); if (e >= best || !dl_rel(C[i].m, q.m, R1) || dl_turn(R1, cam) > 0.3) continue; best = e; bp = j; memcpy(bR, R1, 96); memcpy(bv, d, 24); }
@@ -137,7 +137,7 @@ static float DL_cb[835][4]; static uint64_t DL_prep;
 static void dl_prepare() {   // pairs the objects once per picture
     if (DL_prep == g_frame || !dl_on() || DL.began != g_frame || g_cam.frame != g_frame) return; DL_prep = g_frame; memset(DL_cb[771], 0, 64 * 16); dl_match(DL_cb + 2);
 }
-static void dl_who() {   // log: how the objects of this picture were paired (knob 9 with fgshot)
+static void dl_who() {   // log: how the objects of this picture were paired (knob 9 with picshot)
     logf_("[DLWHO] frame %u objects %d paired %d new %d\n", (unsigned)g_frame, DL.n[DL.cur], DL.matched, DL.fresh);
     for (int i = 1; i <= DL.n[DL.cur]; i++) { const DObj& o = DL.obj[DL.cur][i]; const float (*R)[4] = (const float (*)[4])DL_cb + 2 + i * 3; if (o.draws < 3) continue; float w = o.m[11]; logf_("[DLWHO] %d draws %d mir %d link %d at %.2f %.2f %.2f | %.4f %.4f %.4f %.4f / %.4f %.4f %.4f %.4f\n", i, o.draws, (int)o.mir, o.link, o.m[3], o.m[7], w, R[0][0], R[0][1], R[0][2], R[0][3], R[1][0], R[1][1], R[1][2], R[1][3]); }
 }

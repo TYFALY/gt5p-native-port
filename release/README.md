@@ -79,8 +79,8 @@ The file explains every setting. The picture ones:
 | `rtgi` | 1 | screen-space ray-traced ambient light, 0 to 3 |
 | `fxaa` | 1 | edge smoothing |
 | `dxr` | 1 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
-| `maxfps` | 1 | frame rate limit in races: 1 = automatic (suits your screen and `framegen`, 120 at most), or 60, 75, 100, 120, 125, 150, 200. Car speed and lap times stay the same. Menus keep 60 |
-| `framegen` | 2 | 1 to 3 generated pictures between two real ones, never more than your screen shows. The counter shows both: green = on the screen, yellow = the game itself. Needs a screen above 60 Hz, adds a little delay |
+| `maxfps` | 1 | frame rate limit in races: 1 = automatic (suits your screen, 120 at most), or 60, 75, 100, 120, 125, 150, 200. Car speed and lap times stay the same. Menus keep 60 |
+| `physics` | 1 | driving physics: 0 = as on the console (extra grip when turning while braking or accelerating, grass costs nothing), 1 = realistic (no extra grip for anybody, slippery grass), 2 = realistic without traction control and stability aid. Counts from the next race |
 | `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
 | `texpack` | 1 | sharper textures from `texpack.pak`, if you have made one |
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |

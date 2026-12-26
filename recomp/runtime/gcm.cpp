@@ -106,10 +106,10 @@ static uint32_t cmdline_opt(const char* key) {   // "--key=5" -> 5, plain "--key
     for (const char* p = rt_cmdline(); *p; p++) { int i = 0; while (i < kl && p[i] == key[i]) i++; if (i < kl) continue; p += kl; if (*p == ' ' || !*p) return 1; if (*p != '=') continue; uint32_t v = 0; for (p++; *p >= '0' && *p <= '9'; p++) v = v * 10 + (uint32_t)(*p - '0'); return v; }
     return 0;
 }
-static uint32_t race_hz_auto() {   // --maxfps=1: the screen's rate divided by the pictures shown per real one, so that both keep step; 120 at most (every step costs processor time)
+static uint32_t race_hz_auto() {   // --maxfps=1: the rate of the screen, or half of it when that is still 100 or more (every picture then stays equally long); 120 at most (every step costs processor time)
     int hz = 60; void *u = LoadLibraryA("user32.dll"), *g = LoadLibraryA("gdi32.dll");
     if (u && g) if (auto dc = (void* (WINAPI*)(void*))GetProcAddress(u, "GetDC")) if (auto cap = (int (WINAPI*)(void*, int))GetProcAddress(g, "GetDeviceCaps")) hz = cap(dc(nullptr), 116);   // VREFRESH
-    uint32_t fg = cmdline_opt("--framegen"), w = ((uint32_t)(hz > 60 ? hz : 60) + 1) / ((fg > 3 ? 3 : fg) + 1);
+    uint32_t w = (uint32_t)(hz > 60 ? hz : 60) + 1; if (w >= 200) w /= 2;
     rt_print("[RACE] screen "); rt_print_dec((uint64_t)hz); rt_print(" Hz, race limit "); rt_print_dec(w > 120 ? 120 : w); rt_print("\n");
     return w > 120 ? 120 : w < 60 ? 60 : w;
 }
@@ -117,6 +117,7 @@ static uint32_t race_hz_want() {
     static uint32_t opt = 0; if (!opt) { opt = cmdline_opt("--maxfps"); if (opt == 1) opt = race_hz_auto(); if (!opt) opt = 60; }
     uint32_t w = g_dbg.knob[10] ? g_dbg.knob[10] : opt; static const uint8_t R[] = {60, 75, 100, 120, 125, 150, 200, 250}; uint32_t b = 60; for (uint32_t v : R) if (v <= w) b = v; return b;
 }
+#include "physics.inc"
 static void race_rate(uint8_t* m, uint32_t hz) {
     static bool once = false; if (!once) { once = true; float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
     if (hz == g_race_hz) return;

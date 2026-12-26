@@ -1,8 +1,8 @@
 """Automatic glitch finder. Drives the tracks in ONE game, films pictures in a row and flags whatever is in one picture but not near that place in the picture before and after
 (specks, flashes, torn or missing pieces). Ordinary movement stays inside the range of colours around the same place and is not flagged.
-  RACE_EXE=... python -u tools/glitch.py OUT [track ...]     -> screenshots/glitch_OUT_<track>.png: worst places, each as before | picture | after; red bar = made by frame generation
+  RACE_EXE=... python -u tools/glitch.py OUT [track ...]     -> screenshots/glitch_OUT_<track>.png: worst places, each as before | picture | after
   python tools/glitch.py --film FOLDER OUT                    -> check a film taken with tools/film.py
-  SET="dlss=0,framegen=0" = settings for the whole run, VIEWS=n camera views per track (default 4)"""
+  SET="dlss=0,rtgi=0" = settings for the whole run, VIEWS=n camera views per track (default 4)"""
 import sys, os, time; sys.path.insert(0, 'tools'); D = os.environ.setdefault('RACE_DIR', 'racetest'); os.environ.setdefault('SPAWN_DIR', D)
 import numpy as np; from scipy import ndimage as nd; from PIL import Image, ImageDraw; import film
 R, TOL, MINPX = 14, 34, 5   # reach of ordinary movement (half-size pixels), how far outside the range, smallest spot

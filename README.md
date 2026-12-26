@@ -70,7 +70,6 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 - **1080p, 1440p or 4K picture** with smoother edges.
 - **NVIDIA DLSS and DLAA** (optional, RTX cards): calm, clean edges on fences, signs and cars, for less work than drawing the scene at double size. **Reflex** shortens the way from your controller to the screen. You add NVIDIA's files yourself, [here is how](release/README.md#dlss-and-reflex-files-from-nvidia).
 - **AI-upscaled textures** (optional): roads, grass, walls, adverts, cars and the baked track shadows at up to four times the size. You make the pack yourself, [see below](#sharper-textures).
-- **Frame generation.** On NVIDIA RTX cards, the card's motion engine adds pictures between the real ones, so a 100 fps race shows about 200 on a fast screen. The counter shows both rates: green is what reaches your screen, yellow is the game itself. Gauges, text and menus come from the real picture, so they stay sharp.
 - **Real ray tracing** on RTX-class cards: exact shade where things touch, light that bounces off walls, reflections in the car paint. Dry roads stay dry.
 - **Natural sun shadows.** The shadow map has 16 times the detail of the original. A shadow is crisp where a car touches the road and gets softer further away.
 - **Sharper reflections** in paint, glass and chrome, also 16 times the detail.
@@ -80,6 +79,7 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 - **No more late textures.** After your first race on a track, the game knows its big textures and loads them while the loading screen is still up, even from a slow hard disk.
 - **Motion blur** on NVIDIA RTX cards: the road streaks past at speed while the gauges and your own car stay sharp. `motionblur=0` turns it off.
 - **Replays like on TV.** The camera focuses on the car, and scenery close to the lens goes soft (`dof`, with DLSS on).
+- **Realistic driving.** On the console, normal races let your tyres turn and brake (or accelerate) at the same time with 50% more grip than they should have, and driving onto grass costs no grip at all. Here that bonus is gone for every car, grass takes away 40% of the grip, and dirty tyres stay slippery until they are clean again. Want it harder still? `physics=2` also takes away traction control and stability aid. `physics=0` brings back the console feel.
 - **Hands on the wheel.** The driver's hands are back in the cockpit view; earlier versions of this port left them out.
 - **Crowds in colour.** The people in the grandstands were grey cut-outs in earlier versions of this port. Now you can see their clothes.
 - **Your controller, your buttons.** The confirm prompt changes to match what you hold: PlayStation, Xbox or Switch pad, or the keyboard. (Brand new: so far only the keyboard symbol has been seen in the game itself.)
@@ -95,17 +95,16 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 
 ### How fast is it?
 
-Measured on a Ryzen 5 7500F and an RTX 5060 Ti at 1440p, with DLSS, ray tracing and one generated picture for every real one. In busy scenes the game lowered the ray tracing by one step and picked a faster DLSS model by itself:
+Measured on a Ryzen 5 7500F and an RTX 5060 Ti at 1440p, with DLSS and ray tracing. In busy scenes the game lowered the ray tracing by one step and picked a faster DLSS model by itself:
 
-| | Game speed | On screen with frame generation |
-|---|:---:|:---:|
-| London, once the race is moving | about 100 fps | about 200 |
-| Suzuka, first half minute of driving | 72 to 98 fps | about 145 to 195 |
-| The camera flight before a start, all cars in view | 45 to 60 fps, with short dips | about 90 to 120 |
+| | Game speed |
+|---|:---:|
+| London, once the race is moving | about 100 fps |
+| Suzuka, first half minute of driving | 72 to 98 fps |
+| The camera flight before a start, all cars in view | 45 to 60 fps, with short dips |
 
 The console version stops at 60. Here races can go further: `maxfps=1` matches your screen, and you can also pick a number such as 100, 120 or 200. Car speed, steering and the race clock keep their real pace. Menus stay at 60.
 If your card cannot keep up, the game turns ray tracing off by itself.
-Frame generation adds a little delay; turn it off with `framegen=0`.
 
 ## Play it
 
@@ -212,7 +211,7 @@ a constant colour that the renderer ignored. Four lines of code fixed every lamp
 | Runtime and syscalls | **Done.** Threads, mutex/cond/semaphore/event queue/timer, 4 GB guest address space |
 | Library HLE | **Done** for the offline game: 433 imports, filesystem from the ISO, saves, sysutil, pad, audio |
 | SPU | **Done.** All 21 SPU images lifted statically, 0 interpreted blocks in a race |
-| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 1080p to 4K picture, DLSS / DLAA, enlarged textures, hardware ray tracing (screen-space version for other cards), 4096 shadow map, colour stage, frame generation |
+| Graphics | **Done, with bugs.** NV40 shaders to HLSL, shader cache, async compile, 1080p to 4K picture, DLSS / DLAA, enlarged textures, hardware ray tracing (screen-space version for other cards), 4096 shadow map, colour stage |
 | Audio | **Done.** WASAPI, under 1% silent blocks in a race |
 | Input | Xbox pads and keyboard work. PlayStation and Switch Pro support is new and still needs testing on real pads |
 | Online / PSN | Stubbed. The game reports "not signed in" and returns to the menu |
