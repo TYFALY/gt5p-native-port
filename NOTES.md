@@ -975,3 +975,11 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - `tools/photo.py` releases the throttle before it leaves a race (it hung there). Fuji is `new_fisco`.
 - A car whose shaders were never built shows up without bodywork for some seconds (Ford GT at Daytona, TODO 36). After a photo tour merge the shader packs.
 - Speed, London, user settings, one run each: new 59.0 and 51.6, version before these fixes 40.1 in between: single runs swing with whatever else the PC does, so compare in turns.
+
+## (ay) Save data format, 2026-12-26
+- GAME.DAT = encrypt(deflated(tree)). The engine's own functions do both steps: `decrypt` 349088 and `encrypt` 348930 take a buffer object (data pointer +0x14, length +0x18). Put the bytes into a buffer borrowed from `ReadFile('/icon/gt5p/game_icon.png')` (25 KB) with `write` and call them with jump.call.
+- Deflated part: little-endian 0xfff7eec5, little-endian minus the plain size, raw deflate stream (zlib, wbits -15).
+- `tools/savetree.py` = unpack / pack / get / show of the plain tree (byte-exact round trip). Outer map: version, buffer (the GAME_STATUS tree, packed again), journal (deflated XML, build details).
+- user_profile: cash (config.cash_limit 2000000), garage.pool[150] (1216 bytes a car: code at 0x34, colour byte 0x40, obtain id u16 at 0x4b0), garage.car_num / obtain_id / riding_id (the obtain id of the current car), record.events[64].result (0 gold, 1 silver, 2 bronze, -1 none), can_buy_f2007_07, can_watch_ending, quicktune_available; branch.can_you_try_race_s.
+- S class and the laurels appear when all results are set. Factory data of a car: setCarCode on the showroom object, then read its 1216-byte block.
+- Never call an engine function on a guessed object address: the game closes.
