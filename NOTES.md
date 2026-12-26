@@ -1015,3 +1015,14 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Speed (livelab, London crowd, 4 rounds): grade=1 51.5 fps, grade=0 52.3 fps.
 - Open: one crash inside the NVIDIA driver (nvwgf2umx, called from pres_flip in r_idle) while the game was held by the debug pause for over a minute with menu key presses sent to it.
   A second long pause, resume and pause did not repeat it. Only the F2 / debug pause uses this path (TODO 28).
+
+## (bb) Pit garage comparison for the README (2026-12-26)
+- docs/img/garage.jpg: the same captured frames drawn twice by the port, with the PS3's picture settings (1080p, no smoothing) and with ours (4K). It is not a PS3 recording and says so.
+- Car lacquer was also put on people: the "paint" programs are shared with the crew's suits, helmets and the driver's gloves. A draw with bone weights and bone numbers (attrmask & 0x82 == 0x82) is a person and gets no lacquer.
+- Ray-traced shade in menu scenes only at 45 % (dxr.inc), and the shade lift of grade.inc now runs in menu 3D scenes too: the garage was too dark before.
+- Dotted highlights on the bonnet: the menu scene is copied down twice (program key 9FF6B857, then 7680x4320 -> 2048x2156 for the depth blur) and the copy skipped rows. Both copies now average (`shrink`, RESOLVE_SRC).
+- g_reg[0x8E4] and the draw list show a program's ADDRESS; its key is g_pskey.
+- rp.py keeps one pixel of every N, so thin lines look dotted in it. Full-size picture: GT5P_FULLDUMP=file.bmp. Menu scene before the effects: GT5P_SCENEDUMP=file.bmp.
+- One game can now write several captures (gcm.cpp g_cap_on).
+- A paused menu is not redrawn: settings changed during `pause` do not show. Compare live, taking turns between settings.
+- Open: small dark dashes on the sunlit roof and windscreen edge of the Evo X in the garage's side view, seen live only. Not DLSS, motion blur, ray tracing, shadowres or cuberes (each switched off live, still there). Not yet compared live with the PS3 settings, so it may be original.

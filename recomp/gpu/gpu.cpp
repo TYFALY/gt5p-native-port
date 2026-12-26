@@ -714,11 +714,12 @@ struct Str { char* p; size_t n, cap;
 // When unit 0 is the enlarged scene (gpu_draw sets pad3.z bit 16) floor(x) becomes x, which puts the first tap at the exact place with frac 0 for the
 // second one, and the tap is a tent filter as wide as an output pixel over all scene samples (at least one scene sample).
 static const char* RESOLVE_SRC =
-"float4 rsamp(float2 uv, uint rm) { float w, h; T[0].GetDimensions(w, h); float2 sz = float2(w, h), p = uv * sz - 0.5; float2 r = clamp(float2(length(float2(ddx(p.x), ddy(p.x))), length(float2(ddx(p.y), ddy(p.y)))), 1, 2.5);\n"
+"float4 rsamp(float2 uv, uint rm) { float w, h; T[0].GetDimensions(w, h); float2 sz = float2(w, h), p = uv * sz - 0.5; float2 r = clamp(float2(length(float2(ddx(p.x), ddy(p.x))), length(float2(ddx(p.y), ddy(p.y)))), 1, 4);\n"
 "  int2 a = (int2)ceil(p - r), b = (int2)floor(p + r); float4 s = 0; float ws = 0;\n"
 "  [loop] for (int y = a.y; y <= b.y; y++) [loop] for (int x = a.x; x <= b.x; x++) { float2 k = saturate(1 - abs(float2(x, y) - p) / r); float q = k.x * k.y; s += q * T[0].Load(int3(clamp(int2(x, y), 0, int2(sz) - 1), 0)); ws += q; }\n"
 "  return rmap(s / max(ws, 1e-5), rm); }\n";
 static bool has_floor(const FPIns* prog, int np) { for (int pc = 0; pc < np; pc++) { if (((prog[pc].w[0] >> 24) & 0x3F) == 17) return true; if (prog[pc].w[0] & 1) break; } return false; }
+enum { MENUCOPY_KEY = 0x9FF6B857 };   // plain picture x colour: also copies the 3D scene of the menus. A scene drawn at double size is shrunk up to four times on the way (depth blur of the pit garage), which skipped rows and made thin highlights dotted: read it with the same filter as the race scene
 static uint32_t g_pskey;   // key of the program being built, as shown by "draws"
 // Heat haze of the long-lens cameras (race start, replays): the game bends the finished scene with a 128x128 texture of raw noise. On a television that shimmered softly, at 4K it cuts every edge
 // into steps and drags in what lies beyond the border. Here the noise is read with a smooth curve (cubic B-spline), centred on "no shift", and the scene is never read past its last pixel.
@@ -745,7 +746,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
     { static char* longhead; if (np > 512 && !longhead) { size_t n = strlen(PS_HEAD); const char* q = strstr(PS_HEAD, "K[512]"); longhead = (char*)malloc(n + 2); size_t a = (size_t)(q - PS_HEAD);   // short programs keep their old text: the shader cache stays valid
         memcpy(longhead, PS_HEAD, a); memcpy(longhead + a, "K[2048]", 7); memcpy(longhead + a + 7, q + 6, n - a - 6 + 1); }
       s.f("// fp %08x key %08X\n%s", g_reg[0x8E4 / 4], g_pskey, np > 512 ? longhead : PS_HEAD); }   // first line: not part of the cache key
-    if (has_floor(prog, np)) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC); const bool paint = paint_prog(prog, np); if (paint) { int k = paint_sun(prog, np); s.f("#define KEY 0x%08X\n#define KIND %d\n", g_pskey, paint_kind(prog, np)); if (k >= 0) s.f("#define SUN K[%d].xyz\n", k); else s.f("#define SUN float3(0, 0, 0)\n"); s.f("%s", paint_src()); }
+    if (has_floor(prog, np) || g_pskey == MENUCOPY_KEY) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC); const bool paint = paint_prog(prog, np); if (paint) { int k = paint_sun(prog, np); s.f("#define KEY 0x%08X\n#define KIND %d\n", g_pskey, paint_kind(prog, np)); if (k >= 0) s.f("#define SUN K[%d].xyz\n", k); else s.f("#define SUN float3(0, 0, 0)\n"); s.f("%s", paint_src()); }
     bool wpos = false; for (int pc = 0; pc < np; pc++) { const FPIns& I = prog[pc]; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 1 && ((I.w[0] >> 13) & 0xF) == 0) wpos = true; if (I.w[0] & 1) break; }
     s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / (float2(pad3.z & 255, (pad3.z >> 8) & 255) / 48)" : ""); if (paint) s.f(" p_init(f);\n");   // pad3.z: render scale, so the program sees guest pixels
     if (reads_fog(prog, np)) s.f("%s", FOG_SRC);
@@ -757,7 +758,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
         if (I.w[0] & 1) break;
     }
     for (int i = 0; i < 128; i++) if (used[i]) s.f(" float4 r%d = 0;\n", i);
-    bool resolve = g_resolve_src = has_floor(prog, np);
+    bool resolve = g_resolve_src = has_floor(prog, np) || g_pskey == MENUCOPY_KEY;
     s.f(" float4 cc0 = 0, cc1 = 0, a, b, c, r;\n");
     static const char X[] = "xyzw";
     *texmask = 0;
@@ -885,7 +886,7 @@ static PSEntry* get_ps(const FPIns* prog, int np) {
 
 // ---- vertex program -> HLSL
 struct VSEntry { uint64_t key; ID3D11VertexShader* vs; uint32_t attrmask; bool car; };   // car: a car body
-static bool g_vscar;
+static bool g_vscar; static void pres_dump(ID3D11Texture2D* t, const char* name);
 static VSEntry g_vse[VS_MAX]; static int g_nvse; static VSEntry* g_curvs;
 static ID3DBlob* g_vs_sig;
 static uint64_t g_vkey;
@@ -1233,7 +1234,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (g_kc_dirty) { put(g_cbc, g_vconst, 512 * 16); g_kc_dirty = false; }
 
     // shader resources
-    bool scene0 = false, scene1 = false;   // unit 0 is the 3D scene being copied to the picture
+    bool shrink = false, scene0 = false, scene1 = false;   // unit 0 is the 3D scene being copied to the picture
     ID3D11ShaderResourceView *zv[16] = {}, *cv[16] = {}, *vv[16] = {}; ID3D11ShaderResourceView* srv[16]; ID3D11SamplerState* smp[16]; ID3D11Texture2D* tmp[16]; ID3D11ShaderResourceView* tmpv[16]; int ntmp = 0;
     struct { uint32_t remap[16]; float tscale[64]; uint32_t afunc; float aref; uint32_t out32, pad, nodiff, pad3[3]; } S; memset(&S, 0, sizeof S);
     for (int u = 0; u < 16; u++) {
@@ -1283,7 +1284,9 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         }
         if (ts && !((ft == 5 && surf_bpp(*ts) == 4) || (ft == 4 && surf_bpp(*ts) == 2))) { surf_readback(*ts); ts = NULL; }
         if (ts) {
-            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); air_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { scene1 = true; rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
+            if (u == 0 && ts != rt && ts->off == 0x01980000 && !((ts->sfmt >> 12) & 0xF) && surf_hs(*ts) > g_res) shrink = true;   // to the picture, and the small copy for its depth blur
+            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); air_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { scene1 = true; { static const char* fd = getenv("GT5P_SCENEDUMP"); if (fd) pres_dump(ts->t, fd); }   // debug: the 3D scene of the menus as .bmp, before the effects
+                rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
             if (ts == rt) {   // feedback: sample a copy
                 D3D11_TEXTURE2D_DESC d; ts->t->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
@@ -1321,7 +1324,8 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         }
     }
     if (ps->sun >= 0 && ps->sun < nfp) air_sun((const float*)fp[ps->sun].k);
-    if (ps->paint && paint_on()) S.pad3[0] |= (uint32_t)(paint_str() * 63) << 24;   // bits 24-30; 31 = fogfix
+    const bool coat = ps->paint && paint_on() && (g_drawvs->attrmask & 0x82) != 0x82;   // bone weights and numbers = a person: the overalls of the pit crew use the same program as car paint and looked like plastic
+    if (coat) S.pad3[0] |= (uint32_t)(paint_str() * 63) << 24;   // bits 24-30; 31 = fogfix
     S.afunc = (g_reg[0x304 / 4] & 1) ? (g_reg[0x308 / 4] & 7) : 7; S.aref = (g_reg[0x30C / 4] & 0xFF) / 255.f; S.out32 = (g_reg[0x1D60 / 4] & 0x40) != 0; S.pad = g_reg[0x1FEC / 4] != 0;
     // alpha-to-coverage (AA control 0x1D7C bit 4) on a multisampled target: we render without MSAA, so approximate it with an ordered 2x2 alpha threshold
     if (S.afunc == 7 && (g_reg[0x1D7C / 4] & 0x11) == 0x11 && (g_reg[0x208 / 4] & 0xF000) && !(g_reg[0x310 / 4] & 1) && !getenv("GT5P_NOA2C")) S.afunc = 8;
@@ -1330,7 +1334,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     else if (S.afunc == 7 && (g_reg[0x1D7C / 4] & 0x10) && !(g_reg[0x310 / 4] & 1) && !getenv("GT5P_NOA2C")) { S.afunc = 6; S.aref = 0.5f; }
     S.pad3[2] = rnd(hs * 48) | rnd(vs * 48) << 8;
     if (fogfix_on()) S.pad3[0] |= 1u << 31;
-    if (g_res > 1 && scene0 && !nofix('r')) S.pad3[2] |= 1u << 16;   // the scene copy: see RESOLVE_SRC
+    if ((g_res > 1 && scene0 || shrink) && !nofix('r')) S.pad3[2] |= 1u << 16;   // the scene copy: see RESOLVE_SRC
     S.nodiff = !(g_reg[0x1FF4 / 4] & 1) && getenv("GT5P_NODIFF");   // experiment: COL0 = 1 when the VP does not output front diffuse (no visible effect, off)
     if (sl) T1 = ms_now();
     put(g_cbs, &S, sizeof S);
@@ -1338,7 +1342,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
       static float last[2048 * 4]; static int ln; if (n > ln || memcmp(last, K, n * 16)) { put(g_cbk, K, n * 16); memcpy(last, K, n * 16); ln = n; } }
     { static const char* want = getenv("GT5P_KDUMP"); static int nk;   // debug: GT5P_KDUMP=05731581 logs that program's constants
       if (want && strtoul(want, NULL, 16) == g_reg[0x8E4 / 4] && nk++ < 8) for (int i = 0; i < nfp; i++) if (fp[i].has_k) logf_("[KDUMP] %08x K[%d] = %g %g %g %g\n", g_reg[0x8E4 / 4], i, fp[i].k[0], fp[i].k[1], fp[i].k[2], fp[i].k[3]); }
-    float V[12]; memcpy(V, &g_reg[0xA20 / 4], 16); memcpy(V + 4, &g_reg[0xA30 / 4], 16); if (ps->paint && paint_on()) V[7] = -12345; V[8] = (float)rt->w; V[9] = (float)rt->h; V[10] = (float)ax; V[11] = (float)ay;
+    float V[12]; memcpy(V, &g_reg[0xA20 / 4], 16); memcpy(V + 4, &g_reg[0xA30 / 4], 16); if (coat) V[7] = -12345; V[8] = (float)rt->w; V[9] = (float)rt->h; V[10] = (float)ax; V[11] = (float)ay;
     if (tag >= 0) { V[0] += DL.jx / ax; V[1] += DL.jy / ay; }
     put(g_cbv, V, sizeof V);
 

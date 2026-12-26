@@ -53,3 +53,4 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [x] 34. A second D3D11 device for the display: built (`--twodevices`), off by default because London was slower with it (NOTES ax).
 - [ ] 36. A car or track effect seen for the first time is missing until its shader is built (a Ford GT without bodywork for a few seconds at Daytona). Ship or prebuild a fuller shader list.
 - [ ] 35. Daytona: about half of the big textures still come late in the first seconds (NOTES aw).
+- [ ] 37. Small dark dashes on the sunlit roof and windscreen edge in the pit garage side view (Evo X), seen live only: compare live with the PS3 settings first (NOTES bb).

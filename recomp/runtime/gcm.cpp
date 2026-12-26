@@ -176,11 +176,11 @@ extern "C" __declspec(dllimport) int WINAPI DeleteFileA(const char*);
 static bool dumps_on_fwd();
 static void cap_frame_start() {
     if (g_cap_flip == 0xFFFFFFFFu) g_cap_flip = cmdline_num("--capture=");
-    if (g_dbg.capture && !g_cap) { g_dbg.capture = 0; g_cap_flip = g_flips + 1; }
+    if (g_dbg.capture && !g_cap_on) { g_dbg.capture = 0; g_cap_flip = g_flips + 1; }
     if (!g_cap_flip && dumps_on_fwd() && g_flips % 30 == 0 && DeleteFileA("capture.txt")) g_cap_flip = g_flips + 1;   // touch capture.txt to grab the next frame
-    if (!g_cap_flip || g_flips + 1 != g_cap_flip || g_cap) return;
-    g_cap = (CapState*)VirtualAlloc(nullptr, sizeof(CapState), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    g_cap_stream = (uint32_t*)VirtualAlloc(nullptr, CAP_MAX * 8, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!g_cap_flip || g_flips + 1 != g_cap_flip || g_cap_on) return;
+    if (!g_cap) g_cap = (CapState*)VirtualAlloc(nullptr, sizeof(CapState), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!g_cap_stream) g_cap_stream = (uint32_t*)VirtualAlloc(nullptr, CAP_MAX * 8, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     cap_state(*g_cap); g_cap_n = 0; g_cap_on = 1;
     rt_print("[CAP] recording frame "); rt_print_dec(g_cap_flip); rt_print("\n");
 }

@@ -61,6 +61,12 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 
 ## Better than you remember it
 
+<a href="docs/img/garage.jpg"><img src="docs/img/garage.jpg" width="100%" alt="The pit garage at Suzuka with a Mitsubishi Lancer Evolution X: PS3 picture settings on the left, this port on the right, with close-ups of the headlight, the roof line and a mechanic's helmet"></a>
+
+<div align="center"><sub>The pit garage at Suzuka: the same moment with the PS3's picture settings (left) and with everything switched on (right). Both sides were drawn by this port, so the left one is not a recording of a PS3. Click it to see it larger.</sub></div>
+
+<br>
+
 - **1080p, 1440p or 4K picture** with smoother edges.
 - **NVIDIA DLSS and DLAA** (optional, RTX cards): calm, clean edges on fences, signs and cars, for less work than drawing the scene at double size. **Reflex** shortens the way from your controller to the screen. You add NVIDIA's files yourself, [here is how](release/README.md#dlss-and-reflex-files-from-nvidia).
 - **AI-upscaled textures** (optional): roads, grass, walls, adverts, cars and the baked track shadows at up to four times the size. You make the pack yourself, [see below](#sharper-textures).

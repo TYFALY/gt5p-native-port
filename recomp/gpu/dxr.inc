@@ -208,7 +208,8 @@ static bool dxr_apply(Surf& scene) {
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(RT.vs, NULL, 0); ctx->PSSetConstantBuffers(0, 1, &X.cb); ID3D11SamplerState* sm[2] = {RT.pt, RT.ln}; ctx->PSSetSamplers(0, 2, sm);
     static float view = -1; if (view < 0) { const char* e = getenv("GT5P_RTVIEW"); view = e ? (float)atof(e) : 0.f; }   // debug: 1 = light factor, 2 = reflections, 3 = normals, 4 = bounce
     x_dev(); if (X_TUNED) view = X_TUNE[0];
-    float c[16] = {g_cam.tx, g_cam.ty, g_cam.zo + g_cam.zs * g_cam.A, g_cam.zs * g_cam.B, 1.f / w, 1.f / h, RT.str, view, X.mir[0], X.mir[1], X.mir[2], X.mir[3]}; c[12] = X.shade; memcpy(c + 13, X.upn, 12); ctx->UpdateSubresource(X.cb, 0, NULL, c, 0, 0);
+    float c[16] = {g_cam.tx, g_cam.ty, g_cam.zo + g_cam.zs * g_cam.A, g_cam.zs * g_cam.B, 1.f / w, 1.f / h, RT.str, view, X.mir[0], X.mir[1], X.mir[2], X.mir[3]}; c[12] = X.menu ? X.shade * 0.45f : X.shade;   // indoor menu scenes (pit garage, showroom) are dark already: soft contact shadows only
+    memcpy(c + 13, X.upn, 12); ctx->UpdateSubresource(X.cb, 0, NULL, c, 0, 0);
     ID3D11ShaderResourceView* in[2] = {X.ds->zsrv, scene.srv}; ctx->PSSetShaderResources(0, 2, in); D3D11_VIEWPORT v = {0, 0, (float)w, (float)h, 0, 1}; ctx->RSSetViewports(1, &v); ctx->OMSetRenderTargets(2, X.r11, NULL); ctx->PSSetShader(X.pin, NULL, 0); ctx->Draw(3, 0);
     ctx->OMSetRenderTargets(0, NULL, NULL); if (tq) ctx->End(RT.q[1]);
     bool ok = x_trace(); if (ok && X.timing && !g_dbg) for (int i = 0; i < 7; i++) ok = x_trace();   // replay with GT5P_RTTIME: repeat, so that the timing log has something to show
