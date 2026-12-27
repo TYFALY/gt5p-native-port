@@ -1077,3 +1077,12 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Failures: one rival every 18-45 s, near the player first: blowout, no brakes (new kind 8), spin, breakdown. A failing rival moves off the road away from the player; before that it stopped on the racing line and the field ran into it.
 - `knob 12 4xx` = 9 m/s sideways. The game log has [CRASH2] and, for the player, [BODY] (up %, degrees turned, speed x10, height cm, load %, spin x100).
 - No sign or size of the steering input known: st+0x51C/0x520 are only the limits.
+
+## (bh) 2026-12-27: crash films checked picture by picture, restart, suspension
+- Restart from the pause menu kept the wrecks: rt_car_setup (once per car when a race is built, also on restart) now calls rt_crash_new = whole car.
+- Films: `film N dir` (tools/film.py) with `--res=1` + `knob 15 1` = every drawn place of the player's car in the log ([LOOK] step, body on, pitch yaw roll in 1/100 degree, place in mm, 4 wheel heights in mm; a wheel that came off has large values, that is no fault).
+- Freeze of 0.7 s at the first dents = compile() waited for each of about 20 stored programs. g_nowait in damage.inc: the normal programs draw until the others are there. Longest gap between two pictures now 30 ms.
+- Tyre smoke while the car was in the air: the game's own car skids on below. rt_smoke_puff removes young puffs near a body whose wheels carry nothing (own puffs carry 0x5A in the last byte of their strength). Smoke was bright blue (sky light): greyed in smoke.hlsl; thin near the camera, or the car behind it looked like clay.
+- Suspension of the body: b.sag 6.2 cm road, 7 cm heavy, 3.2 cm racing cars; dampers soft in, hard out; grass and sand are uneven (b.bump); bent suspension, a flat tyre and a missing wheel pull to their side and drag; 0.4 s blend back to the game's own car.
+- The game's own springs (not changed) lean the test car 3.4 degrees at 1.0 g in corners.
+- A game that "ends by itself" with exit code 8F was killed by the `timeout` in front of the script that started it. Start the game in a script without `timeout`.

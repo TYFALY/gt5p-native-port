@@ -10,7 +10,7 @@ static float c_cos(float x) { return c_sin(x + 1.5707963f); }
 struct CrashCar {
     uint32_t car, seen; float v[3], p[3], imp, id[2], cool, age, run;   // seen: step it was last alive; imp: speed lost in this hit, id: direction it came from (car axes: right, front)
     float spin, spins, dead, smoke, blow; int blown; uint32_t lost;     // spin: seconds left and its sign; dead: engine gone since; blown: wheel 1..4 flat; lost: bits of wheels that came off
-    float nobrake, burst; bool out; Body b; float wp[4][3], oz; bool dim, hp, gone; float slide, scr, last, tell, seat, aside; int soft, turns;   // hp: the player's; nobrake: brakes failed since; burst: seconds of the bang left; out: lies on its roof or side; wp: wheels in the car, oz: height of the car's origin over the road
+    float nobrake, burst; bool out; Body b; float wp[4][3], oz; bool dim, hp, gone; float slide, scr, last, tell, seat, aside, mix, off[6], last_look[6]; bool fresh; int soft, turns;   // hp: the player's; nobrake: brakes failed since; burst: seconds of the bang left; out: lies on its roof or side; wp: wheels in the car, oz: height of the car's origin over the road
     struct { float p[3], v[3], a, w; bool on; } fly[4]; float hdg;
 };
 static CrashCar g_cc[32]; static uint32_t g_cstep, g_crng = 2463534242u; static float g_cdt = 0.0166f;
@@ -50,8 +50,8 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
         const float* was = b.on ? b.pv : k.v; const float dv[3] = {v[0] - was[0], v[1] - was[1], 0}, hit = c_len(dv); const bool bang = k.age > 2 && hit > 0.6f && hit < 90;
         if (bang) { k.imp += hit; k.id[0] += dv[0] * co + dv[1] * s; k.id[1] += -dv[0] * s + dv[1] * co; }
         const bool broken = k.lost || k.blown; const uint32_t gone = k.lost, flat = k.blown ? 1u << (k.blown - 1) : 0;
-        if (!b.on && k.age > 2 && (bang || broken || __builtin_fabsf(slide) > 7 || (soft >= 2 && __builtin_fabsf(slide) > 4.5f))) {
-            const uint32_t set = ld32(m, car + 0x10); const float kg = (float)ldf32(m, set + 0x48); const bool low = kg > 300 && kg < 980; float wh[4][3]; c_wheels(k, wh); b.hw = __builtin_fabsf(wh[0][0]) + 0.12f; b.hl = (wh[0][1] - wh[2][1]) * 0.5f + 0.85f; b.hcg = low ? 0.33f : 0.52f; b.roof = low ? 1.0f : 1.38f; for (float& x : b.hurt) x = 0;
+        if (!b.on && k.age > 2 && (bang || broken || __builtin_fabsf(slide) > 7 || (soft >= 2 && sp > 7))) {
+            const uint32_t set = ld32(m, car + 0x10); const float kg = (float)ldf32(m, set + 0x48); const bool low = kg > 300 && kg < 980; float wh[4][3]; c_wheels(k, wh); b.hw = __builtin_fabsf(wh[0][0]) + 0.12f; b.hl = (wh[0][1] - wh[2][1]) * 0.5f + 0.85f; b.hcg = low ? 0.33f : 0.52f; b.roof = low ? 1.0f : 1.38f; b.sag = low ? 0.032f : kg > 1500 || kg < 300 ? 0.070f : 0.062f; for (float& x : b.hurt) x = 0;
             b_start(b, k.v[0] == 0 ? v : (bang ? k.v : v), wz, (float)ldf32(m, st + 0x6D0), k.hdg, (float)ldf32(m, st + 0x6D4), g); if (bang) b.pw = wz; b.climb = -1; k.turns = 0; k.last = -9; k.tell = 0; }
         if (b.on) {
             b.x[0] = p[0]; b.x[1] = p[1]; const float d2[2] = {v[0] - b.pv[0], v[1] - b.pv[1]}; const bool held = b.load[0] + b.load[1] + b.load[2] + b.load[3] > 0.2f && b.R[2][2] > 0.3f; if (held) b.w[2] += wz - b.pw;
@@ -59,6 +59,7 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
                 if (b.climb < 0) { const bool first = b.t - k.last > 1.5f || b.t < 0.02f; k.last = b.t; b.climb = first && b.R[2][2] > 0.7f ? 0.04f + 0.30f * c_rnd() * c_rnd() + (hit > 6 ? 0.08f : 0.f) : 0.02f; b.hz = 0.32f + 0.30f * c_rnd(); } float q[3] = {-dv[0], -dv[1], 0}, e[3], r[3]; b_in(b, q, e); e[2] = 0; const float l = __builtin_sqrtf(e[0] * e[0] + e[1] * e[1]) + 1e-4f, ex = __builtin_fabsf(e[0]) / l / b.hw, ey = __builtin_fabsf(e[1]) / l / b.hl, z = 1 / (ex > ey ? ex : ey);
                 e[0] *= z / l; e[1] *= z / l; e[2] = b.hz - b.hcg; b_out(b, e, r); const float J[3] = {dv[0], dv[1], c_low(hit * b.climb * (sp + hit > 14 ? 1.f : (sp + hit) / 14), 3.2f)}; b_kick(b, r, J, false);
             } else { b.climb = -1; float r[3] = {0, 0, 0}, z = 0; for (int a = 0; a < 3; a++) z += (b.x[a] - g.p[a]) * g.n[a]; for (int a = 0; a < 3; a++) r[a] = held ? -g.n[a] * z : 0; const float J[3] = {d2[0], d2[1], 0}; b_kick(b, r, J, false); }
+            for (int w = 0; w < 4; w++) { b.bump[w] = 0; if (ld8(m, st + 0x74 + w * 0x114 + 0xE9)) { const float lx = w & 1 ? 0.75f : -0.75f, ly = w < 2 ? 1.3f : -1.3f, gx = p[0] + co * lx - s * ly, gy = p[1] + s * lx + co * ly; b.bump[w] = (sp > 10 ? 1 : sp * 0.1f) * (0.017f * c_sin(gx * 1.13f + gy * 0.71f) + 0.011f * c_sin(gx * 2.3f - gy * 1.9f + 1)); } }   // grass and sand are uneven
             float wh[4][3]; c_wheels(k, wh); const float yaw0 = b.w[2]; b_step(b, dt, g, wh, gone, flat); (void)yaw0;
             const float up = b.R[0][2] * g.n[0] + b.R[1][2] * g.n[1] + b.R[2][2] * g.n[2], fl = b.R[0][1] * b.R[0][1] + b.R[1][1] * b.R[1][1]; float w2 = b.w[2]; if (w2 > 6) w2 = 6; if (w2 < -6) w2 = -6;
             v[0] = b.v[0]; v[1] = b.v[1]; stf32(m, st + 0x6A0, v[0]); stf32(m, st + 0x6A4, v[1]); stf32(m, st + 0x6CC, w2); if (fl > 0.2f) { float y = c_atan2(-b.R[0][1], b.R[1][1]); while (y - k.hdg > 3.1415927f) y -= 6.2831853f; while (y - k.hdg < -3.1415927f) y += 6.2831853f; stf32(m, st + 0x6D8, y - w2 * dt); k.hdg = y; } b.pv[0] = v[0]; b.pv[1] = v[1]; b.pw = w2;
@@ -68,8 +69,8 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
             if (player && (k.tell += dt) > 0.25f) { k.tell = 0; static uint32_t nt; if (nt++ < 60) { rt_print("[BODY] up% "); const int q[6] = {(int)(up * 100), (int)(b.turned * 57.3f), (int)(c_len(b.v) * 10), (int)((b.x[2] - g.p[2]) * 100), (int)((b.load[0] + b.load[1] + b.load[2] + b.load[3]) * 25), (int)(c_len(b.w) * 100)}; for (int x : q) { if (x < 0) rt_print("-"); rt_print_dec((uint64_t)(x < 0 ? -x : x)); rt_print(" "); } rt_print("\n"); } }
             if (up < 0.5f && c_len(b.v) < 1.2f && c_len(b.w) < 0.6f) b.still += dt; else if (up > 0.9f) b.still = 0; k.out = up < 0.5f && b.still > 0.4f;
             if (player && b.still > 2.5f) { c_log("is put back on its wheels", i, 0); const float y = k.hdg; const float z[3] = {0, 0, 0}; b_start(b, z, 0, 0, y, 0, g); b.x[2] += 0.25f; stf32(m, st + 0x6A0, 0); stf32(m, st + 0x6A4, 0); stf32(m, st + 0x6CC, 0); v[0] = v[1] = 0; k.out = false; }
-            int on = 0; for (float x : b.load) on += x > 0.35f; if (up > 0.985f && on == 4 && __builtin_fabsf(b.w[0]) + __builtin_fabsf(b.w[1]) < 0.35f && __builtin_fabsf(slide) < 4 && !broken) b.calm += dt; else b.calm = 0;
-            if (b.calm > 0.25f) { b.on = false; if (b.tilt > 0.06f) { c_log("drives on after leaning by degrees", i, 57.3f * __builtin_sqrtf(2 * (b.tilt > 2 ? 2 : b.tilt))); if (ai && k.turns) k.dead = 0.001f; } }
+            int on = 0; for (float x : b.load) on += x > 0.35f; if (up > 0.985f && on == 4 && __builtin_fabsf(b.w[0]) + __builtin_fabsf(b.w[1]) < 0.35f && __builtin_fabsf(slide) < 4 && !broken && (soft < 2 || sp < 5)) b.calm += dt; else b.calm = 0;
+            if (b.calm > 0.25f) { b.on = false; k.mix = 1; k.fresh = true; if (b.tilt > 0.06f) { c_log("drives on after leaning by degrees", i, 57.3f * __builtin_sqrtf(2 * (b.tilt > 2 ? 2 : b.tilt))); if (ai && k.turns) k.dead = 0.001f; } }
         }
         if (!bang && k.imp > 0) {   // the hit is over: what did it break?
             const float e = k.imp, x = -k.id[0], y = -k.id[1], l = __builtin_sqrtf(x * x + y * y) + 1e-4f; k.imp = 0; k.id[0] = k.id[1] = 0;
@@ -88,6 +89,13 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
         if (ai && (k.dead > 1.5f || k.blown || k.lost) && !b.still && sp > 2.5f && soft < 4 && !(b.on && b.R[2][2] < 0.8f)) {   // a driver in trouble leaves the road, on the side away from you
             if (k.aside == 0) k.aside = me >= 0 && (p[0] - mp[0]) * co + (p[1] - mp[1]) * s < 0 ? -1.f : 1.f; const float q = k.aside * c_low(sp * 0.12f, 2.0f) * dt; stf32(m, st + 0x14, p[0] += co * q); stf32(m, st + 0x18, p[1] += s * q); }
         if (k.burst > 0) { k.burst -= dt; if (k.blown && c_rnd() < dt * 40) { const int w = k.blown - 1; float x = w & 1 ? 0.75f : -0.75f, y = w < 2 ? 1.3f : -1.3f, q[3] = {p[0] + co * x - s * y, p[1] + s * x + co * y, g.p[2] + 0.2f}, u[3] = {v[0] * 0.4f, v[1] * 0.4f, 1}; c_puff(q, u, 0.4f, 1.8f, 1.1f, 0.6f, 0x606060); } }
+        if (k.mix > 0) k.mix -= dt * 2.5f;
+        {   // bent suspension pulls to its side, a flat tyre and a bare hub drag
+            const auto& d = g_dbg.cars[i]; float pull = (d.dent[7] + 0.5f * d.dent[5] - d.dent[1] - 0.5f * d.dent[3]) * 0.55f, drag = 0; if (pull > -0.12f && pull < 0.12f) pull = 0;
+            if (k.blown) { pull += (k.blown - 1) & 1 ? -0.7f : 0.7f; drag += 0.6f; } for (int w = 0; w < 4; w++) if (k.lost >> w & 1) { pull += w & 1 ? -1.5f : 1.5f; drag += 2.4f; }
+            const bool rolling = !b.on || b.R[2][2] > 0.8f; if (rolling && sp > 4 && pull != 0) { const float a = pull * (sp > 20 ? 1 : sp / 20) * dt; stf32(m, st + 0x6CC, ldf32(m, st + 0x6CC) + a); if (b.on) { b.w[2] += a; b.pw += a; } }
+            if (rolling && sp > 1 && drag > 0) { const float f = 1 - drag * dt / sp; for (int a = 0; a < 2; a++) { v[a] *= f; stf32(m, st + 0x6A0 + a * 4, v[a]); if (b.on) { b.v[a] *= f; b.pv[a] = v[a]; } } }
+        }
         if (k.nobrake > 0 && (k.nobrake += dt) > 14) k.nobrake = 0;
         if (k.spin > 0) { k.spin -= dt; float r = (float)ldf32(m, st + 0x6CC); if (k.spin > 0.95f && r * k.spins < 1.7f) { r += k.spins * dt * 7; stf32(m, st + 0x6CC, r); if (b.on) { b.w[2] += k.spins * dt * 7; b.pw = r; } } }   // the tail steps out, then the tyres decide
         if (k.dead > 0) { k.dead += dt; k.smoke += dt * (k.dead < 25 ? 16 : 5); while (k.smoke > 1) { k.smoke -= 1; float q[3] = {p[0] - s * 1.5f + co * (c_rnd() - 0.5f) * 0.7f, p[1] + co * 1.5f + s * (c_rnd() - 0.5f) * 0.7f, p[2] + 0.75f}, u[3] = {v[0] * 0.35f + c_rnd() - 0.5f, v[1] * 0.35f + c_rnd() - 0.5f, 1.3f + c_rnd()}; float g = 0.16f + 0.3f * c_rnd(); uint32_t b = (uint32_t)(g * 255); c_puff(q, u, 0.35f, 2.2f + c_rnd(), 2.4f + c_rnd(), 0.75f, b * 0x010101u); } }
@@ -116,9 +124,15 @@ bool rt_crash_driver(PPUContext& c, uint8_t* m) {
     const Body b = k->b; float q[3]; const float r[3] = {0, 0, k->seat - b.hcg}; b_out(b, r, q); const float sp = b.R[2][1] > 1 ? 1 : b.R[2][1] < -1 ? -1 : b.R[2][1];
     stf32(m, o + 0x10, b.x[0] + q[0]); stf32(m, o + up, b.x[2] + q[2]); stf32(m, o + fr, flat ? -(b.x[1] + q[1]) : b.x[1] + q[1]); stf32(m, o + 0x20, c_atan2(sp, __builtin_sqrtf(1 - sp * sp))); stf32(m, o + 0x24, c_atan2(-b.R[0][1], b.R[1][1])); stf32(m, o + 0x28, -c_atan2(-b.R[2][0], b.R[2][2])); return true;
 }
+void rt_crash_new(uint32_t car) { for (int i = 0; i < 32; i++) if (g_cc[i].car == car) { c_repair(g_cc[i], i); g_cc[i].car = 0; } g_dir_t = 12; }   // a race starts or starts again: whole cars
+// knob 15 1: every drawn place of the player's car goes to the log (millimetres, 1/100 degree), to look for jumps picture by picture
+static void c_trace(uint8_t* m, uint32_t o, const CrashCar& k) { if (!g_dbg.knob[15] || !k.hp) return; static uint32_t n; if (n++ > 6000) return; char s[160]; int e = 0; auto num = [&](int v) { char t[12]; int c = 0; uint32_t u = v < 0 ? (s[e++] = '-', (uint32_t)-v) : (uint32_t)v; do t[c++] = '0' + u % 10; while (u /= 10); while (c) s[e++] = t[--c]; s[e++] = ' '; };
+    for (char c : "[LOOK] ") if (c) s[e++] = c; num(g_cstep); num(k.b.on); for (int j = 0; j < 3; j++) num((int)(ldf32(m, o + j * 4) * 100)); for (int j = 3; j < 6; j++) num((int)(ldf32(m, o + j * 4) * 1000)); for (int w = 0; w < 4; w++) num((int)(ldf32(m, o + 0x3C + w * 0x30 + 0x10) * 1000)); s[e++] = '\n'; s[e] = 0; rt_print(s); }
 bool rt_crash_look(PPUContext& c, uint8_t* m) {   // snapshot at r3: turn (pitch, yaw, roll in degrees), place, ..., from +0x3C 4 wheels of 0x30: turn, place in the car, ...
     static volatile uint32_t in; const uint32_t me = GetCurrentThreadId(); if (in == me || !g_dbg.crash) return false; const uint32_t o = (uint32_t)c.r[3], it = (uint32_t)c.r[4]; CrashCar* k = c_find(ld32(m, it + 4)); if (!k) return false; in = me; f_0053C100(c, m); in = 0;
     const uint32_t st = ld32(m, k->car + 0xC); if (!k->b.on) { for (int w = 0; w < 4; w++) { const uint32_t a = o + 0x3C + w * 0x30; k->wp[w][0] = (float)ldf32(m, a + 0xC); k->wp[w][1] = -(float)ldf32(m, a + 0x14); k->wp[w][2] = (float)ldf32(m, a + 0x10); } k->oz = (float)ldf32(m, o + 0x10) - (float)ldf32(m, st + 0x4C); k->dim = true;
+        if (k->mix > 0) { for (int j = 0; j < 6; j++) { const float x = (float)ldf32(m, o + j * 4); if (k->fresh) { float q = k->last_look[j] - x; if (j < 3) { while (q > 180) q -= 360; while (q < -180) q += 360; } k->off[j] = j == 3 || j == 5 || q > 15 || q < -15 ? 0 : q; } const float e = k->mix * k->mix * (3 - 2 * k->mix); stf32(m, o + j * 4, x + k->off[j] * e); } k->fresh = false; }
+        c_trace(m, o, *k);
         static uint32_t nl; if (nl < 3) { nl++; rt_print("[CRASH2] look: turn"); for (int j = 0; j < 6; j++) { rt_print(" "); rt_print_hex(ld32(m, o + j * 4), 8); } rt_print(" car"); static const uint32_t lk[7] = {0x6D0, 0x6D8, 0x6D4, 0x14, 0x1C, 0x18, 0x4C}; for (uint32_t j : lk) { rt_print(" "); rt_print_hex(ld32(m, st + j), 8); } rt_print(" wheel"); for (int w = 0; w < 4; w++) for (int j = 3; j < 6; j++) { rt_print(" "); rt_print_hex(ld32(m, o + 0x3C + w * 0x30 + j * 4), 8); } rt_print("\n"); } return true; }
     Body b = k->b; const float DEG = 57.29578f, sp = b.R[2][1] > 1 ? 1 : b.R[2][1] < -1 ? -1 : b.R[2][1], P = c_atan2(sp, __builtin_sqrtf(1 - sp * sp)); float Y = c_atan2(-b.R[0][1], b.R[1][1]), Q = c_atan2(-b.R[2][0], b.R[2][2]);
     const float y0 = (float)ldf32(m, o + 4) / DEG * YSIGN; while (Y - y0 > 3.1415927f) Y -= 6.2831853f; while (Y - y0 < -3.1415927f) Y += 6.2831853f; while (Q - k->b.roll > 3.1415927f) Q -= 6.2831853f; while (Q - k->b.roll < -3.1415927f) Q += 6.2831853f; k->b.roll = Q;
@@ -126,6 +140,7 @@ bool rt_crash_look(PPUContext& c, uint8_t* m) {   // snapshot at r3: turn (pitch
     const float px = b.x[0] + q[0], py = b.x[1] + q[1], pz = b.x[2] + q[2]; stf32(m, o + 0xC, px); stf32(m, o + 0x10, pz); stf32(m, o + 0x14, -py);
     for (int w = 0; w < 4; w++) { const uint32_t a = o + 0x3C + w * 0x30; if (!k->fly[w].on) { stf32(m, a + 0x10, k->wp[w][2] + b.ext[w]); if (k->blown == w + 1) stf32(m, a + 0x10, k->wp[w][2] + b.ext[w] - 0.05f); continue; }
         auto& f = k->fly[w]; const float d[3] = {f.p[0] - px, f.p[1] - py, f.p[2] - pz}; float e[3]; b_in(b, d, e); stf32(m, a, f.a * 57.29578f); stf32(m, a + 4, f.w * 20); stf32(m, a + 8, f.a * 23); stf32(m, a + 0xC, e[0]); stf32(m, a + 0x10, e[2]); stf32(m, a + 0x14, -e[1]); }
+    for (int j = 0; j < 6; j++) k->last_look[j] = (float)ldf32(m, o + j * 4); c_trace(m, o, *k);
     return true;
 }
 void rt_smoke_draw(PPUContext& c0, uint8_t* m) {   // f1 = time, r3 = the pool of puffs
@@ -138,11 +153,14 @@ void rt_smoke_draw(PPUContext& c0, uint8_t* m) {   // f1 = time, r3 = the pool o
     PPUContext c = c0; for (int n = 0; n < 12 && g_pq_r != __atomic_load_n(&g_pq_w, __ATOMIC_ACQUIRE); n++) { PuffReq q = g_pq[g_pq_r & 63]; g_pq_r++; c.r[3] = pool; f_0062EA40(c, m); const uint32_t f = (uint32_t)c.r[3]; if (!f) return;
         const float a[2][3] = {{q.p[0], q.p[2], -q.p[1]}, {q.p[0] + q.v[0] * q.life, q.p[2] + q.v[2] * q.life, -(q.p[1] + q.v[1] * q.life)}};
         for (int e = 0; e < 2; e++) { for (int i = 0; i < 3; i++) stf32(m, f + e * 16 + i * 4, a[e][i]); stf32(m, f + e * 16 + 12, e ? q.s1 : q.s0); }
-        stf32(m, f + 0x20, q.life); stf32(m, f + 0x24, q.a); st32(m, f + 0x28, q.rgb); { float r = c_rnd() * 6.2831853f; st32(m, f + 0x2C, (uint32_t)(uint16_t)(int16_t)(32000 * c_sin(r)) << 16 | (uint16_t)(int16_t)(32000 * c_cos(r))); }   /* turn of the picture: sine, cosine; 0 = no size at all */ stf32(m, f + 0x30, 0.6f); stf32(m, f + 0x34, 0); st32(m, f + 0x38, 0); stf32(m, f + 0x64, 0); st32(m, f + 0x68, 0); st32(m, f + 0x78, ld32(m, f + 0x78) & 0x7FFFFFFF); }
+        stf32(m, f + 0x20, q.life); { uint32_t ab; __builtin_memcpy(&ab, &q.a, 4); st32(m, f + 0x24, (ab & ~255u) | 0x5A); } st32(m, f + 0x28, q.rgb); { float r = c_rnd() * 6.2831853f; st32(m, f + 0x2C, (uint32_t)(uint16_t)(int16_t)(32000 * c_sin(r)) << 16 | (uint16_t)(int16_t)(32000 * c_cos(r))); }   /* turn of the picture: sine, cosine; 0 = no size at all */ stf32(m, f + 0x30, 0.6f); stf32(m, f + 0x34, 0); st32(m, f + 0x38, 0); stf32(m, f + 0x64, 0); st32(m, f + 0x68, 0); st32(m, f + 0x78, ld32(m, f + 0x78) & 0x7FFFFFFF); }
 }
 bool rt_smoke_puff(PPUContext& c, uint8_t* m) {   // the corners' picture coordinates carry which puff it is and its age: 8 * number + corner (-1 or 1), see gpu/smoke.hlsl
     static volatile uint32_t in; const uint32_t me = GetCurrentThreadId(); if (in == me || !g_dbg.smoke) return false; const uint32_t f = (uint32_t)c.r[3], t = (uint32_t)c.r[4]; uint32_t old[8]; float u[8], lo[2] = {9, 9}, hi[2] = {-9, -9};
     for (int i = 0; i < 8; i++) { old[i] = ld32(m, t + i * 4); __builtin_memcpy(&u[i], &old[i], 4); if (u[i] < lo[i & 1]) lo[i & 1] = u[i]; if (u[i] > hi[i & 1]) hi[i & 1] = u[i]; }
-    float life = (float)ldf32(m, f + 0x20), age = life > 0 ? (float)ldf32(m, f + 0x64) / life : 0; age = age < 0 ? 0 : age > 1 ? 1 : age; float R = (float)ldf32(m, f + 0x5C) * 8; R = R < 1 ? 1 : R > 63 ? 63 : R; const float id[2] = {(float)(((f >> 4) * 2654435761u >> 27) + 32 * (uint32_t)R), (float)(1 + (uint32_t)(age * 63))};
+    float life = (float)ldf32(m, f + 0x20), age = life > 0 ? (float)ldf32(m, f + 0x64) / life : 0; age = age < 0 ? 0 : age > 1 ? 1 : age;
+    if (g_dbg.crash && age < 0.25f && (ld32(m, f + 0x24) & 255) != 0x5A) { const float q[3] = {(float)ldf32(m, f), -(float)ldf32(m, f + 8), (float)ldf32(m, f + 4)};   // tyres in the air make no smoke: the game's own car still skids on the ground below
+        for (auto& k : g_cc) if (k.car && k.b.on && g_cstep - k.seen < 400 && (k.b.R[2][2] < 0.6f || k.b.load[0] + k.b.load[1] + k.b.load[2] + k.b.load[3] < 0.3f)) { const float d[2] = {q[0] - k.p[0], q[1] - k.p[1]}; if (d[0] * d[0] + d[1] * d[1] < 12) { st32(m, f + 0x24, 0); return true; } } }
+    float R = (float)ldf32(m, f + 0x5C) * 8; R = R < 1 ? 1 : R > 63 ? 63 : R; const float id[2] = {(float)(((f >> 4) * 2654435761u >> 27) + 32 * (uint32_t)R), (float)(1 + (uint32_t)(age * 63))};
     for (int i = 0; i < 8; i++) stf32(m, t + i * 4, 8 * id[i & 1] + (u[i] > (lo[i & 1] + hi[i & 1]) * 0.5f ? 1.f : -1.f)); in = me; f_0062F040(c, m); in = 0; for (int i = 0; i < 8; i++) st32(m, t + i * 4, old[i]); return true;
 }

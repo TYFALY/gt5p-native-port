@@ -61,4 +61,4 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 35. Daytona: about half of the big textures still come late in the first seconds (NOTES aw).
 - [ ] 37. Small dark dashes on the sunlit roof and windscreen edge in the pit garage side view (Evo X), seen live only: compare live with the PS3 settings first (NOTES bb).
 - [x] 44. Crashes, damage, smoke with depth, contact shade (NOTES bf).
-- [ ] 45. crashes with the rigid body (NOTES bg): whole races on every track; one test game ended without any record right after the first damage shaders were built (not seen again).
+- [ ] 45. crashes with the rigid body (NOTES bg): whole races on every track. The test game that once ended without a record was most likely killed by `timeout` (NOTES bh).

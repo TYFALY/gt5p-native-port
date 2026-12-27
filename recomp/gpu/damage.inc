@@ -5,6 +5,7 @@ static ID3D11Buffer* g_dmgcb; static uint32_t g_dmg_n; static bool dmg_any() { r
 // The programs with dents and scratches are separate and built when the first damaged car needs them (its normal ones draw it until then): undamaged cars keep their
 // programs, so nothing costs time without damage and every shader already in the cache stays valid.
 static void dmg_programs(VSEntry* v, PSEntry* p, const FPIns* fp, int nfp) {
+    struct NoWait { NoWait() { g_nowait = true; } ~NoWait() { g_nowait = false; } } nw;
     if (!v->dtry && v->src) { v->dtry = true; std::string t(v->src); auto rep = [&](const char* a, const char* b) { size_t i = t.find(a); if (i == std::string::npos) return false; t.replace(i, strlen(a), b); return true; };
         const std::string m = std::string(DMG_SRC) + "VO main(VI IN) {\n const float3 p00 = IN.i0.xyz; IN.i0.xyz = dm_bend(p00);\n";
         if (rep("VO main(VI IN) {\n", m.c_str()) && rep("{ O.f7.w = IN.i0.x; O.f8.w = IN.i0.y; O.f9.w = IN.i0.z; }\n", "{ O.f7.w = p00.x; O.f8.w = p00.y; O.f9.w = p00.z; }\n O.pos.z += vscl.z * dm_front(p00, p.w);\n"))

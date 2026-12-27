@@ -81,7 +81,7 @@ The file explains every setting. The picture ones:
 | `dxr` | 3 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
 | `maxfps` | 1 | frame rate limit in races: 1 = automatic (suits your screen, 120 at most), or 60, 75, 100, 120, 125, 150, 200. Car speed and lap times stay the same. Menus keep 60 |
 | `physics` | 2 | driving physics: 0 = as on the console (extra grip when turning while braking or accelerating, grass costs nothing), 1 = realistic (no extra grip for anybody, slippery grass), 2 = realistic without traction control and stability aid. Counts from the next race |
-| `crashes` | 2 | 1 and 2: cars roll, dent, scratch and lose wheels according to the blow, and damage costs grip and power; every 20 to 45 seconds a rival blows a tyre, loses its brakes, spins or breaks down. 2 = your own car can fail by itself too (about once in ten minutes), 0 = off as on the console |
+| `crashes` | 2 | 1 and 2: cars roll, dent, scratch and lose wheels according to the blow, and damage costs grip and power; restarting the race repairs every car; every 20 to 45 seconds a rival blows a tyre, loses its brakes, spins or breaks down. 2 = your own car can fail by itself too (about once in ten minutes), 0 = off as on the console |
 | `ssao` | 1 | contact shade: soft dark where things meet, under cars and in corners; 0 = off, up to 2 |
 | `smoke` | 1 | tyre smoke and dust with depth and sunlight, without hard edges; 0 = the flat discs of the console |
 | `upscale`, `shadowcmp` | 1, 1 | sharpened window scaling, sun shadows |

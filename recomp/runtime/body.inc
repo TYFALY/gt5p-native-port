@@ -2,7 +2,7 @@
 // what walls, other cars and tyres do to the game's car goes into the body, and the body's wheel loads and scraping go back. Whether a car rocks, tips or rolls over comes out of this alone.
 // Everything per kilogram. World: x, y ground, z up. Car: x right, y front, z up; columns of R = right, front, up.
 struct Body {
-    bool on; float R[3][3], x[3], v[3], w[3], pv[2], pw, t, calm, still, tilt, turned, climb, hz, hcg, roof, hw, hl, r0[3], load[4], ext[4], roll, yaw, hurt[8], scrape, soil; int rolls;
+    bool on; float R[3][3], x[3], v[3], w[3], pv[2], pw, t, calm, still, tilt, turned, climb, hz, hcg, roof, hw, hl, r0[3], load[4], ext[4], roll, yaw, hurt[8], scrape, soil, sag, bump[4]; int rolls;   // sag = how far the springs give under the car's own weight: soft in road cars, hard in racing cars
 };
 static float c_atan2(float y, float x) { float ax = __builtin_fabsf(x), ay = __builtin_fabsf(y), hi = ax > ay ? ax : ay; if (hi < 1e-9f) return 0; float a = (ax > ay ? ay : ax) / hi, s = a * a, r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a; if (ay > ax) r = 1.57079637f - r; if (x < 0) r = 3.14159274f - r; return y < 0 ? -r : r; }
 static void b_cross(const float* a, const float* b, float* o) { o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0]; }
@@ -28,7 +28,7 @@ static void b_start(Body& b, const float* v, float wz, float P, float Y, float Q
 }
 // one step: wheel[w] = place of the hub in the car (origin on the ground, middle of the car), rad = its height at rest; gone = bits of missing wheels, flat = bits of flat tyres
 static void b_step(Body& b, float dt, const Ground& g, const float wheel[4][3], uint32_t gone, uint32_t flat) {
-    const int N = dt > 0.012f ? 6 : 4; const float h = dt / N, x0 = 0.085f, ks = 9.81f * 0.25f / x0, cs = 2.4f, kb = 380, cb = 13; float ld[4] = {0, 0, 0, 0}; const float hw = b.hw, hl = b.hl, H = b.roof;
+    const int N = dt > 0.012f ? 6 : 4; const float h = dt / N, x0 = b.sag, ks = 9.81f * 0.25f / x0, cs = 0.55f * __builtin_sqrtf(ks), kb = 380, cb = 13; float ld[4] = {0, 0, 0, 0}; const float hw = b.hw, hl = b.hl, H = b.roof;
     const float pt[14][3] = {{-hw, hl * 0.86f, 0.24f}, {hw, hl * 0.86f, 0.24f}, {-hw, -hl * 0.88f, 0.26f}, {hw, -hl * 0.88f, 0.26f}, {-hw, 0, 0.17f}, {hw, 0, 0.17f}, {-hw * 0.93f, hl * 0.8f, H * 0.55f}, {hw * 0.93f, hl * 0.8f, H * 0.55f},
         {-hw * 0.93f, -hl * 0.86f, H * 0.68f}, {hw * 0.93f, -hl * 0.86f, H * 0.68f}, {-hw * 0.66f, hl * 0.14f, H}, {hw * 0.66f, hl * 0.14f, H}, {-hw * 0.66f, -hl * 0.40f, H * 0.98f}, {hw * 0.66f, -hl * 0.40f, H * 0.98f}};
     b.scrape = 0;
@@ -38,9 +38,9 @@ static void b_step(Body& b, float dt, const Ground& g, const float wheel[4][3], 
         auto speed = [&](const float* r, float* o) { b_cross(b.w, r, o); for (int i = 0; i < 3; i++) o[i] += b.v[i]; };
         auto push = [&](const float* r, const float* f) { float q[3]; b_cross(r, f, q); for (int i = 0; i < 3; i++) { F[i] += f[i]; T[i] += q[i]; } };
         for (int i = 0; i < 4; i++) {
-            if (gone >> i & 1) { b.ext[i] = 0; continue; } const float rad = wheel[i][2] - (flat >> i & 1 ? 0.07f : 0); float p[3] = {wheel[i][0], wheel[i][1], wheel[i][2] - b.hcg}, r[3], q[3]; b_out(b, p, r);
+            if (gone >> i & 1) { b.ext[i] = 0; continue; } const float rad = wheel[i][2] - (flat >> i & 1 ? 0.07f : 0) + b.bump[i]; float p[3] = {wheel[i][0], wheel[i][1], wheel[i][2] - b.hcg}, r[3], q[3]; b_out(b, p, r);
             if (up > 0.25f) { const float c = rad - height(r) / up + x0; b.ext[i] = c < 0 ? -x0 : c > x0 + 0.06f ? 0.06f : c - x0;
-                if (c > 0) { speed(r, q); float f = ks * c - cs * b_dot(q, g.n); if (c > x0 + 0.07f) f += 9 * ks * (c - x0 - 0.07f); if (f > 0) { ld[i] += f / (9.81f * 0.25f * N); const float a[3] = {g.n[0] * f, g.n[1] * f, g.n[2] * f}; push(r, a); } } }
+                if (c > 0) { speed(r, q); const float sv = b_dot(q, g.n); float f = ks * c - cs * sv * (sv < 0 ? 0.65f : 1.35f); if (c > x0 + 0.07f) f += 9 * ks * (c - x0 - 0.07f); if (f > 0) { ld[i] += f / (9.81f * 0.25f * N); const float a[3] = {g.n[0] * f, g.n[1] * f, g.n[2] * f}; push(r, a); } } }
             else b.ext[i] = -x0;
             if (up < 0.6f) for (int e = 0; e < 2; e++) { float p2[3] = {wheel[i][0] + (wheel[i][0] > 0 ? 0.1f : -0.1f), wheel[i][1], (e ? wheel[i][2] * 1.9f : 0.05f) - b.hcg}; b_out(b, p2, r); const float d = height(r); if (d >= 0) continue;   // the side of a tyre on the ground
                 speed(r, q); const float vn = b_dot(q, g.n); float f = -kb * d * 0.6f - cb * vn; if (f <= 0) continue; float a[3], l = 0; for (int j = 0; j < 3; j++) { q[j] -= vn * g.n[j]; l += q[j] * q[j]; } l = __builtin_sqrtf(l); for (int j = 0; j < 3; j++) a[j] = g.n[j] * f - q[j] * f * 0.85f / (l + 0.25f); push(r, a); }

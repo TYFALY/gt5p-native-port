@@ -570,6 +570,7 @@ static bool soft_standin(const char* src, size_t n, size_t k0, uint64_t h0, cons
     static int nl; if (nl++ < 400 && nl % 20 == 1) logf_("[GPU] soft shadow programs being built: %d with their old form meanwhile, %d without\n", got, no);
     return true;
 }
+static bool g_nowait;   // set while programs are ordered that something else can stand in for (damage.inc): never wait for them, 20 waits in one picture were a freeze of a second
 static ID3DBlob* compile(const char* src, size_t n, const char* target, void* volatile* slot = NULL) {
     static char dir[MAX_PATH]; if (!dir[0]) { GetModuleFileNameA(NULL, dir, MAX_PATH - 32); char* q = strrchr(dir, '\\'); strcpy(q ? q + 1 : dir, "shadercache"); if (getenv("GT5P_HLSL")) CreateDirectoryA(dir, NULL); }
     // key: the source minus its first "// fp <offset>" line. The game loads the same program at a different offset each run,
@@ -583,8 +584,8 @@ static ID3DBlob* compile(const char* src, size_t n, const char* target, void* vo
     }
     sp_open(); if (slot && g_async && warm_take(h, target[0], slot)) return NULL;
     ID3DBlob* code = sp_get(h, target[0]);
-    if (code) { if (!slot || !g_async || !job_put(NULL, 0, target, h, slot, code)) return code; job_wait(slot, target[0]); return NULL; }   // NULL: the worker fills the slot
-    if (slot && g_async && target[0] == 'p' && soft_standin(src, n, k0, h, target, slot)) return NULL;
+    if (code) { if (!slot || !g_async || !job_put(NULL, 0, target, h, slot, code)) return code; if (!g_nowait) job_wait(slot, target[0]); return NULL; }   // NULL: the worker fills the slot
+    if (slot && g_async && !g_nowait && target[0] == 'p' && soft_standin(src, n, k0, h, target, slot)) return NULL;
     if (slot && g_async && job_put(src, n, target, h, slot, NULL)) return NULL;
     ID3DBlob* err = NULL;
     HRESULT hr = D3DCompile(src, n, NULL, NULL, NULL, "main", target, D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
