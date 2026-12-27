@@ -65,3 +65,4 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 46. The floor of a car lying on its side is pure black (the console never showed it): find its program and give it dark grey metal with some light (NOTES bi).
 - [ ] 47. Bonnet view while the own car rolls over: the camera stays level and sees the car body from below. Switch to the outside view or turn the camera with the car.
 - [ ] 48. The own car's shadow on the road is pure black in bumper view with the sun straight behind (Suzuka, second lap, about 1'54): other shadows on the same track keep the road texture (NOTES bl).
+- [ ] 49. Red cars look pink to purple at a distance (F40 in London and High Speed Ring, F2007 at Suzuka) and correct close up: compare carpaint, reflections and the distant car model (NOTES bn).

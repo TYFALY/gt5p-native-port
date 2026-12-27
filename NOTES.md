@@ -1144,3 +1144,9 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - tools/rtlab.py style A/B on one frozen scene (user's own settings): turning single effects off showed that `grade` caused most of it. It raised fine detail (DETAIL), sharpened (SHARP) and added contrast, then DLSS sharpening 0.6 did it again: road like gravel, noisy grass, hard shadows. Ray tracing, contact shade and car paint were not the cause.
 - grade.inc now: no detail boost, no sharpening of its own, hardly any contrast curve, less extra colour and glow. New DEEP lift (1.3, with LIFT 0.65; looked at in London and at Eiger): shade on a sunny road was 10 of 255 next to 76 (24 times darker in linear light, real shade is 5-8 times).
 - Defaults: motionblur 2 -> 1, sharpen 0.6 -> 0.2 (also the user's ini and the launcher). A comparison script must wait until the old game has really closed, or it attaches to it.
+
+## (bn) 2026-12-27: smooth trailer footage from the game's own replay cameras
+- Replay after a race: pause menu, Exit, then the Replay icon on QuickArcadeRoot. TV cameras, no racing line; `knob 12 1` hides the instruments. Wait about 3.5 s before the first press on that page, an earlier one gets lost and starts a new race.
+- Stutter-free film: `speed 40`, record the window at 60/s, drop the repeated pictures (ffmpeg mpdecimate) and play the rest at 60. Every picture is new. At speed 50 about 12% of the steps were missed.
+- The film and the editing scripts stay on this PC (trailer/, not in the repo): the song and the pictures belong to others.
+- Seen in this footage: red cars (F40, F2007) look pink to purple at a distance and turn red close up. Cause unknown (TODO 49).
