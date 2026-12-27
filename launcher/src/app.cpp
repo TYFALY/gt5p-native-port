@@ -93,9 +93,9 @@ static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 8;   // prese
 static const wchar_t* PRESET_NAME[] = {L"Low", L"Medium", L"High", L"Ultra"};
 // which settings each section of the menu lists, top to bottom
 static const std::vector<const char*> SECTION_KEYS[3] = {
-    {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "speedguard"},
-    {"rtgi", "ssao", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texup", "texpack", "grade", "flare", "motionblur", "dof", "smoke"},
-    {"physics", "crashes", "padicons", "reflex", "fps"}};
+    {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "speedguard", "texup"},
+    {"rtgi", "ssao", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texpack", "grade", "flare", "motionblur", "dof"},
+    {"physics", "crashes", "smoke", "padicons", "reflex", "fps"}};
 static int opt_index(const char* key) { for (int i = 0; i < NOPT; i++) if (!strcmp(OPTS[i].key, key)) return i; return -1; }
 static const char* PRESET[4][NPRESET_KEYS] = {
     {"1", "1", "2", "0", "0", "1", "0", "1"},
