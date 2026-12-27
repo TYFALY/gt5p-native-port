@@ -1177,3 +1177,9 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - The menu playlist in guest memory: count at 402D6050, song numbers (little endian, from 0) at 402D6058. Jazz: 0x15-0x17 (Menu22-24), 0x31-0x33 (GTHD_Menu01-03), 0x34. `gt5.py write` it right after start to hear only those. The idle menu goes into a demo race after a few minutes: press a direction now and then.
 - `launcher/src/ac3.h` = small Dolby Digital decoder (mono and stereo), about 500 times faster than real time; against ffmpeg 35-47 dB, the rest is the random dither. `music.h` = player: random order, fades, silent while the game runs or another window is in front. Setting `launchermusic`, M key, Y / triangle.
 - `launcher/src/pad.cpp` = XInput plus the game's own reader (pad_hid.inc) for PlayStation, Switch and generic pads. Tests without hardware: xinput.txt / hidtest.txt in the launcher's current folder, like in the game. The prompt at the top right shows the lower face button of the pad in use.
+
+## (br) First public release (2026-12-27)
+
+- The download holds the launcher, gt5p_gpu.dll, gt5p.ini, play.bat and the texts. gt5p.exe stays out: it is translated game code. `sh tools/package.sh v0.1.0 [dll folder]` makes it in dist/, with settings and texts from the last commit (the ini in use is the player's own).
+- `sh build_game.sh EMAIN.elf [ghidra folder]` = everything from a fresh clone. Before this the README left out the SPU step (spustatic.py, spugen.py) and how functions.csv is made.
+- Ghidra's analyzeHeadless.bat cannot be started from sh when its folder has a space in the name: build_game.sh writes a small .bat and runs that. Language: PowerPC:BE:64:A2ALT-32addr.

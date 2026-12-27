@@ -116,7 +116,8 @@ If your card cannot keep up, the game turns ray tracing off by itself.
 
 ## Play it
 
-There is no ready-made download, because the program is built from your own copy of the game.
+The [releases page](https://github.com/TYFALY/gt5p-native-port/releases) has the launcher, the renderer and the settings. The game program itself, `gt5p.exe`, is
+missing there on purpose: it is made from your own disc, on your PC, with the one command below.
 
 Once it is built, the launcher does the rest. Show it your disc image or disc folder and your `EMAIN.elf`. It checks both, remembers them, and gives you
 picture presets and a Play button. It looks like the game's own My Page, with your car behind it.
@@ -132,18 +133,20 @@ disc while you play. **M** turns the music off, and so does Y or triangle.
 You supply two things from your own copy of the game:
 
 1. The ISO of your disc (BCES00104).
-2. `elf/EMAIN.elf`, the decrypted `PS3_GAME/USRDIR/EMAIN.SELF` from that disc. Make it with a SELF decrypter and your own
+2. `EMAIN.elf`, the decrypted `PS3_GAME/USRDIR/EMAIN.SELF` from that disc. Make it with a SELF decrypter and your own
    console keys.
 
-Then a function map (`functions.csv`) from the Ghidra scripts in `tools/ghidra_scripts`, then:
+You also need Python 3, [LLVM](https://github.com/llvm/llvm-project/releases) in its usual folder, [MSYS2](https://www.msys2.org/) in `C:\msys64` with
+`pacman -S mingw-w64-x86_64-gcc`, and [Ghidra](https://ghidra-sre.org/) 12 with a Java it accepts. Then, in Git Bash, from this folder:
 
 ```
-cd recomp
-python -I ppurecomp.py ../elf/EMAIN.elf ../functions.csv gen --units 256   # generate C++ (once)
-sh build.sh                    # full build, ~35 s on 12 cores
-sh build.sh --skip-gen         # runtime-only rebuild
-sh ../launcher/build.sh        # the launcher; put it next to gt5p.exe
+sh build_game.sh path/to/EMAIN.elf path/to/ghidra
 ```
+
+That finds the game's functions, turns them into C++, compiles everything and puts the result in `release/`. The compile takes about 3 minutes on a
+Ryzen 5 7500F, and Ghidra comes on top the first time. Start `release/PrologueLauncher.exe` when it is done.
+
+After changing only the runtime or the renderer, `cd recomp && sh build.sh --skip-gen` is enough.
 
 For DLSS, unpack NVIDIA's Streamline kit to `thirdparty/streamline` before you build. Without it everything else still builds.
 
