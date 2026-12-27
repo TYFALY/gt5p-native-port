@@ -116,11 +116,14 @@ If your card cannot keep up, the game turns ray tracing off by itself.
 
 ## Play it
 
-The [releases page](https://github.com/TYFALY/gt5p-native-port/releases) has the launcher, the renderer and the settings. The game program itself, `gt5p.exe`, is
-missing there on purpose: it is made from your own disc, on your PC, with the one command below.
+1. **[Download the latest release](https://github.com/TYFALY/gt5p-native-port/releases/latest)** (the `win64.zip`) and unzip it anywhere.
+2. Start **`PrologueLauncher.exe`** and drag your **disc image** (ISO) onto it.
+3. Wait a few minutes while it builds the game, then press **Play**.
 
-Once it is built, the launcher does the rest. Show it your disc image or disc folder and your `EMAIN.elf`. It checks both, remembers them, and gives you
-picture presets and a Play button. It looks like the game's own My Page, with your car behind it.
+That is all. Everything it needs is in the zip, so there is nothing else to install. Building happens once.
+
+The launcher also needs `EMAIN.elf`, the decrypted game program from your disc. Put it next to your ISO and it is found by itself, or drag it onto
+the window when asked. [What is that?](#about-emainelf)
 
 You can use it from the sofa: a PlayStation, Xbox or Switch pad works, and the button shown at the top changes to match. After your
 first visit to the game's menus it also opens with the steel GT emblem and quietly plays the menu music. Both are saved from your own
@@ -128,23 +131,22 @@ disc while you play. **M** turns the music off, and so does Y or triangle.
 
 <img src="docs/img/launcher.png" width="70%" alt="The launcher, ready to play">
 
-### Build it
+### About EMAIN.elf
 
-You supply two things from your own copy of the game:
+A PS3 disc stores its program locked, as `PS3_GAME/USRDIR/EMAIN.SELF`. The port needs the unlocked copy of that file, `EMAIN.elf`, made from your own
+disc. It is part of the game, so it can't be in the download, and the launcher contains no keys to unlock it. It does check that your file is the right one.
 
-1. The ISO of your disc (BCES00104).
-2. `EMAIN.elf`, the decrypted `PS3_GAME/USRDIR/EMAIN.SELF` from that disc. Make it with a SELF decrypter and your own
-   console keys.
+### For developers
 
-You also need Python 3, [LLVM](https://github.com/llvm/llvm-project/releases) in its usual folder, [MSYS2](https://www.msys2.org/) in `C:\msys64` with
-`pacman -S mingw-w64-x86_64-gcc`, and [Ghidra](https://ghidra-sre.org/) 12 with a Java it accepts. Then, in Git Bash, from this folder:
+Building everything from source takes Python 3, [LLVM](https://github.com/llvm/llvm-project/releases) in its usual folder and
+[MSYS2](https://www.msys2.org/) in `C:\msys64` with `pacman -S mingw-w64-x86_64-gcc`. Then, in Git Bash, from this folder:
 
 ```
-sh build_game.sh path/to/EMAIN.elf path/to/ghidra
+sh build_game.sh path/to/EMAIN.elf
 ```
 
-That finds the game's functions, turns them into C++, compiles everything and puts the result in `release/`. The compile takes about 3 minutes on a
-Ryzen 5 7500F, and Ghidra comes on top the first time. Start `release/PrologueLauncher.exe` when it is done.
+The result is in `release/`. It takes about 3 minutes on a Ryzen 5 7500F. `sh tools/package.sh v0.2.0` makes the download, with the
+[builder](builder/) inside.
 
 After changing only the runtime or the renderer, `cd recomp && sh build.sh --skip-gen` is enough.
 

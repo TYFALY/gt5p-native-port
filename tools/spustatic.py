@@ -9,7 +9,7 @@
 # usage: python tools/spustatic.py [out.bin]      (default texdump/spustatic.bin), then python tools/spugen.py <out.bin>
 import os, re, struct, sys
 here = os.path.dirname(os.path.abspath(__file__)); work = os.path.join(here, '..')
-elf = open(os.path.join(work, 'elf', 'EMAIN.elf'), 'rb').read()
+elf = open(sys.argv[2] if len(sys.argv) > 2 else os.path.join(work, 'elf', 'EMAIN.elf'), 'rb').read()
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(work, 'texdump', 'spustatic.bin')
 
 # opcode table, same source of truth as spugen.py

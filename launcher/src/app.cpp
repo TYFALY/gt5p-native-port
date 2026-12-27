@@ -46,7 +46,7 @@ struct App {
     Disc old_disc; wstring old_elf; Findings old_elf_f;   // what to go back to if it is cancelled
     // background work
     std::thread worker; std::atomic<uint64_t> done{0}, total{0}; std::atomic<bool> cancel{false}; bool busy = false;
-    std::mutex lock; string current; Findings verify; wstring work_error; bool work_ok = false;
+    std::mutex lock; string current; Findings verify; wstring work_error; bool work_ok = false, made_image = false; std::atomic<bool> building{false};
     bool playing = false;
     // looks
     int section = S_PICTURE;
@@ -151,10 +151,48 @@ static void set_disc(const wstring& p) {
     }
     SetCursor(old);
 }
+// gt5p.exe is made on this PC from the player's own copy, by the tools in the folder "build" of the download
+static string first_line(const wstring& p) { char b[64] = {}; DWORD n = 0; HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 7, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return ""; ReadFile(h, b, 63, &n, nullptr); CloseHandle(h); return b; }
+static bool have_kit() { return file_exists(A.dir + L"\\build\\build.py") && file_exists(A.dir + L"\\build\\python\\python.exe") && file_exists(A.dir + L"\\build\\clang\\bin\\clang++.exe"); }
+static bool needs_build() {   // no game yet, or one that an older download made; a gt5p.exe from elsewhere is left alone
+    if (!have_kit()) return false;
+    if (!file_exists(game_exe())) return true;
+    string had = first_line(A.dir + L"\\build\\built.txt"); return !had.empty() && had != first_line(A.dir + L"\\build\\version.txt");
+}
+static bool build_game(const wstring& elf, Progress step, wstring& error) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; HANDLE rd = nullptr, wr = nullptr, nul = CreateFileW(L"NUL", GENERIC_READ, 3, &sa, OPEN_EXISTING, 0, nullptr);
+    CreatePipe(&rd, &wr, &sa, 0); SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE job = CreateJobObjectW(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{}; lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;   // Stop, or closing the launcher, ends the compilers too
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+    wstring py = A.dir + L"\\build\\python\\python.exe", cmd = L"\"" + py + L"\" -I -X utf8 build.py \"" + elf + L"\" ..", cwd = A.dir + L"\\build";
+    STARTUPINFOW si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = nul; si.hStdOutput = si.hStdError = wr; PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(py.c_str(), &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS, nullptr, cwd.c_str(), &si, &pi); DWORD why = GetLastError();
+    CloseHandle(wr); CloseHandle(nul);
+    if (!ok) { CloseHandle(rd); CloseHandle(job); error = L"The builder could not be started (Windows error " + std::to_wstring(why) + L"). Unzip the whole download again."; return false; }
+    AssignProcessToJobObject(job, pi.hProcess); ResumeThread(pi.hThread); CloseHandle(pi.hThread);
+    string buf, last, now = "Starting"; uint64_t at = 0; bool good = false, stopped = false;
+    for (;;) {
+        DWORD n = 0; char b[4096]; if (step && !step(at, 1000, now)) { stopped = true; break; }
+        if (!PeekNamedPipe(rd, nullptr, 0, nullptr, &n, nullptr)) break;
+        if (!n) { Sleep(100); continue; }
+        if (!ReadFile(rd, b, sizeof b, &n, nullptr) || !n) break;
+        buf.append(b, n);
+        for (size_t e; (e = buf.find('\n')) != string::npos; buf.erase(0, e + 1)) {
+            string l = buf.substr(0, e); while (!l.empty() && l.back() == '\r') l.pop_back();
+            if (l == "OK") good = true; else if (l.rfind("E ", 0) == 0) error = widen(l.substr(2)); else if (l.rfind("P ", 0) == 0) { at = strtoull(l.c_str() + 2, nullptr, 10); size_t sp = l.find(' ', 2); if (sp != string::npos) now = l.substr(sp + 1); } else if (!l.empty()) last = l;
+        }
+    }
+    if (stopped) { TerminateJobObject(job, 1); error = L"Building was stopped. Press Build to go on where it was."; }
+    WaitForSingleObject(pi.hProcess, 10000); CloseHandle(pi.hProcess); CloseHandle(rd); CloseHandle(job);
+    if (!good && error.empty()) error = L"The game could not be built. " + widen(last);
+    return good && file_exists(game_exe());
+}
 static void probe() {
     A.pc = probe_pc(A.dir); A.pc_f = check_pc(A.pc);
-    if (!file_exists(game_exe()) || !file_exists(A.dir + L"\\gt5p_gpu.dll"))
-        A.pc_f.push_back({FAIL, "program", L"gt5p.exe is not next to the launcher", L"Put the launcher in the folder that holds gt5p.exe and gt5p_gpu.dll."});
+    if (needs_build() && file_exists(A.dir + L"\\gt5p_gpu.dll"))
+        A.pc_f.push_back({OK, "program", L"The game is built on this PC, once", A.pc.threads < 8 ? L"This takes about 10 to 20 minutes." : L"This takes a few minutes."});
+    else if (!file_exists(game_exe()) || !file_exists(A.dir + L"\\gt5p_gpu.dll"))
+        A.pc_f.push_back({FAIL, "program", L"gt5p.exe is not next to the launcher", L"Unzip the whole download into one folder and start the launcher there."});
     else A.pc_f.push_back({OK, "program", L"Game program found", L""});
 }
 
@@ -178,26 +216,34 @@ static void start_work(std::function<void()> job) {
     A.worker = std::thread([job] { job(); PostMessageW(A.wnd, WM_WORK_DONE, 0, 0); });
 }
 static wstring image_path() { return A.dir + L"\\disc\\disc.iso"; }
-static void finish_setup() {
-    wstring err;
-    if (!A.disc.folder) {
-        if (save_paths(A.disc.path, err)) { A.page = P_HOME; A.changing = false; say(OK, L"Setup finished"); }
-        else say(FAIL, err);
-        return;
-    }
-    CreateDirectoryW((A.dir + L"\\disc").c_str(), nullptr);
-    ULARGE_INTEGER fr{}; GetDiskFreeSpaceExW(A.dir.c_str(), &fr, nullptr, nullptr);
-    if (fr.QuadPart < A.disc.total + (256ull << 20)) { say(FAIL, L"Not enough room for the disc image: " + human(A.disc.total) + L" needed, " + human(fr.QuadPart) + L" free."); return; }
-    A.page = P_BUSY; say(INFO, L"");
-    Disc d = A.disc;
-    start_work([d] { wstring e; bool ok = build_image(d, image_path(), progress_fn(), e); std::lock_guard<std::mutex> g(A.lock); A.work_ok = ok; A.work_error = e; });
+static void finish_setup() {   // make the disc image if the disc is a folder, then the game if it is not built yet
+    wstring err; bool image = A.disc.folder, build = needs_build();
+    if (!image && !save_paths(A.disc.path, err)) { say(FAIL, err); return; }
+    if (!image && !build) { A.page = P_HOME; A.changing = false; say(OK, L"Setup finished"); return; }
+    ULARGE_INTEGER fr{}; GetDiskFreeSpaceExW(A.dir.c_str(), &fr, nullptr, nullptr); uint64_t need = (image ? A.disc.total + (256ull << 20) : 0) + (build ? 1ull << 30 : 0);
+    if (fr.QuadPart < need) { say(FAIL, L"Not enough room on this drive: " + human(need) + L" needed, " + human(fr.QuadPart) + L" free."); return; }
+    if (image) CreateDirectoryW((A.dir + L"\\disc").c_str(), nullptr);
+    A.page = P_BUSY; say(INFO, L""); A.made_image = false; A.building = !image;
+    Disc d = A.disc; wstring elf = A.elf;
+    start_work([=] {
+        wstring e; bool ok = true, made = false;
+        if (image) made = ok = build_image(d, image_path(), progress_fn(), e);
+        if (ok && build) { A.building = true; ok = build_game(elf, progress_fn(), e); }
+        std::lock_guard<std::mutex> g(A.lock); A.work_ok = ok; A.made_image = made; A.work_error = e; });
+}
+// after a disc or program was dropped or chosen: go to the first page that still needs something, or start building at once
+static void advance() {
+    if (!disc_ok()) { A.page = P_DISC; return; }
+    if (!elf_ok()) { A.page = P_ELF; return; }
+    probe(); A.page = P_PC; if (needs_build() && worst(A.pc_f) < FAIL) finish_setup();
 }
 static void work_done() {
     join(); A.busy = false;
     if (A.page == P_BUSY) {
-        wstring err;
-        if (A.work_ok) { A.disc = inspect_disc(image_path()); if (disc_ok() && save_paths(image_path(), err)) { A.page = P_HOME; A.changing = false; say(OK, L"Disc image made and setup finished."); } else { A.page = P_PC; say(FAIL, err.empty() ? L"The new disc image did not pass the checks." : err); } }
-        else { A.page = P_PC; say(FAIL, A.work_error); }
+        wstring err; bool ok = A.work_ok;
+        if (A.made_image) { A.disc = inspect_disc(image_path()); if (!disc_ok()) { ok = false; A.work_error = L"The new disc image did not pass the checks."; } else if (!save_paths(image_path(), err)) { ok = false; A.work_error = err; } }
+        if (ok) { probe(); A.page = P_HOME; A.changing = false; A.focus = ID_TILE; say(OK, A.building ? L"Your game is ready. Press Play" : L"Setup finished"); }
+        else { probe(); A.page = P_PC; A.focus = ID_FINISH; say(A.cancel ? WARN : FAIL, A.work_error); }
     } else if (A.page == P_VERIFY) {
         Level w = worst(A.verify);
         say(w, w >= FAIL ? L"Some files are damaged or missing. Dump the disc again." : w == WARN ? L"Finished with notes." : L"All files are correct.");
@@ -223,6 +269,7 @@ static void play() {
     if (!disc_ok() || !elf_ok() || !file_exists(A.disc.path) || !file_exists(A.elf)) { say(FAIL, L"The game files have moved or changed. Choose them again under Game Files."); return; }
     probe();
     for (auto& f : A.pc_f) if (f.level == FAIL) { say(FAIL, f.title + L". " + f.detail); return; }
+    if (needs_build()) { finish_setup(); return; }
     wstring err; HANDLE p = start_game(L"", err);
     if (!p) { say(FAIL, err); return; }
     A.playing = true; say(INFO, L"The game is running.");
@@ -591,15 +638,15 @@ static wstring disc_facts(const Disc& d) { return d.title_id.empty() ? L"" : wid
 static void page_disc(Graphics& g) {
     sub_page(g, L"Disc"); bar(g, A.changing ? L"Change Disc" : L"Set Up  1 / 3"); dots(g, 440, 318, 716); dots(g, 768, 318, 760);
     choice(g, 114, 326, L"ISO File", 4, L"An image of your own Gran Turismo 5 Prologue disc (BCES00104).", ID_ISO); choice(g, 442, 326, L"Disc Folder", 6, L"The folder your disc was extracted to.", ID_FOLDER);
-    line(g, L"You can also drop it on this window. The files are only read.", 114, 738, 654, 18, FAINT, CENTER);
-    if (!A.have_disc) text(g, L"What the launcher finds on the disc appears here: title, version, region and whether every file is complete.", RectF(806, 322, 660, 120), 21, DIM, WRAP);
+    line(g, L"Or just drag it onto this window. Your files are only read.", 114, 738, 654, 18, FAINT, CENTER);
+    if (!A.have_disc) text(g, L"Drag your disc image here. The launcher checks it, builds the game from it and then you can play. Nothing else has to be installed.", RectF(806, 322, 660, 120), 21, DIM, WRAP);
     else { const Disc& d = A.disc; line(g, d.title.empty() ? L"Not recognised" : widen(d.title), 806, 330, 670, 27, INK, 0, BOLD); line(g, disc_facts(d), 806, 364, 670, 18, DIM); line(g, d.path, 806, 390, 670, 17, FAINT, PATH); fill(g, RectF(806, 412, 670, 1.2f), Color(255, 70, 70, 73)); finding_list(g, d.findings, 806, 426, 670, 772); }
     nav(g, A.changing ? L"Cancel" : nullptr, ID_CANCEL, L"Next", ID_NEXT, disc_ok());
 }
 static void page_elf(Graphics& g) {
     sub_page(g, L"Program"); bar(g, A.changing ? L"Game Program" : L"Set Up  2 / 3"); dots(g, 440, 318, 760); dots(g, 900, 318, 760); choice(g, 114, 326, L"EMAIN.elf", 4, L"Choose the unlocked game program, or drop it on this window.", ID_ELF); float y = 322;
     y += text(g, L"The disc stores its program in a locked form. The port needs the unlocked copy, a file called EMAIN.elf.", RectF(472, y, 398, 130), 19, INK, WRAP) + 14;
-    y += text(g, L"You make it yourself from your own disc: it is PS3_GAME/USRDIR/EMAIN.SELF, decrypted with a SELF decrypter and your own console's keys.", RectF(472, y, 398, 160), 19, DIM, WRAP) + 14;
+    y += text(g, L"You make it yourself from your own disc: it is PS3_GAME/USRDIR/EMAIN.SELF, decrypted. Put it next to your disc image and the launcher finds it by itself.", RectF(472, y, 398, 160), 19, DIM, WRAP) + 14;
     text(g, L"The launcher does not decrypt anything and does not include or download any game file or key. It only checks that your file belongs to your disc.", RectF(472, y, 398, 160), 19, DIM, WRAP);
     if (A.elf.empty()) line(g, L"No file chosen yet.", 932, 334, 540, 21, DIM); else { line(g, A.elf, 932, 332, 540, 17, FAINT, PATH); finding_list(g, A.elf_f, 932, 360, 544, 772); }
     nav(g, L"Back", ID_BACK, L"Next", ID_NEXT, elf_ok());
@@ -608,7 +655,7 @@ static void page_pc(Graphics& g) {
     sub_page(g, L"This PC"); bar(g, A.changing ? L"Check This PC" : L"Set Up  3 / 3"); dots(g, 960, 318, 760); finding_list(g, A.pc_f, 134, 320, 800, 772); float y = 322;
     y += text(g, L"Only the two file locations are written to gt5p.ini. Your other settings and your saves stay as they are.", RectF(992, y, 484, 120), 20, INK, WRAP) + 16;
     if (disc_ok() && A.disc.folder) y += text(g, L"The game reads disc images, so one is made from your folder in disc\\disc.iso (" + human(A.disc.total) + L"). The folder is not changed.", RectF(992, y, 484, 140), 20, WARNC, WRAP) + 16;
-    text(g, L"Suggested picture preset for this PC: " + wstring(PRESET_NAME[suggested_preset(A.pc)]) + L". You can change it under Picture.", RectF(992, y, 484, 100), 20, DIM, WRAP); nav(g, L"Back", ID_BACK, L"Finish", ID_FINISH, disc_ok() && elf_ok());
+    text(g, L"Suggested picture preset for this PC: " + wstring(PRESET_NAME[suggested_preset(A.pc)]) + L". You can change it under Picture.", RectF(992, y, 484, 100), 20, DIM, WRAP); nav(g, L"Back", ID_BACK, needs_build() ? L"Build" : L"Finish", ID_FINISH, disc_ok() && elf_ok());
 }
 static void page_files(Graphics& g) {
     sub_page(g, L"Game Files"); const Disc& d = A.disc; bar(g, !A.have_disc ? L"No Disc Chosen" : d.title.empty() ? L"Not Recognised" : widen(d.title)); line(g, A.have_disc ? disc_facts(d) : L"", 114, 196, 1372, 20, DIM, CENTER);
@@ -661,7 +708,7 @@ static void page_verify(Graphics& g) {
     for (auto& f : A.verify) { RectF r(114, y, 1372, rh); row_back(g, r, false); mark(g, 134, y + rh / 2 - 12, f.level); line(g, f.title, 172, y + rh / 2 - 1, 760, 20, INK, 0, BOLD); line(g, f.detail, 940, y + rh / 2 - 1, 526, 20, level_color(f.level), RIGHT); y += rh; }
     nav(g, L"Back", ID_CANCEL);
 }
-static void page_busy(Graphics& g) { sub_page(g, L"Disc Image"); progress(g, L"Making the Disc Image", L"Copying your disc folder into disc\\disc.iso."); }
+static void page_busy(Graphics& g) { if (A.building) { sub_page(g, L"Building"); progress(g, L"Building Your Game", L"This happens once. You can keep using your PC."); } else { sub_page(g, L"Disc Image"); progress(g, L"Making the Disc Image", L"Copying your disc folder into disc\\disc.iso."); } }
 
 static bool g_new_photo;   // the game may have saved another picture
 static Layer F, g_page;   // the picture, the page now (g_before: the last picture of the page before)
@@ -743,9 +790,9 @@ static void act(int id) {
     else if (id >= ID_SECTION) open_section(id - ID_SECTION);
     else if (id >= ID_TILE) open_tile(id - ID_TILE);
     else switch (id) {
-    case ID_ISO: { wstring p = pick(false, L"Choose your disc image", L"Disc images", L"*.iso"); if (!p.empty()) set_disc(p); } break;
-    case ID_FOLDER: { wstring p = pick(true, L"Choose the extracted disc folder", L"", L""); if (!p.empty()) set_disc(p); } break;
-    case ID_ELF: { wstring p = pick(false, L"Choose EMAIN.elf", L"Decrypted program", L"*.elf"); if (!p.empty()) set_elf(p); } break;
+    case ID_ISO: { wstring p = pick(false, L"Choose your disc image", L"Disc images", L"*.iso"); if (!p.empty()) { set_disc(p); if (disc_ok() && !A.changing) advance(); } } break;
+    case ID_FOLDER: { wstring p = pick(true, L"Choose the extracted disc folder", L"", L""); if (!p.empty()) { set_disc(p); if (disc_ok() && !A.changing) advance(); } } break;
+    case ID_ELF: { wstring p = pick(false, L"Choose EMAIN.elf", L"Decrypted program", L"*.elf"); if (!p.empty()) { set_elf(p); if (elf_ok() && !A.changing) advance(); } } break;
     case ID_NEXT: say(INFO, L""); if (A.page == P_DISC && disc_ok()) { A.page = P_ELF; if (!A.elf.empty()) set_elf(A.elf); } else if (A.page == P_ELF && elf_ok()) { probe(); A.page = P_PC; } break;
     case ID_BACK: say(INFO, L""); A.page = A.page == P_PC ? P_ELF : P_DISC; break;
     case ID_FINISH: finish_setup(); break;
@@ -842,6 +889,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         else if (wp == VK_DOWN || wp == VK_RIGHT) move_focus(1);
         else if (wp == VK_UP || wp == VK_LEFT) move_focus(-1);
         else if ((wp == VK_RETURN || wp == VK_SPACE) && A.keys) { for (auto& h : hits) if (h.id == A.focus && h.enabled) { act(A.focus); break; } }
+        else if (wp == VK_RETURN && A.page == P_PC && disc_ok() && elf_ok()) act(ID_FINISH);
         else if (wp == VK_RETURN && A.page == P_HOME) act(home_box() ? ID_OK : ID_TILE + home_tile());
         else if (wp == VK_ESCAPE && home_box()) act(ID_OK);
         else if (wp == VK_ESCAPE && (A.page == P_SETTINGS || A.page == P_VERIFY || A.page == P_BUSY)) act(ID_CANCEL);
@@ -850,10 +898,11 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DROPFILES: {
         HDROP d = (HDROP)wp; wchar_t p[1024];
         if (!A.busy && !A.playing && DragQueryFileW(d, 0, p, 1024)) {
-            wstring s = p; bool is_elf = s.size() > 4 && !_wcsicmp(s.c_str() + s.size() - 4, L".elf");
+            wstring s = p; auto ends = [&](const wchar_t* e) { size_t n = wcslen(e); return s.size() > n && !_wcsicmp(s.c_str() + s.size() - n, e); }; bool is_elf = ends(L".elf") || ends(L".self");
             begin_change();
             if (is_elf) { set_elf(s); if (disc_ok()) A.page = P_ELF; else { A.page = P_DISC; say(INFO, L"Program file noted. Now choose the disc."); } }
             else { A.page = P_DISC; set_disc(s); }
+            if (!A.changing && (is_elf ? elf_ok() : disc_ok()) && disc_ok()) advance();
         }
         DragFinish(d); SetForegroundWindow(w); repaint(); return 0;
     }
@@ -957,6 +1006,7 @@ static int command_line(const Args& a) {
         wstring iso = A.disc.path, err;
         if (A.disc.folder) { CreateDirectoryW((A.dir + L"\\disc").c_str(), nullptr); iso = image_path(); if (!build_image(A.disc, iso, nullptr, err)) { print(narrow(err) + "\n"); return 4; } }
         if (!save_paths(iso, err)) { print(narrow(err) + "\n"); return 4; }
+        if (needs_build()) { uint64_t was = ~0ull; if (!build_game(A.elf, [&](uint64_t d, uint64_t, const string& t) { if (d / 50 != was) { was = d / 50; print(std::to_string(d / 10) + "% " + t + "\n"); } return true; }, err)) { print(narrow(err) + "\n"); return 4; } }
         print("iso=" + narrow(from_game_path(A.ini.get("iso"), A.dir)) + "\nelf=" + narrow(from_game_path(A.ini.get("elf"), A.dir)) + "\n");
         return 0;
     }
@@ -995,7 +1045,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     string iso = A.ini.get("iso"), elf = A.ini.get("elf");
     wstring ip = from_game_path(iso.empty() ? "..\\..\\Gran Turismo 5 - Prologue (Europe) (En,Fr,De,Es,It,Nl,Pt) (v01.00).iso" : iso, A.dir), ep = from_game_path(elf.empty() ? "..\\elf\\EMAIN.elf" : elf, A.dir);
     if (file_exists(ip) && file_exists(ep)) { A.elf = ep; set_disc(ip); set_elf(ep); }
-    if (disc_ok() && elf_ok()) A.page = P_HOME;
+    if (disc_ok() && elf_ok()) { if (needs_build()) { probe(); A.page = P_PC; A.focus = ID_FINISH; say(INFO, file_exists(game_exe()) ? L"This is a newer version. Press Build to update the game." : L"Press Build to make the game."); } else A.page = P_HOME; }
     else if (!iso.empty()) { set_disc(ip); if (file_exists(ep)) set_elf(ep); say(WARN, disc_ok() && !elf_ok() ? L"EMAIN.elf is missing or has changed. Continue to choose it again." : L"The files set up before cannot be used any more. Choose them again."); }
     if (!g_still && A.page == P_HOME && load_emblem()) A.splash = ms();
     SetTimer(A.wnd, 1, 100, nullptr);

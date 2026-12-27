@@ -1183,3 +1183,13 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - The download holds the launcher, gt5p_gpu.dll, gt5p.ini, play.bat and the texts. gt5p.exe stays out: it is translated game code. `sh tools/package.sh v0.1.0 [dll folder]` makes it in dist/, with settings and texts from the last commit (the ini in use is the player's own).
 - `sh build_game.sh EMAIN.elf [ghidra folder]` = everything from a fresh clone. Before this the README left out the SPU step (spustatic.py, spugen.py) and how functions.csv is made.
 - Ghidra's analyzeHeadless.bat cannot be started from sh when its folder has a space in the name: build_game.sh writes a small .bat and runs that. Language: PowerPC:BE:64:A2ALT-32addr.
+## (bs) The launcher builds the game (v0.2.0)
+
+- A player unzips the download, drops the disc image on the launcher and gets a finished gt5p.exe. Nothing has to be installed. EMAIN.elf next to the disc image is found by itself; without it the launcher asks for it.
+- `builder/makekit.sh` packs the folder `build` (194 MB, about 80 MB zipped): Python's program and library, clang++ and lld-link with only the 125 headers in use, the translator scripts, the runtime already compiled.
+  `builder/build.py` runs there: 162 s on the Ryzen 5 7500F with a PATH that holds only System32, in a folder with a space and an accent.
+- Ghidra is no longer needed: the .opd entries plus every `bl` target give the same 37,722 starts as the old functions.csv, and gen/ comes out identical (`ppurecomp.py elf - gen`).
+- The sed hooks of build.sh are now `recomp/hooks.py`; it stops with an error when a hook finds nothing to change.
+- The launcher runs the builder in a job object: Stop or closing the window ends all compilers, finished objects stay, the next Build goes on. `built.txt` against `version.txt` offers a rebuild after an update; a gt5p.exe without built.txt is left alone.
+- Not done on purpose: unlocking EMAIN.SELF, which needs console keys.
+- The clean-built exe drove a London race (this was open for v0.1.0).

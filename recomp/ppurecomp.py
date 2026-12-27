@@ -597,12 +597,18 @@ def ppc_mask64(mb, me):
     return (m_from(mb) | (~m_from(me + 1))) & 0xffffffffffffffff
 
 # ---------------------------------------------------------------- driver
-def load_entries(elf, csv_path):
+def load_entries(elf, csv_path=None):
     ent = set()
     for i in range(0x922c0 // 8):
         fa = elf.u32(0xf8d158 + 8 * i)
         if TEXT_VA <= fa < TEXT_END: ent.add(fa)
-    for r in csv.DictReader(open(csv_path)):
+    # with every target of a call (bl) this is the same list as Ghidra's; a function list (.csv) can still be added
+    for a in range(TEXT_VA, STUB_VA, 4):
+        w = elf.u32(a)
+        if w >> 26 == 18 and w & 1:
+            t = (sx(w & 0x3fffffc, 26) + (0 if w & 2 else a)) & 0xffffffff
+            if TEXT_VA <= t < TEXT_END: ent.add(t)
+    for r in csv.DictReader(open(csv_path)) if csv_path and csv_path != '-' else ():
         e = int(r['entry'], 16)
         if TEXT_VA <= e < TEXT_END and not e & 3: ent.add(e)
     ent.add(TEXT_VA); ent.add(0x10230)
@@ -611,7 +617,7 @@ def load_entries(elf, csv_path):
     return ent
 
 def main():
-    elf_path, csv_path, out = sys.argv[1:4]
+    elf_path, csv_path, out = sys.argv[1:4]   # csv_path: - = none
     only = None; units = 256
     args = sys.argv[4:]
     if '--only' in args: only = [int(x, 16) for x in args[args.index('--only') + 1].split(',')]

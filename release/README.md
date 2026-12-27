@@ -9,20 +9,15 @@ There is no emulator.
 - Windows 10 or 11, 64-bit, with a Direct3D 11 graphics card.
 - **Your own copy of the game.** Nothing from the game is included here:
   1. An ISO image of your own disc (BCES00104).
-  2. `EMAIN.elf`: the decrypted main executable data from that disc (`PS3_GAME/USRDIR/EMAIN.SELF`). Make it from your
-     own disc and console keys with a SELF decrypter.
-
-By default the game looks for these files at the paths it uses in the development tree:
-`..\..\Gran Turismo 5 - Prologue (Europe) (En,Fr,De,Es,It,Nl,Pt) (v01.00).iso` and `..\elf\EMAIN.elf`, both relative to this folder.
-Anywhere else, set `iso=` and `elf=` in `gt5p.ini`.
+  2. `EMAIN.elf`: the decrypted `PS3_GAME/USRDIR/EMAIN.SELF` from that disc.
 
 ## Starting
 
-**With the launcher:** start `PrologueLauncher.exe` (built by `launcher/build.sh`, placed in this folder). It asks for your disc
-image or disc folder and your `EMAIN.elf`, checks them, writes their places to `gt5p.ini` and has a Play button. See
-[launcher/README.md](../launcher/README.md).
+Start `PrologueLauncher.exe` and drag your disc image onto it. With `EMAIN.elf` next to the disc image it is found by itself, otherwise the launcher
+asks for it. It then builds the game, once, which takes a few minutes, and shows a Play button. Nothing else has to be installed.
+Keep the folder `build` that came with the download: the launcher builds with it.
 
-**By hand:** double-click `play.bat`. Close the window to quit; save from the game's own Save menu.
+**Without the launcher**, once the game is built and set up: double-click `play.bat`. Close the window to quit; save from the game's own Save menu.
 Saves go to `data\` in this folder. To keep progress from another copy, copy its `data\` folder here.
 
 Shaders are kept in one file, `shadercache.pak`, next to the exe. If it is missing, the first races build it again (a few seconds of missing objects

@@ -16,62 +16,7 @@ printf "LIBRARY gdi32.dll\nEXPORTS\nStretchDIBits\nSetStretchBltMode\nPatBlt\n" 
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/gdi32.def -l build/gdi32.lib -m i386:x86-64
 "/c/Program Files/LLVM/bin/llvm-dlltool.exe" -d build/user32.def -l build/user32.lib -m i386:x86-64
 
-# 009798A8 is the game's busy-wait for SPU job completion: yield inside the loop so it does not starve the SPU threads
-f=gen/ppu_183.cpp
-if ! grep -q ppu_spin_wait $f; then
-  sed -i '/^PPU_FUNC(009798A8)/,/^L_00979984:/s|^  goto L_00979928;|  { extern void ppu_spin_wait(); ppu_spin_wait(); } goto L_00979928;|' $f
-  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
-fi
-# 0012D3F0 is the menu event loop's per-frame update on the script thread: the one safe place to run requests from the debug channel (runtime/script.inc)
-f=$(grep -l '^PPU_FUNC(0012D3F0)' gen/*.cpp)
-if ! grep -q rt_script_frame $f; then
-  sed -i 's|^PPU_FUNC(0012D3F0) {.*|&\n  { extern volatile uint32_t g_script_on; extern void rt_script_frame(PPUContext\&, uint8_t*); if (__builtin_expect(g_script_on, 0)) rt_script_frame(c, m); }|' $f
-  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
-fi
-# 0099B240 is the renderer's per-frame setup: larger SPU vertex rings (runtime/gcm.cpp rt_vring)
-f=$(grep -l '^PPU_FUNC(0099B240)' gen/*.cpp)
-if ! grep -q rt_vring $f; then
-  sed -i 's|^PPU_FUNC(0099B240) {.*|&\n  { extern void rt_vring(uint8_t*); rt_vring(m); }|' $f
-  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
-fi
-# 006722A0 paces the main loop: it asks for 2 vblanks per picture in show scenes, and 009605C0 makes the next four pictures as slow as the slowest one (runtime/gcm.cpp rt_pace)
-f=$(grep -l '^PPU_FUNC(006722A0)' gen/*.cpp)
-if ! grep -q rt_pace $f; then
-  sed -i 's|^PPU_FUNC(006722A0) {.*|&\n  { extern void rt_pace(uint8_t*, uint32_t); rt_pace(m, (uint32_t)c.r[3]); }|' $f
-  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
-fi
-f=$(grep -l '^PPU_FUNC(009605C0)' gen/*.cpp)
-if ! grep -q g_free_pace $f; then
-  sed -i 's|^PPU_FUNC(009605C0) {.*|&\n  { extern volatile uint32_t g_free_pace; if (g_free_pace) return; }|' $f
-  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
-fi
-# 0057A480 is the race clock: 50 units of 1/3000 s per step; it follows --maxfps (runtime/gcm.cpp race_rate)
-f=$(grep -l '^PPU_FUNC(0057A480)' gen/*.cpp)
-if ! grep -q g_race_tick $f; then
-  sed -i '/^PPU_FUNC(0057A480)/,/^}/s|c.r\[0\] = c.r\[9\] + 0x32;|{ extern volatile uint32_t g_race_tick; c.r[0] = c.r[9] + g_race_tick; }|' $f
-  [ -z "$OLDGEN" ] || "$CXX" $GFL -c $f -o obj/$f.obj
-fi
-# 00590FC0 turns the steps of a race into milliseconds, 004EF088 those of shows outside it (50/3 per step)
-f=$(grep -l '^PPU_FUNC(00590FC0)' gen/*.cpp)
-grep -q rt_race_units $f || sed -i -e '/^PPU_FUNC(00590FC0)/,/^}/{s|  c.r\[0\] = (uint64_t)ld32(m, (uint32_t)(c.r\[9\] + 0x50));|  c.r[0] = (uint64_t)rt_race_units((uint32_t)c.r[9], ld32(m, (uint32_t)(c.r[9] + 0x50)));|;/(int64_t)c.r\[0\] \* 50)/d}' -e '/^PPU_FUNC(00590FC0)/i extern int64_t rt_race_units(uint32_t, uint32_t);' $f
-f=$(grep -l '^PPU_FUNC(004EF088)' gen/*.cpp)
-grep -q rt_show_tick $f || sed -i -e '/^PPU_FUNC(004EF088)/,/^}/s/(int64_t)c.r\[29\] \* 50)/(int64_t)c.r[29] * rt_show_tick())/' -e '/^PPU_FUNC(004EF088)/i extern int64_t rt_show_tick();' $f
-# 005A4BA8 is the main race timer (lap times), it counts when its first byte is set; its only caller 00595AC0 hands it 50 per step
-f=$(grep -l '^PPU_FUNC(005A4BA8)' gen/*.cpp)
-grep -q rt_race_step $f || sed -i 's|^PPU_FUNC(005A4BA8) {.*|&\n  { extern int64_t rt_race_step(uint32_t); c.r[4] = rt_race_step(ld8(m, (uint32_t)c.r[3])); }|' $f
-# 0061E498 builds a race car: driver aids and physics mode (runtime/physics.inc, --physics)
-f=$(grep -l '^PPU_FUNC(0061E498)' gen/*.cpp)
-grep -q rt_car_setup $f || sed -i 's|^PPU_FUNC(0061E498) {.*|&\n  { extern void rt_car_setup(uint8_t*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); rt_car_setup(m, (uint32_t)c.r[3], (uint32_t)c.r[4], (uint32_t)c.r[5], (uint32_t)c.r[7], (uint32_t)c.r[8]); }|' $f
-# driving and smoke (runtime/drive.inc, --physics; runtime/smoke.inc, --smoke)
-hook() { f=$(grep -l "^PPU_FUNC($1)" gen/*.cpp); grep -q "$2" $f || sed -i "s|^PPU_FUNC($1) {.*|&\n  { $3 }|" $f; }
-hook 0060B210 rt_drive_step 'extern void rt_drive_step(PPUContext\&, uint8_t*, uint32_t); rt_drive_step(c, m, (uint32_t)c.r[3]);'
-hook 00606678 rt_drive_ai 'extern void rt_drive_ai(uint8_t*, uint32_t, uint32_t, uint32_t); rt_drive_ai(m, (uint32_t)c.r[3], (uint32_t)c.r[4], (uint32_t)c.r[5]);'
-hook 0062AB28 rt_drive_squeal 'extern void rt_drive_squeal(uint8_t*, uint32_t, uint32_t); rt_drive_squeal(m, (uint32_t)c.r[3], (uint32_t)c.r[4]);'
-hook 004E2D70 rt_drive_cam 'extern bool rt_drive_cam(PPUContext\&, uint8_t*); if (rt_drive_cam(c, m)) return;'
-hook 006162E0 rt_drive_input 'extern void rt_drive_input(uint8_t*, uint32_t); rt_drive_input(m, (uint32_t)c.r[3]);'
-hook 0060F530 rt_drive_grip 'extern void rt_drive_grip(uint8_t*, uint32_t); rt_drive_grip(m, (uint32_t)c.r[3]);'
-hook 00630928 rt_smoke_draw 'extern void rt_smoke_draw(PPUContext\&, uint8_t*); rt_smoke_draw(c, m);'
-hook 0062F040 rt_smoke_puff 'extern bool rt_smoke_puff(PPUContext\&, uint8_t*); if (rt_smoke_puff(c, m)) return;'
+python -I hooks.py gen   # our own calls inside the game code (OLDGEN=1: compile gen/ without --skip-gen after changing one)
 # The game code that is really built is gen/ after a second pass that keeps the guest registers in local variables (ppulocal.py -> genl/, NOTES aq); only changed files are
 # compiled. OLDGEN=1 = without that pass (to compare; difftest/ proves both do the same).
 G=obj/genl; [ -z "$OLDGEN" ] || G=obj/gen
