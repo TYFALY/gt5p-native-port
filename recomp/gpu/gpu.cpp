@@ -40,6 +40,7 @@ static const char* g_opts;
 static const char* opts() { return g_opts ? g_opts : GetCommandLineA(); }
 extern "C" __declspec(dllexport) void gpu_options(const char* o) { g_opts = o; }
 #include "../runtime/debug.h"
+static GtDbg* g_fx;      // the same block, always there: damage of the cars, crash and smoke settings (runtime/crash.inc)
 static GtDbg* g_dbg;                                    // debug menu / pipe (debug.inc); NULL = off
 struct DDraw { uint32_t zs[8]; float vz[2], cam[6];  uint32_t rt, w, h, z, fp, tris, mask, tex[16]; bool blend; };
 #include <vector>
@@ -677,7 +678,7 @@ static ID3D11ShaderResourceView* volume_texture(uint32_t ea, uint32_t fmt, uint3
 
 // ---- fragment program -> HLSL
 struct FPIns { uint32_t w[4]; float k[4]; uint32_t has_k; };
-struct PSEntry { uint64_t key; ID3D11PixelShader* ps; uint32_t texmask; bool paint; short sun; };   // sun: instruction whose constant is the direction to the light
+struct PSEntry { uint64_t key; ID3D11PixelShader* ps; uint32_t texmask; bool paint; short sun; ID3D11PixelShader* dps; bool dtry; };   // sun: instruction whose constant is the direction to the light
 enum { PS_MAX = 16384, VS_MAX = 8192 };   // a full table means surfaces are not drawn (black roads in the fifth race of one game: about 400 new programs per track)
 static PSEntry g_ps[PS_MAX]; static int g_nps;
 static const char* PS_HEAD =
@@ -743,6 +744,14 @@ static const char* HAZE_SRC = "float4 hznoise(Texture2D t, SamplerState sm, floa
 "  float2 w0 = g * g * g / 6, w1 = 2.0 / 3 - 0.5 * f * f * (2 - f), w3 = f * f * f / 6, w2 = 1 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3, x = (i - 0.5 + w1 / a) / 128, y = (i + 1.5 + w3 / b) / 128;\n"
 "  float v = (t.SampleLevel(sm, x, 0).g * a.x + t.SampleLevel(sm, float2(y.x, x.y), 0).g * b.x) * a.y + (t.SampleLevel(sm, float2(x.x, y.y), 0).g * a.x + t.SampleLevel(sm, y, 0).g * b.x) * b.y; return (0.5 + (v - 0.72) * 1.5).xxxx; }\n";
 #include "paint.inc"
+#include "smoke.inc"
+static const char* DMG_SRC =
+#include "damage.hlsl"
+;
+static const char* DMG_PAINT =
+#include "damage2.hlsl"
+;
+static bool g_dmgps;   // build the form of a paint program for a damaged car
 // Screen effects (the game's speed blur, heat haze, bloom) read pictures from a scratch area that holds several one below the other. The hardware clamps at the edge of the picture, D3D11 only at the
 // edge of the whole area: the lowest lines showed the top of the next picture. gpu_draw puts the last place that may be read into tscale.zw. Only these programs, so that all other shaders stay as they are.
 static bool sub_prog(uint32_t k) { static const uint32_t K[] = {0x83D60A31, HAZE_KEY, 0x5BCF8A16, 0xB2FD4D5B, 0xCA743534, 0xF6DA182B, 0xB06D1011, 0x164C9811, 0x9FF6B857}; for (uint32_t x : K) if (x == k) return true; return false; }
@@ -782,7 +791,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
       s.f("// fp %08x key %08X\n%s", g_reg[0x8E4 / 4], g_pskey, np > 512 ? longhead : PS_HEAD); }   // first line: not part of the cache key
     g_soft_src = false; for (int pc = 0; pc < np; pc++) { uint32_t op = (prog[pc].w[0] >> 24) & 0x3F; if ((op == 23 || op == 24 || op == 25 || op == 47 || op == 49) && ((prog[pc].w[0] >> 17) & 15) == 13) g_soft_src = true; if (prog[pc].w[0] & 1) break; }
     if (g_soft_src) s.f("#define SEARCH 5\n#define WIDEN 400\n%s", SOFT_SRC);
-    if (has_floor(prog, np) || g_pskey == MENUCOPY_KEY) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC); const bool paint = paint_prog(prog, np); if (paint) { int k = paint_sun(prog, np); s.f("#define KEY 0x%08X\n#define KIND %d\n", g_pskey, paint_kind(prog, np)); if (k >= 0) s.f("#define SUN K[%d].xyz\n", k); else s.f("#define SUN float3(0, 0, 0)\n"); s.f("%s", paint_src()); }
+    if (has_floor(prog, np) || g_pskey == MENUCOPY_KEY) s.f("%s", RESOLVE_SRC); if (g_pskey == HAZE_KEY) s.f("%s", HAZE_SRC); if (g_pskey == SMOKE_KEY) s.f("%s", smoke_src()); const bool paint = paint_prog(prog, np); if (paint) { int k = paint_sun(prog, np); s.f("#define KEY 0x%08X\n#define KIND %d\n", g_pskey, paint_kind(prog, np)); if (k >= 0) s.f("#define SUN K[%d].xyz\n", k); else s.f("#define SUN float3(0, 0, 0)\n"); s.f("%s", paint_src()); if (g_dmgps) s.f("%s%s", DMG_SRC, DMG_PAINT); }
     bool wpos = false; for (int pc = 0; pc < np; pc++) { const FPIns& I = prog[pc]; for (int k = 0; k < 3; k++) if ((I.w[1 + k] & 3) == 1 && ((I.w[0] >> 13) & 0xF) == 0) wpos = true; if (I.w[0] & 1) break; }
     s.f("float4 main(I IN) : SV_Target {\n float4 f[16] = { float4(IN.pos.xy%s, IN.pos.z, 1.0 / IN.pos.w), nodiff ? (float4)1 : IN.f1, IN.f2, IN.f3, IN.f4, IN.f5, IN.f6, IN.f7, IN.f8, IN.f9, IN.f10, IN.f11, IN.f12, IN.f13, (float4)0, (float4)0 };\n", wpos ? " / (float2(pad3.z & 255, (pad3.z >> 8) & 255) / 48)" : ""); if (paint) s.f(" p_init(f);\n");   // pad3.z: render scale, so the program sees guest pixels
     if (reads_fog(prog, np)) s.f("%s", FOG_SRC);
@@ -903,7 +912,8 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
         if (w0 & 1) break;
     }
     while (nb--) s.f(" }\n");
-    s.f(" float4 o = saturate(out32 ? r0 : r64);\n%s if (srgb) o.rgb = float3(l2s(o.r), l2s(o.g), l2s(o.b));\n", paint ? " o.rgb = carpaint(o.rgb, f, IN.pos.xy);\n" : "");   // SHADER_PACKER (0x1FEC): sRGB output
+    if (g_pskey == SMOKE_KEY) s.f(" { float4 q = float4(r64.rgb, 0); if (smoke(IN.pos, f, dot(txc(0, T[0], SM[0], TZ[0], TC[0], TV[0], f[5].xyz, tscale[0], remap[0][0]).xyz, K[2].xyz), q, f[1].w)) r0 = r64 = q; }\n");
+    s.f(" float4 o = saturate(out32 ? r0 : r64);\n%s if (srgb) o.rgb = float3(l2s(o.r), l2s(o.g), l2s(o.b));\n", !paint ? "" : g_dmgps ? " o.rgb = dm_paint(o.rgb); o.rgb = carpaint(o.rgb, f, IN.pos.xy);\n" : " o.rgb = carpaint(o.rgb, f, IN.pos.xy);\n");   // SHADER_PACKER (0x1FEC): sRGB output
     s.f(" if (afunc != 7) { bool p = afunc == 1 ? o.a < aref : afunc == 2 ? o.a == aref : afunc == 3 ? o.a <= aref : afunc == 4 ? o.a > aref : afunc == 5 ? o.a != aref : afunc == 6 ? o.a >= aref : afunc == 8 ? o.a * 4 >= (float)((uint(IN.pos.x) & 1) + (uint(IN.pos.y) & 1) * 2) + 0.5 : false; if (!p) discard; }\n");
     s.f(" return o;\n}\n");
     ID3DBlob* code = compile(src, s.n, "ps_5_0", slot); if (!code) return NULL;
@@ -921,8 +931,8 @@ static PSEntry* get_ps(const FPIns* prog, int np) {
 }
 
 // ---- vertex program -> HLSL
-struct VSEntry { uint64_t key; ID3D11VertexShader* vs; uint32_t attrmask; bool car; };   // car: a car body
-static bool g_vscar; static void pres_dump(ID3D11Texture2D* t, const char* name);
+struct VSEntry { uint64_t key; ID3D11VertexShader* vs; uint32_t attrmask; bool car; char* src; ID3D11VertexShader* dvs; bool dtry; };   // car: a car body
+static bool g_vscar; static char* g_vssrc; static void pres_dump(ID3D11Texture2D* t, const char* name);
 static VSEntry g_vse[VS_MAX]; static int g_nvse; static VSEntry* g_curvs;
 static ID3DBlob* g_vs_sig;
 static uint64_t g_vkey;
@@ -1008,6 +1018,7 @@ static ID3D11VertexShader* build_vs(uint32_t start, uint32_t* attrmask, void* vo
         " O.pos.y = -(2 * (voff.y * p.w + vscl.y * p.y) * rt.w / rt.y - p.w);\n"
         " O.pos.z = voff.z * p.w + vscl.z * p.z; O.pos.w = p.w;\n"
         " O.f1 = o1; O.f2 = o2; O.f3 = o5; O.f4 = o7; O.f5 = o8; O.f6 = o9; O.f7 = o10; O.f8 = o11; O.f9 = o12; O.f10 = o13; O.f11 = o14; O.f12 = o15; O.f13 = o6;\n%s return O;\n}\n", (g_vscar = paint_vs(src)) ? " if (vscl.w == -12345) { O.f7.w = IN.i0.x; O.f8.w = IN.i0.y; O.f9.w = IN.i0.z; }\n" : "");
+    g_vssrc = NULL; if (g_vscar && (g_vssrc = (char*)malloc(s.n + 1))) memcpy(g_vssrc, src, s.n + 1);   // for the form with dents (damage.inc)
     ID3DBlob* code = compile(src, s.n, "vs_5_0", g_vs_sig ? slot : NULL); if (!code) return NULL;
     ID3D11VertexShader* vs = NULL; dev->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, &vs);
     if (!g_vs_sig) g_vs_sig = code; else code->Release();
@@ -1027,7 +1038,7 @@ extern "C" __declspec(dllexport) uint32_t gpu_vp() {
     static uint16_t tab[VS_MAX * 4]; const uint32_t M = VS_MAX * 4 - 1; uint32_t t = (uint32_t)(h >> 40) & M; for (; tab[t]; t = (t + 1) & M) if (g_vse[tab[t] - 1].key == h) { g_curvs = &g_vse[tab[t] - 1]; return g_curvs->attrmask; }
     if (g_nvse == VS_MAX) { static bool said; if (!said) { said = true; logf_("[GPU] vertex shader table full (%d)\n", VS_MAX); } g_curvs = NULL; return 0; }
     q_drain();   // the shader cache is shared with the renderer thread
-    tab[t] = (uint16_t)(g_nvse + 1); VSEntry& e = g_vse[g_nvse++]; e.key = h; g_vkey = h; e.vs = NULL; { ID3D11VertexShader* v = build_vs(start, &e.attrmask, (void* volatile*)&e.vs); if (v) e.vs = v; } e.car = g_vscar;
+    tab[t] = (uint16_t)(g_nvse + 1); VSEntry& e = g_vse[g_nvse++]; e.key = h; g_vkey = h; e.vs = NULL; { ID3D11VertexShader* v = build_vs(start, &e.attrmask, (void* volatile*)&e.vs); if (v) e.vs = v; } e.src = g_vssrc; e.car = g_vscar;
     g_curvs = &e; return e.attrmask;
 }
 
@@ -1195,6 +1206,7 @@ static void pres_base(Surf& s); static struct { volatile uint32_t at; ID3D11Text
 static bool pres_based(Surf& s);   // present.inc
 static bool d_drop_later;   // new picture sizes from the next picture on
 #include "dlss.inc"
+#include "ssao.inc"
 static void find_camera() {
     const float* K = (const float*)g_vconst; static uint32_t hint = 0; g_cam.at = ~0u;
     auto d3 = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
@@ -1236,6 +1248,7 @@ static void scale_of(float* hs, float* vs) {
 static void aa_of(float* ax, float* ay, float* hs, float* vs) { uint32_t a = (g_reg[0x208 / 4] >> 12) & 0xF; scale_of(hs, vs); *ax = (a >= 3 && a <= 5 ? 2 : 1) * *hs; *ay = (a == 4 || a == 5 ? 2 : 1) * *vs; }
 
 static uint32_t g_drawseq; static VSEntry* g_drawvs;   // vertex program of the draw being rendered (g_curvs belongs to the thread that calls gpu_vp)
+#include "damage.inc"
 static ID3D11Buffer *g_mvb, *g_mib; static int g_mbase;   // stored vertices / triangles of this draw (gpu_draw2), added to every index
 // GT5P_SLOWLOG=1: every draw that keeps the renderer thread longer than 2 ms goes to the log, with the part that took the time
 static double ms_now() { static LARGE_INTEGER f; LARGE_INTEGER t; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t); return t.QuadPart * 1000.0 / f.QuadPart; }
@@ -1324,8 +1337,8 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
         if (ts && !((ft == 5 && surf_bpp(*ts) == 4) || (ft == 4 && surf_bpp(*ts) == 2))) { surf_readback(*ts); ts = NULL; }
         if (ts) {
             if (u == 0 && ts != rt && ts->off == 0x01980000 && !((ts->sfmt >> 12) & 0xF) && surf_hs(*ts) > g_res) shrink = true;   // to the picture, and the small copy for its depth blur
-            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; rt_apply(*ts); air_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { scene1 = true; { static const char* fd = getenv("GT5P_SCENEDUMP"); if (fd) pres_dump(ts->t, fd); }   // debug: the 3D scene of the menus as .bmp, before the effects
-                rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
+            if (ts != rt && gw == g_dispw && gh == g_disph) { if (((ts->sfmt >> 12) & 0xF) == 3) { g_race_frame = g_frame; if (u == 0) scene0 = true; ssao_apply(*ts); rt_apply(*ts); air_apply(*ts); grade_apply(*ts); dl_apply(*ts); } else if (u == 0 && ts->off == 0x01980000 && ntris <= 2) { scene1 = true; { static const char* fd = getenv("GT5P_SCENEDUMP"); if (fd) pres_dump(ts->t, fd); }   // debug: the 3D scene of the menus as .bmp, before the effects
+                ssao_apply(*ts); rt_apply(*ts); grade_apply(*ts); } }   // the game composites its finished 3D scene into the picture
             if (ts == rt) {   // feedback: sample a copy
                 D3D11_TEXTURE2D_DESC d; ts->t->GetDesc(&d); d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 if (SUCCEEDED(dev->CreateTexture2D(&d, NULL, &tmp[ntmp]))) { ctx->CopyResource(tmp[ntmp], ts->t); dev->CreateShaderResourceView(tmp[ntmp], NULL, &tmpv[ntmp]); srv[u] = tmpv[ntmp]; ntmp++; }
@@ -1362,7 +1375,13 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
             if (un) { S.tscale[u * 4] = 1.f / w; S.tscale[u * 4 + 1] = 1.f / h; }
         }
     }
+    if ((uint32_t)(ps->key ^ ps->key >> 32) == SMOKE_KEY) {
+        const float* A = AIR.ax; float v[3], l = 0; for (int i = 0; i < 3; i++) { v[i] = A[i] * AIR.sun[0] + A[3 + i] * AIR.sun[1] + A[6 + i] * AIR.sun[2]; l += v[i] * v[i]; } l = sqrtf(l); const bool ok = AIR.sunf && AIR.sunf + 6000 > g_frame && l > 0.5f;
+        for (int i = 0; i < 3; i++) S.tscale[48 + i] = ok ? v[i] / l : i == 1; S.tscale[51] = 1; ID3D11ShaderResourceView* nz = smoke_noise(); ctx->PSSetShaderResources(70, 1, &nz);
+        static uint32_t again; if (g_dbg && g_dbg->knob[5] != again) { again = g_dbg->knob[5]; g_pskey = SMOKE_KEY; uint32_t tm; ID3D11PixelShader* p = build_ps(fp, nfp, &tm, (void* volatile*)&ps->ps); if (p) ps->ps = p; }
+    }
     if (ps->sun >= 0 && ps->sun < nfp) air_sun((const float*)fp[ps->sun].k);
+    const bool dmg = dmg_draw(g_drawvs->car); if (dmg) dmg_programs(g_drawvs, ps, fp, nfp);
     const bool coat = ps->paint && paint_on() && (g_drawvs->attrmask & 0x82) != 0x82;   // bone weights and numbers = a person: the overalls of the pit crew use the same program as car paint and looked like plastic
     if (coat) S.pad3[0] |= (uint32_t)(paint_str() * 63) << 24;   // bits 24-30; 31 = fogfix
     S.afunc = (g_reg[0x304 / 4] & 1) ? (g_reg[0x308 / 4] & 7) : 7; S.aref = (g_reg[0x30C / 4] & 0xFF) / 255.f; S.out32 = (g_reg[0x1D60 / 4] & 0x40) != 0; S.pad = g_reg[0x1FEC / 4] != 0;
@@ -1420,11 +1439,11 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (all || memcmp(&sr, &B.sr, sizeof sr)) { rctx->RSSetScissorRects(1, &sr); B.sr = sr; }
     { ID3D11InputLayout* q = input_layout(g_drawvs->attrmask); if (all || q != B.il) { rctx->IASetInputLayout(q); B.il = q; } }
     if (all) { rctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ID3D11Buffer *vcb[2] = {g_cbv, g_cbc}, *cbs[2] = {g_cbk, g_cbs}; rctx->VSSetConstantBuffers(0, 2, vcb); rctx->PSSetConstantBuffers(0, 2, cbs); }
+        ID3D11Buffer *vcb[2] = {g_cbv, g_cbc}, *cbs[2] = {g_cbk, g_cbs}; rctx->VSSetConstantBuffers(0, 2, vcb); rctx->PSSetConstantBuffers(0, 2, cbs); if (g_dmgcb) { rctx->VSSetConstantBuffers(3, 1, &g_dmgcb); rctx->PSSetConstantBuffers(3, 1, &g_dmgcb); } }
     if (all || dib != B.ib) { rctx->IASetIndexBuffer(dib, DXGI_FORMAT_R32_UINT, 0); B.ib = dib; }
     { UINT stride = vst, voffs = 0; if (all || stride != B.stride || dvb != B.vb) { rctx->IASetVertexBuffers(0, 1, &dvb, &stride, &voffs); B.stride = stride; B.vb = dvb; } }   // the position itself goes into the draw call
-    if (all || B.vs != g_drawvs->vs) { rctx->VSSetShader(g_drawvs->vs, NULL, 0); B.vs = g_drawvs->vs; }
-    { ID3D11PixelShader* q = ps->ps; if (all || B.ps != q) { rctx->PSSetShader(q, NULL, 0); B.ps = q; } }
+    { ID3D11VertexShader* q = dmg && g_drawvs->dvs ? g_drawvs->dvs : g_drawvs->vs; if (all || B.vs != q) { rctx->VSSetShader(q, NULL, 0); B.vs = q; } }
+    { ID3D11PixelShader* q = dmg && ps->dps ? ps->dps : ps->ps; if (all || B.ps != q) { rctx->PSSetShader(q, NULL, 0); B.ps = q; } }
     { ID3D11ShaderResourceView* v[64]; memcpy(v, srv, sizeof srv); memcpy(v + 16, zv, sizeof zv); memcpy(v + 32, cv, sizeof cv); memcpy(v + 48, vv, sizeof vv);
       for (int g = 0; g < 64; g += 16) { int lo = 0, hi = 15; if (!views) { while (lo < 16 && v[g + lo] == B.v[g + lo]) lo++; if (lo == 16) continue; while (v[g + hi] == B.v[g + hi]) hi--; } rctx->PSSetShaderResources(g + lo, hi - lo + 1, v + g + lo); }
       memcpy(B.v, v, sizeof v); }
@@ -1503,7 +1522,6 @@ static void r_clear(uint32_t mask) {
 }
 
 // end of frame: bring the display buffer into guest memory for the window / dumps
-#include "ssao.inc"
 static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, float vx, float vy, float vh);
 #include "present.inc"
 #include "debug.inc"
@@ -1511,7 +1529,7 @@ static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, f
 static void r_flip(uint32_t off) {
     g_bound = false;
     if (g_dbg) { D.disp = NULL; D.dispoff = off; for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) D.disp = &s; dbg_tick(true); }
-    for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { if (surf_valid(s)) { ssao_apply(s); static bool nodump; if (!(g_frame & 63)) nodump = GetFileAttributesA("quiet.txt") != INVALID_FILE_ATTRIBUTES;
+    for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { if (surf_valid(s)) { static bool nodump; if (!(g_frame & 63)) nodump = GetFileAttributesA("quiet.txt") != INVALID_FILE_ATTRIBUTES;
         if (P.sc && (quiet() || nodump)) {} else if (g_async) surf_readback_async(s); else surf_readback(s);   // direct present: guest memory is only needed for debug dumps (gpu_sync fetches it on demand)
          pres_flip(s, g_dispw, g_disph, surf_vs(s), surf_hs(s)); } break; }
     { static const char* fd = getenv("GT5P_FULLDUMP"); if (fd) for (auto& s : g_surf) if (s.used && !s.depth && s.off == off) { pres_dump(s.t, fd); break; } }   // debug: full-resolution picture as .bmp

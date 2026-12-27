@@ -78,18 +78,21 @@ The file explains every setting. The picture ones:
 | `texup` | 1 | road, wall and decal textures enlarged 2x along their edges (up to 1.8 GB of video memory) |
 | `rtgi` | 1 | screen-space ray-traced ambient light, 0 to 3 |
 | `fxaa` | 1 | edge smoothing |
-| `dxr` | 1 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
+| `dxr` | 3 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
 | `maxfps` | 1 | frame rate limit in races: 1 = automatic (suits your screen, 120 at most), or 60, 75, 100, 120, 125, 150, 200. Car speed and lap times stay the same. Menus keep 60 |
-| `physics` | 1 | driving physics: 0 = as on the console (extra grip when turning while braking or accelerating, grass costs nothing), 1 = realistic (no extra grip for anybody, slippery grass), 2 = realistic without traction control and stability aid. Counts from the next race |
-| `upscale`, `ssao`, `shadowcmp` | 0, 0, 1 | sharpened window scaling, simple ambient occlusion, sun shadows |
+| `physics` | 2 | driving physics: 0 = as on the console (extra grip when turning while braking or accelerating, grass costs nothing), 1 = realistic (no extra grip for anybody, slippery grass), 2 = realistic without traction control and stability aid. Counts from the next race |
+| `crashes` | 1 | rivals sometimes spin, burst a tyre or break down with smoke; hard hits dent and scratch cars, roll them over or tear a wheel off. 0 = off as on the console, 1 = on (your own car dents, scratches and can roll over, but keeps its wheels and never fails by itself), 2 = your car can lose a wheel and fail like the others |
+| `ssao` | 1 | contact shade: soft dark where things meet, under cars and in corners; 0 = off, up to 2 |
+| `smoke` | 1 | tyre smoke and dust with depth and sunlight, without hard edges; 0 = the flat discs of the console |
+| `upscale`, `shadowcmp` | 1, 1 | sharpened window scaling, sun shadows |
 | `texpack` | 1 | sharper textures from `texpack.pak`, if you have made one |
 | `shadowres` | 4 | sharpness of the sun shadows (1 = PS3) |
 | `shadowsoft` | 1.5 | sun shadows are sharp where things touch the ground and softer further away; 0 = hard edges, up to 2 |
 | `cuberes` | 4 | sharpness of the reflections in car paint, glass and chrome (1 = PS3) |
 | `carpaint` | 1 | glossy lacquer on car bodies, fine flakes in metallic colours; 0 = PS3 paint, up to 2 |
 | `grade` | 1 | brighter shade, colour and soft glow; 0 = original look, up to 2 |
-| `flare` | 1 | lens flare while the sun is in view; 0 = off, up to 2 |
-| `motionblur` | 1 | road and scenery streak with speed in races, instruments stay sharp; 0 = off, up to 2. NVIDIA RTX cards only |
+| `flare` | 2 | lens flare while the sun is in view; 0 = off, up to 2 |
+| `motionblur` | 2 | road and scenery streak with speed in races, instruments stay sharp; 0 = off, up to 2. NVIDIA RTX cards only |
 | `dof` | 1 | in replays the scenery nearest and furthest from the camera is a little out of focus; 0 = off, up to 2. Needs DLSS on |
 | `sharpen` | 0.6 | sharpening after DLSS, 0 to 1 |
 | `aimodel` | 0 | DLSS model: 0 = automatic (M up to 1440p, NVIDIA's choice above), 10 to 13 = J, K, L, M |

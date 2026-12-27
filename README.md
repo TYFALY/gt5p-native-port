@@ -76,10 +76,13 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 - **Daylight that looks like daylight:** roads, trees and shaded car bodies were nearly black on the PS3. They are now lit the way your eye would see them, while real black stays black. Gentle colour grading and a soft glow round it off, and one switch (`grade=0`) brings back the original look.
 - **Clear-coat car paint:** bodywork gets a glossy lacquer layer, and metallic colours get fine flakes up close. `carpaint=0` brings back the PS3 paint.
 - **Lens flare.** The lens flares when you face the sun (`flare`).
+- **Smoke and dust with depth.** Clouds behind the cars catch the sun, cast shade on themselves and fade softly where they touch the road (`smoke`).
+- **Contact shade.** Soft shade where things meet: under the cars, along kerbs, in the corners of buildings (`ssao`).
 - **No more late textures.** After your first race on a track, the game knows its big textures and loads them while the loading screen is still up, even from a slow hard disk.
 - **Motion blur** on NVIDIA RTX cards: the road streaks past at speed while the gauges and your own car stay sharp. `motionblur=0` turns it off.
 - **Replays like on TV.** The camera focuses on the car, and scenery close to the lens goes soft (`dof`, with DLSS on).
 - **Realistic driving.** On the console, normal races let your tyres turn and brake (or accelerate) at the same time with 50% more grip than they should have, and driving onto grass costs no grip at all. Here that bonus is gone for every car, grass takes away 40% of the grip, and dirty tyres stay slippery until they are clean again. Want it harder still? `physics=2` also takes away traction control and stability aid. `physics=0` brings back the console feel.
+- **Crashes that leave a mark.** Rivals can spin, burst a tyre or roll to a stop trailing smoke. Hit something hard and the bodywork dents and scratches; hit it harder and a car can roll over or lose a wheel. `crashes=0` gives you the untouchable cars of the console, `crashes=2` lets the bad luck reach you too.
 - **Hands on the wheel.** The driver's hands are back in the cockpit view; earlier versions of this port left them out.
 - **Crowds in colour.** The people in the grandstands were grey cut-outs in earlier versions of this port. Now you can see their clothes.
 - **Your controller, your buttons.** The confirm prompt changes to match what you hold: PlayStation, Xbox or Switch pad, or the keyboard. (Brand new: so far only the keyboard symbol has been seen in the game itself.)

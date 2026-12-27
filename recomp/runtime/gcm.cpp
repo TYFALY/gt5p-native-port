@@ -118,8 +118,9 @@ static uint32_t race_hz_want() {
     uint32_t w = g_dbg.knob[10] ? g_dbg.knob[10] : opt; static const uint8_t R[] = {60, 75, 100, 120, 125, 150, 200, 250}; uint32_t b = 60; for (uint32_t v : R) if (v <= w) b = v; return b;
 }
 #include "physics.inc"
+#include "crash.inc"
 static void race_rate(uint8_t* m, uint32_t hz) {
-    static bool once = false; if (!once) { once = true; float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
+    static bool once = false; if (!once) { once = true; g_dbg.crash = cmdline_opt("--crashes"); g_dbg.smoke = cmdline_opt("--smoke"); float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
     if (hz == g_race_hz) return;
     float dt = 1.0f / (float)hz, dv = 1001.0f / 1000.0f / (float)hz; uint32_t a, b; __builtin_memcpy(&a, &dt, 4); __builtin_memcpy(&b, &dv, 4);
     for (uint32_t ea : RACE_DT) st32(m, ea, a);

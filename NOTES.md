@@ -1059,3 +1059,13 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Other cars, first 35 s at High Speed Ring: nobody off the road with either tyre rule, 1260 to 1609 m driven (console) and 1452 to 1741 m (realistic). One run each, so the difference in distance proves nothing.
 - Level 0 is unchanged: a whole Daytona race at 60 fps gave the same times to the millisecond as before the hook (player 3'21.561, winner 2'16.793). check.py: all 8 pictures same; launcher tests passed.
 - Whole Daytona race with `--physics=1` (maxfps=1): completed to the results. Full gas without steering: player 3'17.375, winner 2'16.559, second 2'20.861; most other cars 1 to 5 s slower than on the console setting, one 18 s. One run, other programs used the PC heavily (750 MB of memory free), so no speed figures from it.
+
+## (bf) Crashes and damage, smoke with depth, better contact shade (2026-12-27)
+- **`--crashes`** (runtime/crash.inc, hooks in build.sh): 0 console, 1 on, 2 = the player's car fails too. Test: `gt5.py knob 12 V`, V = kind*100 + car (1 spin, 2 blowout, 3 breakdown, 4 roll-over, 5 wheel off, 6 full damage, 7 repair). Random failures: once per 25 minutes and car on average.
+- Dents and scratches (gpu/damage.inc, damage.hlsl, damage2.hlsl): crash.inc stores where each car is in the last four views; a draw belongs to the car nearest to the origin of its matrix. The vertex program bends the body, the paint program adds scratches.
+- Damaged cars have SEPARATE programs, built when first needed. Putting the text into every car program made the game rebuild all of them at the first start (four worker threads at 90 %, 15 fps for minutes). Until a program is ready (over 1.5 s for the paint, first time only) the normal one draws.
+- Full-screen passes call ClearState: a constant buffer of our own (b3) must be bound again together with the others.
+- **`--smoke`** (gpu/smoke.inc, smoke.hlsl): replaces the picture of the game's own puffs (program F93F6E4E) by noise with depth and sunlight. `GT5P_SMOKE=file` + `knob 5 N` reloads it live; `tools/hlslc.py` shows compile errors.
+- A puff with +0x2C and +0x2E (sine, cosine of its turn) = 0 has no size. If GtDbg in debug.h grows, rebuild all runtime files that use it (fs gcm kernel pad runtime spu spurs).
+- **`--ssao`** is now ground-truth style contact shade: about 1.9 ms in the London crowd against 4.5 ms before (same load on the PC, other programs running, so only the comparison counts). Whole picture there: 25-28 fps with the previous version, 27-29 now.
+- Defaults of the repo ini = the user's own settings (physics 2, dxr 3, flare 2, motionblur 2, vsync 0, reflex 2).

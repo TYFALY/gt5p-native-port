@@ -26,7 +26,7 @@ static const DOpt D_OPT[] = {
     {"rtgi", "Ray-traced ambient light", 0, 3, 0.25, [] { return (double)RT.str; }, [](double v) { RT.str = (float)v; }},
     {"dxr", "  with ray tracing hardware (1-3 = quality)", 0, 3, 1, [] { return (double)x_quality(); }, [](double v) { X.qual = (int)v; }},
     {"rtview", "  show the light alone", 0, 1, 1, [] { return (double)g_rtview; }, [](double v) { g_rtview = v > 0; }},
-    {"ssao", "Simple ambient occlusion", 0, 2, 0.25, [] { return (double)SSAO.str; }, [](double v) { SSAO.str = (float)v; }},
+    {"ssao", "Contact shade (ambient occlusion)", 0, 2, 0.25, [] { return (double)SSAO.str; }, [](double v) { SSAO.str = (float)v; }},
     {"shadows", "Sun shadows", 0, 1, 1, [] { return (double)g_shadowcmp; }, [](double v) { g_shadowcmp = v > 0; }},
     {"shadowsoft", "  soft edges", 0, 2, 0.25, [] { return (double)softsh(); }, [](double v) { g_softsh = (float)v; }},
     {"shadowres", "  shadow sharpness (1 = PS3)", 1, 4, 1, [] { return (double)shadowres(); }, [](double v) { g_shres = (int)v; d_drop_surfaces(); }},
@@ -34,6 +34,8 @@ static const DOpt D_OPT[] = {
     {"carpaint", "Clear-coat car paint", 0, 2, 0.25, [] { return (double)paint_str(); }, [](double v) { g_paint = (float)v; }},
     {"grade", "Colour and glow", 0, 2, 0.25, [] { return (double)grade_str(); }, [](double v) { GR.parsed = true; GR.str = (float)v; }},
     {"physics", "Realistic driving (2 = no aids, next race)", 0, 2, 1, [] { return phys_opt(); }, [](double v) { g_dbg->knob[11] = (uint32_t)v + 1; }},
+    {"crashes", "Crashes and breakdowns (2 = your car too)", 0, 2, 1, [] { return (double)g_dbg->crash; }, [](double v) { g_dbg->crash = (uint32_t)v; }},
+    {"smoke", "Volumetric smoke and dust", 0, 1, 1, [] { return (double)g_dbg->smoke; }, [](double v) { g_dbg->smoke = v > 0; }},
     {"flare", "Lens flare", 0, 2, 0.25, [] { return (double)flare_str(); }, [](double v) { AIR.flare = (float)v; }},
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
     {"crowdres", "Crowd sharpness (1-4)", 1, 4, 1, [] { return (double)crowdres(); }, [](double v) { g_crowdres = (int)v; d_drop_surfaces(); }},
@@ -59,7 +61,7 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"dlss", "dlss"}, {"aimodel", "aimodel"}, {"sharpen", "sharpen"}, {"dof", "dof"}, {"shadowsoft", "shadowsoft"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"physics", "physics"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"crashes", "crashes"}, {"smoke", "smoke"}, {"dlss", "dlss"}, {"aimodel", "aimodel"}, {"sharpen", "sharpen"}, {"dof", "dof"}, {"shadowsoft", "shadowsoft"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"physics", "physics"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"fps", "fps"}};
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
         char v[64]; double w = vr_want(o.name, o.get()); if (!strcmp(o.name, "res")) w = w == 1080 ? 1 : w == 2160 ? 2 : w; snprintf(v, sizeof v, "%s=%g", k[1], w); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }
@@ -246,7 +248,7 @@ static void dbg_tick(bool flip) {
     dbg_keys(); std::vector<std::shared_ptr<DJob>> j; EnterCriticalSection(&D.cs); j.swap(D.jobs); for (auto& l : D.locks) d_wr(l.ea, l.v.data(), l.v.size()); LeaveCriticalSection(&D.cs);
     for (auto& q : j) { q->fn(q->out); SetEvent(q->done); }
 }
-extern "C" __declspec(dllexport) void gpu_debug(GtDbg* d) { if (!d->on || g_dbg) return; InitializeCriticalSection(&D.cs); g_dbg = d; HANDLE t = CreateThread(NULL, 0, d_pipe, NULL, 0, NULL); if (t) CloseHandle(t); }
+extern "C" __declspec(dllexport) void gpu_debug(GtDbg* d) { g_fx = d; if (!d->on || g_dbg) return; InitializeCriticalSection(&D.cs); g_dbg = d; HANDLE t = CreateThread(NULL, 0, d_pipe, NULL, 0, NULL); if (t) CloseHandle(t); }
 static void r_idle() {   // paused: keep menu, commands and the picture alive
     dbg_tick(false); if (D.disp && D.disp->used && D.disp->t && D.disp->off == D.dispoff) { P.prevValid = false; P_idle = true; pres_flip(*D.disp, g_dispw, g_disph, surf_vs(*D.disp), surf_hs(*D.disp)); P_idle = false; }
 }
