@@ -318,6 +318,23 @@ static void snap_flip() {   // the picture is finished: what was copied last is 
     uint8_t* v = (uint8_t*)malloc(8 + (size_t)SNAP.w * SNAP.h * 4); if (v) { memcpy(v, &SNAP.w, 4); memcpy(v + 4, &SNAP.h, 4); for (uint32_t y = 0; y < SNAP.h; y++) memcpy(v + 8 + (size_t)y * SNAP.w * 4, (const uint8_t*)m.pData + (size_t)y * m.RowPitch, SNAP.w * 4); }
     ctx->Unmap(SNAP.t, 0); if (v) { HANDLE t = CreateThread(NULL, 0, snap_write, v, 0, NULL); if (t) CloseHandle(t); else free(v); }
 }
+// The steel emblem that the game shows alone on black when it starts: data\logo.bmp, cut to the lit part, once. The launcher uses it as its logo.
+static void emblem_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
+    if (!EMB.want) return; bool on = EMB.logo && EMB.draws <= 4; EMB.logo = false; EMB.draws = 0; EMB.run = on ? EMB.run + 1 : 0; if (g_frame > 20000) EMB.want = false;
+    if (EMB.run < 15) return;   // six draws while the lettering fades into it, four when it is alone
+    EMB.want = false; if (GetFileAttributesA("data\\logo.bmp") != INVALID_FILE_ATTRIBUTES) return;
+    uint32_t w = std::min(rnd(dw * hs), s.w), h = std::min(rnd(dh * vs), s.h); D3D11_TEXTURE2D_DESC d; s.t->GetDesc(&d); d.Width = w; d.Height = h; d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D* t = NULL; if (FAILED(dev->CreateTexture2D(&d, NULL, &t))) return; D3D11_BOX b = {0, 0, 0, w, h, 1}; ctx->CopySubresourceRegion(t, 0, 0, 0, 0, s.t, 0, &b); D3D11_MAPPED_SUBRESOURCE m;
+    if (SUCCEEDED(ctx->Map(t, 0, D3D11_MAP_READ, 0, &m))) {
+        auto px = [&](uint32_t x, uint32_t y) { return (const uint8_t*)m.pData + (size_t)y * m.RowPitch + x * 4; }; uint32_t x0 = w, x1 = 0, y0 = h, y1 = 0;
+        for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++) { const uint8_t* p = px(x, y); if (p[0] > 10 || p[1] > 10 || p[2] > 10) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); } }
+        uint32_t W = x1 - x0 + 1, H = y1 - y0 + 1, st = (W * 3 + 3) & ~3u; if (x1 > x0 && y1 > y0 && W < w / 3 && H < h / 3 && W > w / 20) {   // alone in the middle, as expected
+            std::vector<uint8_t> o(54 + st * H); uint32_t sz = (uint32_t)o.size(); o[0] = 'B'; o[1] = 'M'; memcpy(&o[2], &sz, 4); o[10] = 54; o[14] = 40; memcpy(&o[18], &W, 4); int32_t nh = -(int32_t)H; memcpy(&o[22], &nh, 4); o[26] = 1; o[28] = 24;
+            for (uint32_t y = 0; y < H; y++) for (uint32_t x = 0; x < W; x++) for (int k = 0; k < 3; k++) o[54 + y * st + x * 3 + k] = px(x0 + x, y0 + y)[2 - k];
+            CreateDirectoryA("data", NULL); if (FILE* f = fopen("data\\logo.bmp", "wb")) { fwrite(o.data(), 1, o.size(), f); fclose(f); } }
+        ctx->Unmap(t, 0); }
+    t->Release();
+}
 static void pres_base(Surf& s) {
     if (!P.sc || !P.base[P.parity] || mblur_str() <= 0 || s.w < P.sw || s.h < P.sh) return; D3D11_BOX b = {0, 0, 0, P.sw, P.sh, 1};
     ctx->CopySubresourceRegion(P.base[P.parity], 0, 0, 0, 0, s.t, 0, &b); P.baseOff = s.off; P.baseNew = true;
@@ -325,7 +342,7 @@ static void pres_base(Surf& s) {
 // called from gpu_flip with the display surface texture; dw x dh is the display size in guest rows, vs the surface's vertical supersampling
 static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
     static bool bad; if (bad) return; if (!P.tried && !pres_init()) { if (P.tried) { bad = true; if (P.sc) { P.sc->Release(); P.sc = NULL; } } return; }   // set-up failed for good: the window thread keeps its plain copy
-    if (!P.sc || !dw || !dh || !s.t) return; snap_flip();
+    if (!P.sc || !dw || !dh || !s.t) return; snap_flip(); emblem_flip(s, dw, dh, vs, hs);
     uint32_t sw = rnd(dw * hs), sh = rnd(dh * vs); if (sw > s.w) sw = s.w; if (sh > s.h) sh = s.h;
     RECT rc; GetClientRect(P.hwnd, &rc); uint32_t cw = rc.right, ch = rc.bottom; if (!cw || !ch) return;
     if (cw != P.scw || ch != P.sch) {      // window resized: wait for the presenter to drain, then rebuild the swapchain buffers and slots

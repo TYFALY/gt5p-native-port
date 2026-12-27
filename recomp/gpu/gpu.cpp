@@ -1200,6 +1200,7 @@ static bool dl_on();
 #include "air.inc"
 static void pres_base(Surf& s); static struct { volatile uint32_t at; ID3D11Texture2D* t; uint32_t w, h, pic; bool taken; } SNAP; static void snap_take(Surf& s);   // present.inc: a picture of My Page for the launcher
 static bool pres_based(Surf& s);   // present.inc
+static struct { bool want = true, logo; int draws, run; } EMB;   // present.inc: the grey emblem of the start, for the launcher
 static bool d_drop_later;   // new picture sizes from the next picture on
 #include "dlss.inc"
 #include "ssao.inc"
@@ -1264,6 +1265,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (ds && zw && (uint64_t)surf_wi(*ds) * surf_hi(*ds) >= 1500000 && ds->w != ds->h) { g_scene_ds = ds; g_scene_ds_frame = g_frame; if (ntris > 20 && (((sfmt >> 12) & 0xF) == 3 || menu3d)) { find_camera(); if (g_drawvs && !g_drawvs->car) air_axes(ntris); } else g_cam.at = ~0u; }
 
     PSEntry* ps = get_ps(fp, nfp); if (!ps || !ps->ps || !g_drawvs || !g_drawvs->vs) return;
+    EMB.draws++; if (EMB.want && (uint32_t)(ps->key ^ ps->key >> 32) == 0x52DD3A4Bu) EMB.logo = true;
     if (g_dbg) {
         int k = (int)g_dbgr.n++; uint32_t key = (uint32_t)(ps->key ^ ps->key >> 32);
         if (g_dbgr.rec == 1) { DDraw d; memset(&d, 0, sizeof d); d.rt = off; d.w = cw; d.h = ch; d.z = zbuf ? zoff : 0; d.fp = key; d.tris = ntris; d.mask = ps->texmask; d.blend = g_reg[0x310 / 4] & 1; d.vb = g_reg[0x1680 / 4]; { static const uint16_t q[8] = {0xA74, 0xA70, 0xA6C, 0x328, 0x330, 0x334, 0x338, 0x340}; for (int k = 0; k < 8; k++) d.zs[k] = g_reg[q[k] / 4]; memcpy(d.vz, &g_reg[0xA28 / 4], 4); memcpy(d.vz + 1, &g_reg[0xA38 / 4], 4); const float* K = (const float*)g_vconst; auto d3 = [K](int a, int b) { return K[a] * K[b] + K[a + 1] * K[b + 1] + K[a + 2] * K[b + 2]; }; float w = d3(12, 12); if (w > 1e-9f) { float A = d3(8, 12) / w; d.cam[0] = sqrtf(w); d.cam[1] = sqrtf(d3(0, 0) / w); d.cam[2] = sqrtf(d3(4, 4) / w); d.cam[3] = A; d.cam[4] = K[11] - A * K[15]; d.cam[5] = K[15]; } } for (int u = 0; u < 16; u++) d.tex[u] = g_tex[u][0]; g_dbgr.log.push_back(d); }

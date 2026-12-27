@@ -168,11 +168,13 @@ static uint32_t fs_open(uint8_t* m, const char* path, uint32_t flags, uint32_t p
     st32(m, pfd, (uint32_t)fd);
     return FS_OK;
 }
+#include "songs.inc"
 static uint32_t fs_read(uint8_t* m, uint32_t fd, uint32_t buf, uint64_t n, uint32_t pnread) {
     Fd* f = fd_get(fd); if (!f || f->dir) return FS_EBADF;
     uint64_t got = 0;
     if (uint32_t k = g_dbg.knob[13]) { uint32_t t = (uint32_t)(__builtin_ia32_rdtsc() >> 4) * 2654435761u >> 16; if (t % 1000 < (k & 0xFFFF)) Sleep(k >> 16); }   // `gt5.py knob 13 (ms << 16 | per mille)`: a slow disk, to provoke loading races
     if (f->kind == K_ISO_FILE) {
+        if (n >= 0x900 && n <= 0x4800 && n % 0x900 == 0) song_read(m, fd, f->pos, buf, (uint32_t)n / 0x900);
         if (f->pos < f->iso->size) {
             uint64_t take = f->iso->size - f->pos; if (take > n) take = n;
             if (!iso_read(f->h, (uint64_t)f->iso->lba * 2048 + f->pos, m + buf, (uint32_t)take)) return FS_EIO;

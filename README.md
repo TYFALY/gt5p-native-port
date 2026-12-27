@@ -121,6 +121,10 @@ There is no ready-made download, because the program is built from your own copy
 Once it is built, the launcher does the rest. Show it your disc image or disc folder and your `EMAIN.elf`. It checks both, remembers them, and gives you
 picture presets and a Play button. It looks like the game's own My Page, with your car behind it.
 
+You can use it from the sofa: a PlayStation, Xbox or Switch pad works, and the button shown at the top changes to match. After your
+first visit to the game's menus it also opens with the steel GT emblem and quietly plays the menu music. Both are saved from your own
+disc while you play. **M** turns the music off, and so does Y or triangle.
+
 <img src="docs/img/launcher.png" width="70%" alt="The launcher, ready to play">
 
 ### Build it

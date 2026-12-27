@@ -22,6 +22,8 @@ using namespace Gdiplus;
 #include <cmath>
 #include <mmsystem.h>
 #include "motion.h"
+#include "pad.h"
+#include "music.h"
 static const int W = 1600, H = 900;   // the game's picture; the window shows it at 0.8 (1280x720) on a 96 dpi screen
 static const float UNIT = 0.8f;
 static const UINT WM_WORK_DONE = WM_APP + 1, WM_GAME_EXIT = WM_APP + 2;
@@ -52,6 +54,8 @@ struct App {
     double launch = 0;               // Play was pressed: the start animation
     int down = ID_NONE; float px = -1, py = -1; double pressed = -9999; float mx = 0, my = 0;   // button held, last click, mouse place (-1..1)
     Page from = P_HOME;              // where Verify was started
+    int pad = PAD_NONE;              // controller used last: its buttons are shown
+    double splash = 0;               // the emblem alone on black when the launcher opens
 };
 static App A;
 
@@ -72,6 +76,7 @@ static const Opt OPTS[] = {
     {"shadowcmp", L"Sun shadows", L"Sunlit road and real shadows", ONOFF, "1"},
     {"maxfps", L"Race frame rate", L"Above 60 needs a faster screen", {{"60", L"60"}, {"1", L"Match screen"}, {"100", L"100"}, {"120", L"120"}, {"200", L"200"}}, "1"},
     {"physics", L"Driving physics", L"Tyre heat, brake fade, human rivals", {{"0", L"Console"}, {"1", L"Realistic"}, {"2", L"No aids"}, {"3", L"No ABS"}}, "0"},
+    {"launchermusic", L"Launcher music", L"The game's own jazz; M or Y switches it", ONOFF, "1"},
     {"fullscreen", L"Fullscreen", L"Alt+Enter switches in game", ONOFF, "0"},
     {"vsync", L"V-sync", L"No tearing", ONOFF, "1"},
     {"scale", L"Window size", L"When not fullscreen", {{"", L"Fit screen"}, {"1.0", L"720p"}, {"1.5", L"1080p"}, {"2", L"1440p"}}, ""},
@@ -100,7 +105,7 @@ static const wchar_t* PRESET_NAME[] = {L"Low", L"Medium", L"High", L"Ultra"};
 static const std::vector<const char*> SECTION_KEYS[3] = {
     {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "speedguard", "texup"},
     {"rtgi", "ssao", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texpack", "grade", "flare", "motionblur", "dof"},
-    {"physics", "smoke", "padicons", "reflex", "fps"}};
+    {"physics", "smoke", "padicons", "reflex", "fps", "launchermusic"}};
 static int opt_index(const char* key) { for (int i = 0; i < NOPT; i++) if (!strcmp(OPTS[i].key, key)) return i; return -1; }
 static const char* PRESET[4][NPRESET_KEYS] = {
     {"1", "1", "2", "0", "0", "1", "0", "1"},
@@ -364,6 +369,21 @@ static void car_icon(Graphics& g, float cx, float cy) {
 }
 
 // ---- header parts of the main page -------------------------------------------------------------------------
+// The steel emblem the game shows when it starts, saved by the game from the player's disc (data\\logo.bmp). Without it the header has only the lettering.
+static Bitmap *g_emblem, *g_emblem_lit;
+static bool load_emblem() {
+    static bool tried = false; if (g_emblem || tried) return g_emblem != nullptr; Bitmap* f = Bitmap::FromFile((A.dir + L"\\data\\logo.bmp").c_str(), FALSE); int w = 0, h = 0;
+    if (f && f->GetLastStatus() == Ok) { w = f->GetWidth(); h = f->GetHeight(); } if (w < 40 || h < 20 || w > 2000 || h > 2000) { delete f; tried = true; return false; }
+    Bitmap* o[2]; for (int k = 0; k < 2; k++) { o[k] = new Bitmap(w, h, PixelFormat32bppARGB); for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { Color c; f->GetPixel(x, y, &c); int m = std::max({c.GetR(), c.GetG(), c.GetB()}), a = std::min(255, m * 5); auto up = [&](int v) { v = a ? std::min(255, v * 255 / a) : 0; return (BYTE)(k ? std::min(255, v * 3 / 2 + 60) : v); }; o[k]->SetPixel(x, y, Color((BYTE)a, up(c.GetR()), up(c.GetG()), up(c.GetB()))); } }
+    delete f; g_emblem = o[0]; g_emblem_lit = o[1]; return true;
+}
+static void emblem(Graphics& g, const RectF& r, float shine = -1, float a = 1) {   // shine 0..1: a light glides over it
+    if (!load_emblem() || a <= 0) return; ColorMatrix m = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, a, 0}, {0, 0, 0, 0, 1}}}; float w = (float)g_emblem->GetWidth(), h = (float)g_emblem->GetHeight();
+    { ImageAttributes i; i.SetColorMatrix(&m); g.DrawImage(g_emblem, r, 0, 0, w, h, UnitPixel, &i); } if (shine <= 0 || shine >= 1) return;
+    for (int k = 0; k < 5; k++) { float x = r.X - r.Height * 0.5f + shine * (r.Width + r.Height), b = r.Width * (0.17f - 0.032f * k), s = r.Height * 0.5f; PointF v[] = {{x - b + s, r.Y}, {x + b + s, r.Y}, {x + b - s, r.GetBottom()}, {x - b - s, r.GetBottom()}}; GraphicsPath p; p.AddPolygon(v, 4); GraphicsState st = g.Save(); g.SetClip(&p, CombineModeIntersect); m.m[3][3] = 0.26f * a; ImageAttributes i; i.SetColorMatrix(&m); g.DrawImage(g_emblem_lit, r, 0, 0, w, h, UnitPixel, &i); g.Restore(st); }
+}
+static RectF emblem_place() { float w = 124, h = load_emblem() ? w * g_emblem->GetHeight() / g_emblem->GetWidth() : 0; return RectF(84, 108 - h / 2, w, h); }
+static float beside() { return load_emblem() ? 128.f : 0.f; }   // the lettering makes room for it
 static void logo(Graphics& g, int a = 255) {
     stretched(g, L"GRAN TURISMO 5", 95, 74, 230, 24, Color((BYTE)a, 150, 150, 153), NAV, FontStyleBold); stretched(g, L"Prologue", 334, 78.5f, 104, 25, Color((BYTE)a, 118, 118, 121), THIN, FontStyleRegular);
 }
@@ -374,7 +394,13 @@ static void big_title(Graphics& g, const wchar_t* s, bool sub) {
     f(g); mirror(g, f, RectF(110, 84, 900, 68), sub ? 164.f : 153.f, 34, 0.34f);
 }
 static void prompt(Graphics& g, const wchar_t* key, const wchar_t* what) {
-    RectF r(1361, 33, 39, 39); if (key[1]) { r.X -= 32; r.Width += 32; }
+    RectF r(1361, 33, 39, 39);
+    if (A.pad != PAD_NONE) {   // the button of the controller in the player's hands
+        shade(g, r, Color(255, 70, 70, 76), Color(255, 18, 18, 22), 19); edge(g, r, Color(255, 128, 128, 136), 19, 1.6f);
+        if (A.pad == PAD_PLAYSTATION) { Pen p(Color(255, 150, 178, 232), 3.4f); p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); g.DrawLine(&p, 1373.f, 45.f, 1388.f, 60.f); g.DrawLine(&p, 1388.f, 45.f, 1373.f, 60.f); }
+        else line(g, A.pad == PAD_XBOX ? L"A" : L"B", r.X, 52, r.Width, 25, A.pad == PAD_XBOX ? Color(255, 128, 214, 98) : Color(255, 240, 240, 244), CENTER, BOLD);
+        line(g, what, 1416, 52, 170, 27, Color(255, 205, 205, 208)); return; }
+    if (key[1]) { r.X -= 32; r.Width += 32; }
     shade(g, r, Color(255, 84, 84, 92), Color(255, 26, 26, 31), 6); edge(g, r, Color(255, 128, 128, 136), 6, 1.6f); line(g, key, r.X, 51.5f, r.Width, key[1] ? 19.f : 27.f, Color(255, 250, 250, 252), CENTER, BOLD); line(g, what, 1416, 52, 170, 27, Color(255, 205, 205, 208));
 }
 static void world(Graphics& g) {   // tilted map with the race towns
@@ -476,7 +502,7 @@ static void home_layers(float s, bool new_photo) {
     make(L.shade, RectF(0, 0, W, H), s, [](Graphics& g) {
         fill(g, RectF(0, 0, W + 2, H + 2), Color(46, 0, 0, 0)); fill(g, RectF(0, 0, W + 2, 233), Color(158, 8, 9, 11)); fill(g, RectF(0, 233, 548, 669), Color(128, 4, 4, 5)); grad(g, RectF(1180, 0, 422, H + 2), Color(0, 0, 0, 0), Color(96, 0, 0, 0), true);
         grad(g, RectF(0, 600, W + 2, 240), Color(0, 0, 0, 0), Color(232, 0, 0, 0)); fill(g, RectF(0, 840, W + 2, 62), Color(232, 0, 0, 0)); });
-    make(L.map, RectF(430, 0, 1170, 234), s, world); make(L.dial, RectF(DIAL_X - 96, DIAL_Y - 96, 192, 192), s, clock_face); make(L.title, RectF(80, 44, 860, 158), s, [](Graphics& g) { logo(g); big_title(g, L"My Page", false); });
+    make(L.map, RectF(430, 0, 1170, 234), s, world); make(L.dial, RectF(DIAL_X - 96, DIAL_Y - 96, 192, 192), s, clock_face); make(L.title, RectF(80, 44, 860, 158), s, [](Graphics& g) { g.TranslateTransform(beside(), 0); logo(g); big_title(g, L"My Page", false); });
     SYSTEMTIME t; GetLocalTime(&t); make(L.days, RectF(127, 256, 380, 390), s, [&](Graphics& g) { calendar(g, t); });
     make(L.foot, RectF(0, 836, W, 26), s, [](Graphics& g) { line(g, L"Unofficial PC port. Gran Turismo is a trademark of Sony Interactive Entertainment Inc.", 0, 849, W, 13, Color(255, 96, 96, 99), CENTER, NAV); });
     make(L.key, RectF(1318, 24, 282, 58), s, [](Graphics& g) { prompt(g, L"\u21B5", L"Accept"); }); make(L.car, RectF(120, 184, 44, 34), s, [](Graphics& g) { car_icon(g, 141, 200); });
@@ -506,6 +532,7 @@ static void page_home(Layer& f, Graphics& g, float s) {
             for (int r = 0; r < 6; r++) for (int c = 0; c < 7; c++) { int x0 = c ? px(127 + c * 54.2f - 1.3f) - L.days.x : 0, x1 = c == 6 ? L.days.w : px(127 + (c + 1) * 54.2f - 1.3f) - L.days.x, y0 = r ? px(392 + r * 41.7f - 1.6f) - L.days.y : top, y1 = std::min(L.days.h, px(392 + (r + 1) * 41.7f - 1.6f) - L.days.y);
                 a = in(240 + (r + c) * 45, 300); blit(f, L.days, L.days.x + x0, L.days.y + y0 + px(26 * (1 - ease_back(a))), a, x0, y0, x1 - x0, y1 - y0); } }
         blit(f, L.foot, L.foot.x, L.foot.y, stay);
+        if (!A.splash && load_emblem()) { RectF r = emblem_place(); r.X -= 120 * gone; emblem(g, r, g_still ? -1.f : (float)(fmod(now, 7000) / 1300), stay); }
     }
     // the seven icons: the chosen one springs up and moves
     static Spring lit[7], hand_x; static double chosen = 0; static int before = -1; int sel = home_tile(); if (sel != before) { before = sel; chosen = now; } float q = g_still ? 0.f : (float)((now - chosen) / 1000);
@@ -522,7 +549,7 @@ static void page_home(Layer& f, Graphics& g, float s) {
         blit(f, L.key, L.key.x + px(40 * (1 - a)), L.key.y, a); blit(f, L.car, L.car.x, L.car.y, a); wstring info; int pr = current_preset(A.ini); bool own = !A.message.empty() && !modal; float five = (t.wMinute * 60 + t.wSecond) % 5 + t.wMilliseconds / 1000.f;
         switch (own ? 9 : (t.wMinute * 60 + t.wSecond) / 5 % 4) {   // the game shows car, money and days here in turn
         case 9: info = A.message; break; case 0: info = L"BCES00104  Version 01.00"; break; case 1: info = wstring(L"Picture: ") + (pr < 0 ? L"Custom" : PRESET_NAME[pr]) + L", " + value_label(A.ini, OPTS[opt_index("res")]); break;
-        case 2: info = A.pc.gpu; break; default: info = L"F1 in the game opens the live menu"; }
+        case 2: info = A.pc.gpu; break; default: info = A.pad == PAD_NONE ? L"F1 in the game opens the live menu" : L"Controller ready"; }
         float ii = g_still || own ? 1.f : ease_out(clamp1(five / 0.4f)) * (1 - clamp1((five - 4.8f) / 0.2f)); line(g, info, 171 + 22 * (1 - ii), 199, 440, 24, fade(INK, ii * a));
         if (!modal && in(0, 900) >= 1 && (A.keys || !A.hover)) { if (g_still || hand_x.x < 10) hand_x.x = tile_x(sel); hand_x.to(tile_x(sel), 500, 34); pointer(g, hand_x.x + 4, 736 + (g_still ? 0 : 3 * sinf(sec * 4))); }
     }
@@ -540,7 +567,7 @@ static void page_home(Layer& f, Graphics& g, float s) {
 }
 // frame of every other page: title, two light lines, buttons under them
 static void sub_page(Graphics& g, const wchar_t* title, const wchar_t* what = L"Accept") {
-    logo(g, 210); big_title(g, title, true); fill(g, RectF(80, 161, 1440, 2), LINE); fill(g, RectF(80, 781, 1440, 2), LINE); prompt(g, L"\u21B5", what);
+    { GraphicsState st = g.Save(); g.TranslateTransform(beside(), 0); logo(g, 210); big_title(g, title, true); g.Restore(st); } emblem(g, emblem_place()); fill(g, RectF(80, 161, 1440, 2), LINE); fill(g, RectF(80, 781, 1440, 2), LINE); prompt(g, L"\u21B5", what);
 }
 static void bar(Graphics& g, const wstring& s, float y = 228) {
     grad(g, RectF(114, y, 1372, 65), Color(255, 20, 20, 21), Color(255, 54, 54, 56)); fill(g, RectF(114, y, 1372, 1.6f), Color(255, 118, 118, 122)); fill(g, RectF(114, y + 64, 1372, 1.6f), Color(255, 92, 92, 96)); line(g, s, 114, y + 32, 1372, 29, INK, CENTER, BOLD);
@@ -615,7 +642,7 @@ static void page_settings(Graphics& g) {
         int m = 0; for (const char* key : keys) { int i = opt_index(key); if (i < 0) continue; if (fabsf(m - at) < 1) names(g, i, RectF(220, 296.f + m * rh, 1160, rh), true, on); m++; } g.Restore(st); if (A.keys && pick >= 0) pointer(g, 1366, b.Y + rh / 2 - 3, 0.85f);
     }
     if (A.section == S_CONTROLS) {   // the keys of the game, as information
-        const wchar_t* map[][2] = {{L"Live settings menu", L"F1"}, {L"Fullscreen", L"Alt + Enter"}, {L"Accelerate / brake", L"RT / LT"}, {L"Steer", L"Left stick or arrow keys"}}; float y = 296 + k * rh + 34; table_head(g, 220, y, 1160, L"In the Game", L"Button"); y += 30;
+        const wchar_t* map[][2] = {{L"Live settings menu", L"F1"}, {L"Fullscreen", L"Alt + Enter"}, {L"Accelerate / brake", L"RT / LT"}, {L"Steer", L"Left stick or arrow keys"}}; float y = 296 + k * rh + 12; table_head(g, 220, y, 1160, L"In the Game", L"Button"); y += 30;
         for (auto& m : map) { RectF r(220, y, 1160, rh); row_back(g, r, false); line(g, m[0], r.X + 24, y + 18, 480, 20, DIM); line(g, m[1], r.X + 560, y + 18, 576, 20, DIM, RIGHT); y += rh; }
     }
     if (A.message.empty()) line(g, about ? about->help : A.section == S_CONTROLS ? L"Choose a setting; left and right change it." : L"Suggested preset for this PC: " + wstring(PRESET_NAME[suggested_preset(A.pc)]), 330, 842, 940, 21, about ? INK : DIM, CENTER);
@@ -647,7 +674,7 @@ static void draw(float scale) {
         A.shown = at; A.since = now; g_dirty = true; g_heat.clear();
     }
     if (home) {
-        static int kind = -1; SYSTEMTIME d; GetLocalTime(&d); int k = d.wDay * 4 + A.playing * 2 + disc_ok(); static int size = 0;
+        static int kind = -1; SYSTEMTIME d; GetLocalTime(&d); int k = (d.wDay * 4 + A.playing * 2 + disc_ok()) * 8 + A.pad; static int size = 0;
         if (kind != k || size != bw || g_new_photo) { home_layers(scale, g_new_photo || size != bw); kind = k; size = bw; g_new_photo = false; }
         hits.clear(); Bitmap b(F.w, F.h, F.w * 4, PixelFormat32bppPARGB, (BYTE*)F.p.data()); Graphics g(&b); setup(g, scale); page_home(F, g, scale); g.Flush(FlushIntentionSync);
     } else {
@@ -666,6 +693,10 @@ static void draw(float scale) {
         if (!g_still && t > 500) for (int i = 0; i < 2; i++) {   // a light runs along the two lines
             float p = (float)fmod((now - A.since) / 5200 + i * 0.5, 1.0) * 2.4f; if (p >= 1) continue; int x = (int)((80 + (1440 + 340) * p - 340) * scale), l = (int)(80 * scale), r = (int)(1520 * scale), a = std::max(0, l - x); blit(F, run, x + a, (int)((i ? 779 : 159) * scale), 1, a, 0, std::min(run.w - a, r - x - a)); }
     }
+    if (A.splash) {   // like the start of the game: the emblem alone, then it flies to its place in the header
+        float t = (float)(now - A.splash), fly = clamp1((t - 1350) / 520), e = fly * fly * (3 - 2 * fly), in = ease_out(clamp1(t / 420)); if (t >= 1870 || !load_emblem()) A.splash = 0;
+        else { Bitmap b(F.w, F.h, F.w * 4, PixelFormat32bppPARGB, (BYTE*)F.p.data()); Graphics g(&b); setup(g, scale); fill(g, RectF(-2, -2, W + 4, H + 4), Color((BYTE)(255 * (1 - clamp1((t - 1300) / 480))), 0, 0, 0));
+            RectF z = emblem_place(); float w = 420 + t * 0.03f, h = w * z.Height / z.Width; RectF a((W - w) / 2, (H - h) / 2, w, h), r(a.X + (z.X - a.X) * e, a.Y + (z.Y - a.Y) * e, w + (z.Width - w) * e, h + (z.Height - h) * e); emblem(g, r, (t - 350) / 900, in); } }
     float c = part(A.pressed, 0, 420);   // a ring where the mouse was clicked
     if (c < 1 && A.px >= 0) { Bitmap b(F.w, F.h, F.w * 4, PixelFormat32bppPARGB, (BYTE*)F.p.data()); Graphics g(&b); setup(g, scale); float r = 6 + 46 * ease_out(c); Pen q(Color((BYTE)(200 * (1 - c)), 255, 255, 255), 3.4f * (1 - c) + 0.6f), e(Color((BYTE)(150 * (1 - c)), 236, 26, 40), 7 * (1 - c) + 0.6f); g.DrawEllipse(&e, A.px - r * 0.8f, A.py - r * 0.8f, r * 1.6f, r * 1.6f); g.DrawEllipse(&q, A.px - r, A.py - r, r * 2, r * 2); }
 }
@@ -769,6 +800,27 @@ static HCURSOR make_arrow() {   // the game's pointer
     HICON h = nullptr; b.GetHICON(&h); ICONINFO i{}; if (!h || !GetIconInfo(h, &i)) return LoadCursorW(nullptr, IDC_ARROW);
     i.fIcon = FALSE; i.xHotspot = i.yHotspot = (DWORD)(3 * A.scale); HCURSOR c = CreateIconIndirect(&i); DeleteObject(i.hbmColor); DeleteObject(i.hbmMask); DestroyIcon(h); return c ? c : LoadCursorW(nullptr, IDC_ARROW);
 }
+static Music g_music;
+static bool in_front() { return A.wnd && !A.playing && !A.launch && !IsIconic(A.wnd) && (g_front || GetForegroundWindow() == A.wnd); }
+static void music() { g_music.play(in_front() && A.ini.get("launchermusic", "1") != "0", A.dir + L"\\data\\music"); }
+static void switch_music() {
+    Ini i; bool on = A.ini.get("launchermusic", "1") == "0"; A.ini.set("launchermusic", on ? "1" : "0"); A.edit.set("launchermusic", on ? "1" : "0"); A.ini.save(ini_path());
+    if (A.page == P_HOME && !home_box()) say(INFO, !Music::any(A.dir + L"\\data\\music") ? L"Music comes after your first visit to My Page" : on ? L"Music on" : L"Music off"); music(); repaint();
+}
+static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp);
+// The controller does what the keyboard does: directions, A or cross = Enter, B or circle = Escape, L and R = other settings page, Start = race or save, Y or triangle = music.
+static void pads() {
+    static uint32_t was = ~0u; static double next = 0; if (!in_front()) { was = ~0u; return; }
+    PadState s; if (!pad_read(s)) { was = 0; if (A.pad != PAD_NONE) { A.pad = PAD_NONE; repaint(); } return; }
+    if (A.pad != s.style) { A.pad = s.style; repaint(); }
+    uint32_t dir = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT, hit = s.buttons & ~was; double now = ms(); if (hit & dir) next = now + 380; else if ((s.buttons & dir) && was != ~0u && now >= next) { hit |= s.buttons & dir; next = now + 110; } was = s.buttons; if (!hit) return;
+    if (A.splash) { A.splash = 0; return; }
+    auto key = [](WPARAM k) { proc(A.wnd, WM_KEYDOWN, k, 0); }; A.hover = ID_NONE; if (A.page == P_HOME && !home_box() && (A.focus < ID_TILE || A.focus >= ID_TILE + 7)) A.focus = ID_TILE + home_tile();
+    if (hit & PAD_LEFT) key(VK_LEFT); else if (hit & PAD_RIGHT) key(VK_RIGHT); else if (hit & PAD_UP) key(VK_UP); else if (hit & PAD_DOWN) key(VK_DOWN);
+    if (hit & PAD_A) { if (A.page != P_HOME && A.focus == ID_NONE) move_focus(1); else { A.keys = !home_box(); key(VK_RETURN); } }
+    else if (hit & PAD_B) key(VK_ESCAPE); else if (hit & PAD_L) key(VK_PRIOR); else if (hit & PAD_R) key(VK_NEXT); else if (hit & PAD_Y) switch_music();
+    else if ((hit & PAD_START) && A.page == P_SETTINGS) act(ID_SAVE); else if ((hit & PAD_START) && A.page == P_HOME) act(home_box() ? ID_OK : ID_TILE);
+}
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT: paint(w); return 0;
@@ -783,6 +835,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: A.down = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); A.px = GET_X_LPARAM(lp) / A.scale; A.py = GET_Y_LPARAM(lp) / A.scale; if (A.down) A.pressed = ms(); repaint(); return 0;
     case WM_LBUTTONUP: { A.down = ID_NONE; repaint(); int id = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); if (id >= ID_ROW) { A.focus = id; repaint(); } else if (id) act(id); return 0; }
     case WM_KEYDOWN:
+        if (A.splash) { A.splash = 0; return 0; } if (wp == 'M') { if (!(lp & 0x40000000)) switch_music(); return 0; }
         if (wp == VK_TAB) move_focus(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
         else if ((wp == VK_LEFT || wp == VK_RIGHT) && A.keys && A.page == P_SETTINGS && A.focus >= ID_ROW) { cycle(A.focus - ID_ROW, wp == VK_LEFT ? -1 : 1); repaint(); }
         else if ((wp == VK_PRIOR || wp == VK_NEXT) && A.page == P_SETTINGS) { int to = A.section + (wp == VK_NEXT ? 1 : -1); if (to >= 0 && to <= 2) { open_section(to); A.focus = ID_NONE; repaint(); } }
@@ -805,7 +858,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         DragFinish(d); SetForegroundWindow(w); repaint(); return 0;
     }
     case WM_TIMER:
-        launched(); if (moving()) InvalidateRect(w, nullptr, FALSE);   // also while a file dialog is open or the window is dragged
+        music(); if (g_still) pads(); launched(); if (moving()) InvalidateRect(w, nullptr, FALSE);   // also while a file dialog is open or the window is dragged
         else if (A.busy) repaint();
         else if (A.page == P_HOME && !IsIconic(w)) { static WORD second = 99; SYSTEMTIME t; GetLocalTime(&t); if (t.wSecond != second) { second = t.wSecond; repaint(); } }   // the clock
         return 0;
@@ -868,7 +921,7 @@ static void film(const wstring& file) {
     auto run = [&](const char* name, double len) { double s = 0, m = 0; int k = 0; for (double e = g_fake + len; g_fake < e; g_fake += 1000 / 60.0) { QueryPerformanceCounter(&a); draw(UNIT); QueryPerformanceCounter(&b); double t = (b.QuadPart - a.QuadPart) * 1000.0 / q.QuadPart; s += t; if (k > 1) m = std::max(m, t); k++; WriteFile(h, F.p.data(), F.w * F.h * 4, &n, nullptr); }
         char l[120]; snprintf(l, sizeof l, "%-10s frame %4d  mean %5.2f ms  worst %5.2f ms\n", name, count, s / k, m); out += l; count += k; sum += s; top = std::max(top, m); };
     auto click = [&](float x, float y) { A.px = x; A.py = y; A.pressed = g_fake; g_dirty = true; };
-    run("open", 2600); for (int i = 1; i < 4; i++) { A.focus = ID_TILE + i; A.keys = true; run("icons", 420); } A.focus = ID_TILE; run("wheel", 1500); click(tile_x(1), 722); open_section(0); run("picture", 900); A.keys = true; for (int i = 0; i < 4; i++) { A.focus = ID_ROW + opt_index(SECTION_KEYS[0][i]); g_dirty = true; run("rows", 200); }
+    if (load_emblem()) { A.splash = g_fake; run("emblem", 1900); } run("open", 2600); for (int i = 1; i < 4; i++) { A.focus = ID_TILE + i; A.keys = true; run("icons", 420); } A.focus = ID_TILE; run("wheel", 1500); click(tile_x(1), 722); open_section(0); run("picture", 900); A.keys = true; for (int i = 0; i < 4; i++) { A.focus = ID_ROW + opt_index(SECTION_KEYS[0][i]); g_dirty = true; run("rows", 200); }
     cycle(A.focus - ID_ROW, 1); g_dirty = true; run("value", 400); open_section(1); A.focus = ID_NONE; run("section", 800); A.keys = false; A.hover = ID_SAVE; g_dirty = true; run("button", 400); A.edit = A.ini; A.hover = 0; A.page = P_HOME; run("back", 1300); A.page = P_FILES; run("files", 700); A.hover = ID_VERIFY; g_dirty = true; run("card", 400); A.hover = 0;
     A.page = P_VERIFY; A.busy = true; A.total = 100; A.current = "PS3_GAME/USRDIR/TV.DAT"; for (int i = 0; i < 5; i++) { A.done = i * 25; run("progress", 260); } A.busy = false; A.verify = {{OK, "a", L"PS3_GAME/PARAM.SFO", L"correct"}, {OK, "b", L"PS3_GAME/USRDIR/TV.DAT", L"correct"}, {OK, "c", L"EMAIN.elf", L"correct"}}; run("verified", 800);
     A.page = P_HOME; say(FAIL, L"The game files have moved or changed. Choose them again under Game Files."); run("message", 1200); say(INFO, L""); run("home", 500); A.launch = g_fake; run("launch", 950); CloseHandle(h); char l[120]; snprintf(l, sizeof l, "all: %d frames, mean %.2f ms, worst %.2f ms, %d x %d\n", count, sum / count, top, F.w, F.h); print(out + l);
@@ -944,18 +997,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (file_exists(ip) && file_exists(ep)) { A.elf = ep; set_disc(ip); set_elf(ep); }
     if (disc_ok() && elf_ok()) A.page = P_HOME;
     else if (!iso.empty()) { set_disc(ip); if (file_exists(ep)) set_elf(ep); say(WARN, disc_ok() && !elf_ok() ? L"EMAIN.elf is missing or has changed. Continue to choose it again." : L"The files set up before cannot be used any more. Choose them again."); }
+    if (!g_still && A.page == P_HOME && load_emblem()) A.splash = ms();
     SetTimer(A.wnd, 1, 100, nullptr);
     ShowWindow(A.wnd, show); UpdateWindow(A.wnd);
     // about 60 pictures a second while something moves, asleep otherwise
     timeBeginPeriod(1); double next = 0;
     for (MSG m;;) {
         bool quit = false; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) { quit = true; break; } TranslateMessage(&m); DispatchMessageW(&m); }
-        if (quit) break; launched();
+        if (quit) break; launched(); music(); if (!g_still) pads();
         if (!moving()) { MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE); continue; }
         double now = ms(), wait = next - now; if (wait > 1) { MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE); continue; }
         next = std::max(next + 1000 / 60.0, now); InvalidateRect(A.wnd, nullptr, FALSE); UpdateWindow(A.wnd);
     }
-    timeEndPeriod(1);
+    g_music.end(); timeEndPeriod(1);
     GdiplusShutdown(token); CoUninitialize();
     return 0;
 }
