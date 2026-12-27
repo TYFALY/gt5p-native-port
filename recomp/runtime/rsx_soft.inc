@@ -12,9 +12,10 @@ static float f_sin(float x) { const float PI2 = 6.2831853f; x -= PI2 * __builtin
 static bool attr_ea(uint32_t off, uint32_t* ea) { uint32_t o = off & 0x7FFFFFFF; if (off >> 31) { *ea = io_to_ea(o); return *ea != 0; } *ea = RSX_LOCAL + o; return true; }
 // immediate-mode vertices: inside BEGIN/END, completing a write to attribute 0 emits a vertex holding the current
 // values of all 16 attributes (NV40 behaviour). gcm.cpp collects them; at END they are drawn with g_imm_on set.
-static uint32_t g_imm[1024][64], g_nimm; static bool g_imm_on, g_in_begin;
+#define IMM_MAX 6144u   // a multiple of 12: whole triangles and quads (the 3D grass sends up to 18000 in one BEGIN/END)
+static uint32_t g_imm[IMM_MAX][64], g_nimm; static bool g_imm_on, g_in_begin;
 static V4 fetch_attr(int i, uint32_t idx) {
-    if (g_imm_on) { const uint32_t* v = g_imm[idx & 1023] + i * 4; return V4{u2f(v[0]), u2f(v[1]), u2f(v[2]), u2f(v[3])}; }
+    if (g_imm_on) { const uint32_t* v = g_imm[idx < IMM_MAX ? idx : 0] + i * 4; return V4{u2f(v[0]), u2f(v[1]), u2f(v[2]), u2f(v[3])}; }
     uint32_t fmt = g_reg[0x1740 / 4 + i]; uint32_t type = fmt & 0xF, size = (fmt >> 4) & 0xF, stride = fmt >> 8;
     V4 r = {u2f(g_reg[0x1C00 / 4 + i * 4]), u2f(g_reg[0x1C00 / 4 + i * 4 + 1]), u2f(g_reg[0x1C00 / 4 + i * 4 + 2]), u2f(g_reg[0x1C00 / 4 + i * 4 + 3])};
     if (!size) return r;

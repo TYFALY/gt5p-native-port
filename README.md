@@ -77,6 +77,7 @@ Everything here was recorded in the port, not on a PS3. Click a large photo to s
 - **Clear-coat car paint:** bodywork gets a glossy lacquer layer, and metallic colours get fine flakes up close. `carpaint=0` brings back the PS3 paint.
 - **Lens flare.** The lens flares when you face the sun (`flare`).
 - **Smoke and dust with depth.** Clouds behind the cars catch the sun, cast shade on themselves and fade softly where they touch the road (`smoke`).
+- **Real 3D grass along the track.** Thousands of blades and wild flowers on the verges, lit to match the lawn behind them, with a smooth fade in the distance.
 - **Contact shade.** Soft shade where things meet: under the cars, along kerbs, in the corners of buildings (`ssao`).
 - **No more late textures.** After your first race on a track, the game knows its big textures and loads them while the loading screen is still up, even from a slow hard disk.
 - **Motion blur** on NVIDIA RTX cards: the road streaks past at speed while the gauges and your own car stay sharp. `motionblur=0` turns it off.

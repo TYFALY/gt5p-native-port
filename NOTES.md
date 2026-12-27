@@ -1086,3 +1086,18 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Suspension of the body: b.sag 6.2 cm road, 7 cm heavy, 3.2 cm racing cars; dampers soft in, hard out; grass and sand are uneven (b.bump); bent suspension, a flat tyre and a missing wheel pull to their side and drag; 0.4 s blend back to the game's own car.
 - The game's own springs (not changed) lean the test car 3.4 degrees at 1.0 g in corners.
 - A game that "ends by itself" with exit code 8F was killed by the `timeout` in front of the script that started it. Start the game in a script without `timeout`.
+
+## (bi) 2026-12-27: 3D grass beside the track, whole races on every track
+- The game draws its grass (GTCourse::RenderGrass, program 0FD7EC63) as ONE triangle list of up to about 18,000 vertices written straight into a command list. We kept the first 1024 and dropped the rest, so nearly all 3D grass was missing. rsx_soft.inc IMM_MAX = 6144 (a multiple of 12) and gcm.cpp imm_flush(): a full buffer of points, lines, triangles or quads is drawn and the list goes on.
+- gpu/grass.inc changes that program in three places: less difference between blade cards (half of them were nearly black on a bright lawn), blade edges cut at half a pixel, distance fade with scattered pixels (the 2x2 pattern of alpha-to-coverage gave rows of stripes).
+- Grass job block j = W(W(0101FB40) - 0x7FEC): +8 number of 16 KB blocks, +0xC command list, +0x6C ambient, +0x7C sun, +0xC4 fade distance, +0xC8 draw distance, +0x90 patches.
+- `gt5.py draws` also prints `vb` (address of the vertices). It needs a running picture: not while paused.
+- **tools/fullrace.py OUT [tracks]**: drives whole races by itself and writes one line per race and a sheet screenshots/OUT_track.jpg. GRASS=folder also saves pictures with 3D grass. Run it in the background, never under `timeout`.
+- Cars lie 0x1e7c apart in memory: car i = player + (i - player) * 0x1e7c.
+- First whole race at High Speed Ring: the field piled into one wreck on lap 2. Rivals now brake for and move aside from a stopped or slow car ahead (crash.inc yield, dodge). A hit throws a car upwards less the slower it was.
+- Whole races on all six tracks (--res=1, realistic driving, crashes for all; the driver of the test is slow): all finished, no crash of the game, no overwritten shader memory. Middle / slowest tenth fps: Suzuka 83/60, Fuji 88/62, London 93/73, Daytona 96/81, High Speed Ring 81/58, Eiger 89/70.
+- [CRASH2] was limited to 200 lines per GAME, so later races looked free of crashes and the test driver did not notice its own flat tyres. The limit (400) now counts per race.
+- check.py: only bad_view changed, and only the strip of grass (blessed).
+- With ssao/rtgi/dxr on (the player's settings) the blades and the lawn around them were nearly black: the shade passes took each blade for a solid thing. gpu/grassz.inc gives them the depth of the scene without the grass (copy before the first grass draw, copy after it, only pixels the grass covered go back). The grass is the last solid draw of the scene. All earlier grass pictures were made with --res=1 without these effects: **look at a change with the player's own settings too.**
+- Cost of the grass at 4K, paused scene: below 1 fps of about 45 (the readings differ by more than that from each other).
+- Run again after the log fix: London 243 s, 98/75 fps; Daytona 231 s, 91/71 fps; the test driver mends its own flat tyres now. userfps High Speed Ring start: mean 62, worst 5 s 45.

@@ -129,10 +129,10 @@ static void rt_apply(Surf& scene) {
             dev->CreateRenderTargetView(RT.t[i], NULL, &RT.rtv[i]); dev->CreateShaderResourceView(RT.t[i], NULL, &RT.srv[i]); }
         RT.w = w; RT.h = h;
     }
-    ctx->ClearState(); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(RT.vs, NULL, 0); ctx->PSSetConstantBuffers(0, 1, &RT.cb);
+    ID3D11ShaderResourceView* const zs = gz_view(z); ctx->ClearState(); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(RT.vs, NULL, 0); ctx->PSSetConstantBuffers(0, 1, &RT.cb);
     ID3D11SamplerState* sm[2] = {RT.pt, RT.ln}; ctx->PSSetSamplers(0, 2, sm);
     // targets: 0 raw normals+depth, 1 smoothed, 2 ambient, 3 ambient blurred, 4 reflection, 5 reflection blurred
-    ID3D11ShaderResourceView* in[5] = {z.zsrv, scene.srv, NULL, NULL, NULL};
+    ID3D11ShaderResourceView* in[5] = {zs, scene.srv, NULL, NULL, NULL};
     int nq = 0; bool timing = false;
     uint32_t rw = (w + 1) / 2, rh = (h * 2 + 2) / 3;
     auto pass = [&](ID3D11RenderTargetView* out, uint32_t ow, uint32_t oh, ID3D11PixelShader* ps, float step) {

@@ -198,7 +198,7 @@ static bool x_trace() {
 static bool dxr_apply(Surf& scene) {
     if (!x_on()) return false;
     if (X.dead || X.frame != g_frame || X.rt != &scene || !X.ds || !X.ds->used || !X.ds->zsrv || g_cam.frame != g_frame || X.nv < 300) return true;
-    X.dead = true; RT.frame = g_frame;   // one time per frame
+    ID3D11ShaderResourceView* const zs = gz_view(*X.ds); X.dead = true; RT.frame = g_frame;   // one time per frame
     uint32_t w = rnd(g_dispw * g_res) / 2, h = rnd(g_disph * g_res) / 2; if (h < 720) { w = g_dispw * 3 / 4; h = g_disph * 3 / 4; } else if (x_quality() == 1) { w = w * 3 / 4; h = h * 3 / 4; }
     { static int sc = -1; if (sc < 0) { const char* e = getenv("GT5P_DXRH"); sc = e ? atoi(e) : 0; } if (sc) { w = g_dispw * sc / g_disph; h = sc; } }
     X.menu = ((scene.sfmt >> 12) & 0xF) == 0; if (X.menu) memset(X.mir, 0, 16); else memcpy(X.mir, g_mirror, 16);   // menus have no mirror (their half-size first pass looks like one)
@@ -210,12 +210,12 @@ static bool dxr_apply(Surf& scene) {
     x_dev(); if (X_TUNED) view = X_TUNE[0];
     float c[16] = {g_cam.tx, g_cam.ty, g_cam.zo + g_cam.zs * g_cam.A, g_cam.zs * g_cam.B, 1.f / w, 1.f / h, RT.str, view, X.mir[0], X.mir[1], X.mir[2], X.mir[3]}; c[12] = X.menu ? X.shade * 0.45f : X.shade;   // indoor menu scenes (pit garage, showroom) are dark already: soft contact shadows only
     memcpy(c + 13, X.upn, 12); ctx->UpdateSubresource(X.cb, 0, NULL, c, 0, 0);
-    ID3D11ShaderResourceView* in[2] = {X.ds->zsrv, scene.srv}; ctx->PSSetShaderResources(0, 2, in); D3D11_VIEWPORT v = {0, 0, (float)w, (float)h, 0, 1}; ctx->RSSetViewports(1, &v); ctx->OMSetRenderTargets(2, X.r11, NULL); ctx->PSSetShader(X.pin, NULL, 0); ctx->Draw(3, 0);
+    ID3D11ShaderResourceView* in[2] = {zs, scene.srv}; ctx->PSSetShaderResources(0, 2, in); D3D11_VIEWPORT v = {0, 0, (float)w, (float)h, 0, 1}; ctx->RSSetViewports(1, &v); ctx->OMSetRenderTargets(2, X.r11, NULL); ctx->PSSetShader(X.pin, NULL, 0); ctx->Draw(3, 0);
     ctx->OMSetRenderTargets(0, NULL, NULL); if (tq) ctx->End(RT.q[1]);
     bool ok = x_trace(); if (ok && X.timing && !g_dbg) for (int i = 0; i < 7; i++) ok = x_trace();   // replay with GT5P_RTTIME: repeat, so that the timing log has something to show
     if (tq) ctx->End(RT.q[2]);
     if (!ok) { if (tq) ctx->End(RT.qd); return false; }
-    ID3D11ShaderResourceView* s[5] = {X.ds->zsrv, X.s11[X_CIN], X.s11[X_GOUT], X.s11[X_AO], X.s11[X_REF]}; float bf[4] = {1, 1, 1, 1}; if (view) { float black[4] = {}; ctx->ClearRenderTargetView(scene.rtv, black); }
+    ID3D11ShaderResourceView* s[5] = {zs, X.s11[X_CIN], X.s11[X_GOUT], X.s11[X_AO], X.s11[X_REF]}; float bf[4] = {1, 1, 1, 1}; if (view) { float black[4] = {}; ctx->ClearRenderTargetView(scene.rtv, black); }
     v.Width = (float)scene.w; v.Height = (float)scene.h; ctx->RSSetViewports(1, &v); ctx->OMSetBlendState(RT.bs, bf, 0xFFFFFFFF); ctx->PSSetShaderResources(0, 5, s); ctx->OMSetRenderTargets(1, &scene.rtv, NULL); ctx->PSSetShader(X.app, NULL, 0); ctx->Draw(3, 0); ctx->ClearState();
     if (tq) { ctx->End(RT.q[3]); ctx->End(RT.qd); D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT64 t[4] = {}; while (ctx->GetData(RT.qd, &dj, sizeof dj, 0) == S_FALSE) {} for (int i = 0; i < 4; i++) ctx->GetData(RT.q[i], &t[i], sizeof t[i], 0); double u = 1000.0 / dj.Frequency;
         logf_("[DXR] whole effect %.2f ms: copy in %.2f, ray tracing with waits %.2f, blend %.2f (scene %ux%u, traced %ux%u, quality %d)\n", (t[3] - t[0]) * u, (t[1] - t[0]) * u, (t[2] - t[1]) * u, (t[3] - t[2]) * u, scene.w, scene.h, w, h, X.qual); }

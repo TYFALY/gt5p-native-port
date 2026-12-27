@@ -410,6 +410,7 @@ static bool gpu_on() {
     return g_gpu == 1;
 }
 #include "rsx_soft.inc"
+static void imm_flush() { static uint32_t ix[IMM_MAX]; for (uint32_t i = 0; i < g_nimm; i++) ix[i] = i; g_imm_on = true; soft_draw(g_prim, ix, g_nimm); g_imm_on = false; g_nimm = 0; }
 static void dbg_attrs() {
             for (uint32_t vi = 0; vi < 6; vi++) { rt_print("\n[REPLAY] v"); rt_print_dec(vi); for (int i = 0; i < 16; i++) if (g_reg[0x1740 / 4 + i] & 0xF0) { V4 q = fetch_attr(i, vi * 17); rt_print(" a"); rt_print_dec(i); rt_print("=(");
                 float c4[4] = {q.x, q.y, q.z, q.w}; for (int k = 0; k < 4; k++) { int32_t m = (int32_t)(c4[k] * 1000.f); if (m < 0) { rt_print("-"); m = -m; } rt_print_dec((uint32_t)m); rt_print(k < 3 ? "," : ")"); } } }
@@ -447,7 +448,10 @@ static void rsx_method(uint32_t method, uint32_t arg) {
         if (g_dlog && ((method >= 0x1530 && method < 0x1540) || (method == 0x194C) || (method >= 0x1C30 && method < 0x1C40) || (method >= 0x1900 && method < 0x1940 && (method - 0x1900) / 4 == 3) || (method >= 0x1980 && method < 0x1A00 && (method - 0x1980) / 8 == 3) || method == 0x1E4C)) { static int nl = 0; if (nl++ < 400000) { rt_print("[A3W] "); rt_print_hex(method, 4); rt_print(" "); rt_print_hex(arg, 8); rt_print(g_in_begin ? " inbegin\n" : "\n"); } }
         // the write that completes attribute 0 emits an immediate-mode vertex
         bool emit = g_in_begin && (method == 0x1508 || method == 0x1884 || method == 0x1940 || method == 0x1900 || method == 0x1984 || method == 0x1E40 || method == 0x1C0C);
-        if (emit && g_nimm < 1024) __builtin_memcpy(g_imm[g_nimm++], &g_reg[0x1C00 / 4], 64 * 4);
+        if (emit) {
+            if (g_nimm == IMM_MAX && (g_prim == 1 || g_prim == 2 || g_prim == 5 || g_prim == 8)) imm_flush();   // lists can be drawn in parts
+            if (g_nimm < IMM_MAX) __builtin_memcpy(g_imm[g_nimm++], &g_reg[0x1C00 / 4], 64 * 4);
+        }
     }
     if (method >= 0x1800 && method < 0x1840) g_dmeth[(method - 0x1800) / 4]++;
     if (method == 0x0CA4 || method == 0x0A74 || method == 0x0A70 || method == 0x0A6C || method == 0x0CAC || method == 0x0CC0 || method == 0x0CC4 || method == 0x1830 || method == 0x183C || method == 0x0324 || method == 0x0CA8 || method == 0x1FEC) {
@@ -590,7 +594,7 @@ static void rsx_method(uint32_t method, uint32_t arg) {
                  if (lat && g_ndargs) bat_expand(); if (lat && g_nbat) { uint32_t last = g_bat[g_nbat - 1]; for (int i = 0; i < 16; i++) if ((g_reg[0x1740 / 4 + i] >> 4) & 0xF) {
                      V4 q = fetch_attr(i, last); __builtin_memcpy(&g_reg[0x1C00 / 4 + i * 4], &q, 16); } } }
                soft_flush(); if (g_nel) { soft_draw(g_prim, g_el, g_nel); g_nel = 0; }
-               if (g_nimm) { static uint32_t ix[1024]; for (uint32_t i = 0; i < g_nimm; i++) ix[i] = i; g_imm_on = true; soft_draw(g_prim, ix, g_nimm); g_imm_on = false;
+               if (g_nimm) { uint32_t nv = g_nimm; imm_flush(); g_nimm = nv;
                              { static int nl = 0; static uint32_t lf; if ((g_reg[0x8E4 / 4] & ~3u) == 0x0F8FFD40u && (nl < 6 || g_flips >= lf + 60) && nl < 400) { nl++; lf = g_flips; rt_print("[LUMV] flip "); rt_print_dec(g_flips); for (int a = 0; a < 16; a++) { float* v = (float*)&g_imm[0][a * 4]; if (v[0] != 0 || v[1] != 0 || v[2] != 0 || v[3] != 0) { rt_print(" a"); rt_print_dec(a); rt_print("="); for (int k = 0; k < 4; k++) { rt_print(" "); rt_print_dec((int)(v[k] * 1000)); } } } rt_print("\n"); } }
                              static int ni = 0; if (ni++ < 10) { rt_print("[IMM] draw prim "); rt_print_dec(g_prim); rt_print(" verts "); rt_print_dec(g_nimm); rt_print(" colA "); rt_print_hex(g_reg[0x210 / 4], 8); rt_print(" tex0 "); rt_print_hex(g_tex[0][0], 8); rt_print(" flip "); rt_print_dec(g_flips); rt_print("\n"); } g_nimm = 0; } } break;   // SET_BEGIN_END (end flushes immediate-mode elements)
     case 0x1800: if (g_nel + 2 <= EL_MAX) { g_el[g_nel++] = arg & 0xFFFF; g_el[g_nel++] = arg >> 16; } break;          // ARRAY_ELEMENT16 (two indices)

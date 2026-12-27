@@ -42,7 +42,7 @@ extern "C" __declspec(dllexport) void gpu_options(const char* o) { g_opts = o; }
 #include "../runtime/debug.h"
 static GtDbg* g_fx;      // the same block, always there: damage of the cars, crash and smoke settings (runtime/crash.inc)
 static GtDbg* g_dbg;                                    // debug menu / pipe (debug.inc); NULL = off
-struct DDraw { uint32_t zs[8]; float vz[2], cam[6];  uint32_t rt, w, h, z, fp, tris, mask, tex[16]; bool blend; };
+struct DDraw { uint32_t zs[8]; float vz[2], cam[6];  uint32_t rt, w, h, z, fp, tris, mask, tex[16], vb; bool blend; };
 #include <vector>
 static struct { uint32_t n, last, limit; int rec, lo = 1, hi = 0; uint32_t fp; std::vector<DDraw> log; } g_dbgr;   // draw counter of this / the last frame, skip rules, draw log
 static bool quiet() { static int q = -1; if (q < 0) q = strstr(opts(), "--play") != NULL; return q == 1; }   // --play: no debug output
@@ -746,6 +746,7 @@ static const char* HAZE_SRC = "float4 hznoise(Texture2D t, SamplerState sm, floa
 "  float v = (t.SampleLevel(sm, x, 0).g * a.x + t.SampleLevel(sm, float2(y.x, x.y), 0).g * b.x) * a.y + (t.SampleLevel(sm, float2(x.x, y.y), 0).g * a.x + t.SampleLevel(sm, y, 0).g * b.x) * b.y; return (0.5 + (v - 0.72) * 1.5).xxxx; }\n";
 #include "paint.inc"
 #include "smoke.inc"
+#include "grass.inc"
 static const char* DMG_SRC =
 #include "damage.hlsl"
 ;
@@ -805,7 +806,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
     }
     for (int i = 0; i < 128; i++) if (used[i]) s.f(" float4 r%d = 0;\n", i);
     bool resolve = g_resolve_src = has_floor(prog, np) || g_pskey == MENUCOPY_KEY;
-    s.f(" float4 cc0 = 0, cc1 = 0, a, b, c, r;\n");
+    s.f(" float4 cc0 = 0, cc1 = 0, a, b, c, r;\n%s", g_pskey == GRASS_KEY ? GRASS_TOP : "");
     static const char X[] = "xyzw";
     *texmask = 0;
     struct { uint32_t els, end; } blk[32]; int nb = 0; uint32_t slot_ = 0;
@@ -914,6 +915,7 @@ static ID3D11PixelShader* build_ps(const FPIns* prog, int np, uint32_t* texmask,
     }
     while (nb--) s.f(" }\n");
     if (g_pskey == SMOKE_KEY) s.f(" { float4 q = float4(r64.rgb, 0); if (smoke(IN.pos, f, dot(txc(0, T[0], SM[0], TZ[0], TC[0], TV[0], f[5].xyz, tscale[0], remap[0][0]).xyz, K[2].xyz), q, f[1].w)) r0 = r64 = q; }\n");
+    if (g_pskey == GRASS_KEY) s.f("%s", GRASS_END);
     s.f(" float4 o = saturate(out32 ? r0 : r64);\n%s if (srgb) o.rgb = float3(l2s(o.r), l2s(o.g), l2s(o.b));\n", !paint ? "" : g_dmgps ? " o.rgb = dm_paint(o.rgb); o.rgb = carpaint(o.rgb, f, IN.pos.xy);\n" : " o.rgb = carpaint(o.rgb, f, IN.pos.xy);\n");   // SHADER_PACKER (0x1FEC): sRGB output
     s.f(" if (afunc != 7) { bool p = afunc == 1 ? o.a < aref : afunc == 2 ? o.a == aref : afunc == 3 ? o.a <= aref : afunc == 4 ? o.a > aref : afunc == 5 ? o.a != aref : afunc == 6 ? o.a >= aref : afunc == 8 ? o.a * 4 >= (float)((uint(IN.pos.x) & 1) + (uint(IN.pos.y) & 1) * 2) + 0.5 : false; if (!p) discard; }\n");
     s.f(" return o;\n}\n");
@@ -1198,6 +1200,7 @@ static ID3D11SamplerState* sampler(uint32_t addr, uint32_t filter) {
 static uint64_t g_mirror_frame;
 static bool cube_face(uint32_t off, uint32_t cw) { if (cw != 256) return false; for (auto& c : g_cubes) if (c.srv && c.w == 256 && (c.fmt & 3) == 1 && c.stride && off >= c.off && off < c.off + 6 * c.stride && (off - c.off) % c.stride == 0) return true; return false; }
 static struct { float tx, ty, A, B, zo, zs; uint64_t frame; uint32_t at; } g_cam;   // depth buffer value = zoff + zscl * (A + B / viewz)
+#include "grassz.inc"
 #include "rtgi.inc"
 #include "dxr.inc"
 static bool dl_on();
@@ -1272,13 +1275,14 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     PSEntry* ps = get_ps(fp, nfp); if (!ps || !ps->ps || !g_drawvs || !g_drawvs->vs) return;
     if (g_dbg) {
         int k = (int)g_dbgr.n++; uint32_t key = (uint32_t)(ps->key ^ ps->key >> 32);
-        if (g_dbgr.rec == 1) { DDraw d; memset(&d, 0, sizeof d); d.rt = off; d.w = cw; d.h = ch; d.z = zbuf ? zoff : 0; d.fp = key; d.tris = ntris; d.mask = ps->texmask; d.blend = g_reg[0x310 / 4] & 1; { static const uint16_t q[8] = {0xA74, 0xA70, 0xA6C, 0x328, 0x330, 0x334, 0x338, 0x340}; for (int k = 0; k < 8; k++) d.zs[k] = g_reg[q[k] / 4]; memcpy(d.vz, &g_reg[0xA28 / 4], 4); memcpy(d.vz + 1, &g_reg[0xA38 / 4], 4); const float* K = (const float*)g_vconst; auto d3 = [K](int a, int b) { return K[a] * K[b] + K[a + 1] * K[b + 1] + K[a + 2] * K[b + 2]; }; float w = d3(12, 12); if (w > 1e-9f) { float A = d3(8, 12) / w; d.cam[0] = sqrtf(w); d.cam[1] = sqrtf(d3(0, 0) / w); d.cam[2] = sqrtf(d3(4, 4) / w); d.cam[3] = A; d.cam[4] = K[11] - A * K[15]; d.cam[5] = K[15]; } } for (int u = 0; u < 16; u++) d.tex[u] = g_tex[u][0]; g_dbgr.log.push_back(d); }
+        if (g_dbgr.rec == 1) { DDraw d; memset(&d, 0, sizeof d); d.rt = off; d.w = cw; d.h = ch; d.z = zbuf ? zoff : 0; d.fp = key; d.tris = ntris; d.mask = ps->texmask; d.blend = g_reg[0x310 / 4] & 1; d.vb = g_reg[0x1680 / 4]; { static const uint16_t q[8] = {0xA74, 0xA70, 0xA6C, 0x328, 0x330, 0x334, 0x338, 0x340}; for (int k = 0; k < 8; k++) d.zs[k] = g_reg[q[k] / 4]; memcpy(d.vz, &g_reg[0xA28 / 4], 4); memcpy(d.vz + 1, &g_reg[0xA38 / 4], 4); const float* K = (const float*)g_vconst; auto d3 = [K](int a, int b) { return K[a] * K[b] + K[a + 1] * K[b + 1] + K[a + 2] * K[b + 2]; }; float w = d3(12, 12); if (w > 1e-9f) { float A = d3(8, 12) / w; d.cam[0] = sqrtf(w); d.cam[1] = sqrtf(d3(0, 0) / w); d.cam[2] = sqrtf(d3(4, 4) / w); d.cam[3] = A; d.cam[4] = K[11] - A * K[15]; d.cam[5] = K[15]; } } for (int u = 0; u < 16; u++) d.tex[u] = g_tex[u][0]; g_dbgr.log.push_back(d); }
         if ((k >= g_dbgr.lo && k <= g_dbgr.hi) || (g_dbgr.fp && key == g_dbgr.fp) || (g_dbgr.limit && k >= (int)g_dbgr.limit)) return;
     }
     { static int on = -1; if (on < 0) on = getenv("GT5P_PASSLOG") != NULL; static uint32_t lo = 1, lp, cnt; if (on) {   // debug: one line per run of draws into the same target
         cnt++; uint32_t kfp = cw * ch > 200000 && ntris > 4 ? 0 : g_reg[0x8E4 / 4]; if (off != lo || kfp != lp) { char b[640]; int k = snprintf(b, sizeof b, "[PASS] draw %u rt %08x p%x fmt %x %ux%u (ax %g ay %g) z %08x tris %u fp %08x blend %u |", g_prof.draws, off, pitch, sfmt, cw, ch, ax, ay, zbuf ? zoff : 0, ntris, g_reg[0x8E4 / 4], g_reg[0x310 / 4] & 1);
             for (int u = 0; u < 16; u++) if (ps->texmask >> u & 1) k += snprintf(b + k, sizeof b - k, " u%d %s%08x f%02x %ux%u", u, (g_tex[u][1] & 3) == 1 ? "L" : "M", g_tex[u][0], (g_tex[u][1] >> 8) & 255, g_tex[u][6] >> 16, g_tex[u][6] & 0xFFFF);
             b[k++] = '\n'; DWORD w; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), b, k, &w, NULL); lo = off; lp = kfp; cnt = 0; } } }
+    if (off == 0x01980000) gz_draw(ds, (uint32_t)(ps->key ^ ps->key >> 32) == GRASS_KEY);
     int tag = -2;   // object number for DLSS
     if (((sfmt >> 12) & 0xF) == 3 && dl_on()) { dl_begin(ds, cw, ch); tag = dl_object(rt, ax, ay, ntris, nv, g_drawvs->key, ps->key); if (st && (g_reg[0x330 / 4] & 7) == 7) st = false; }
     g_lod = tag >= 0 ? dl_opt() : 0;

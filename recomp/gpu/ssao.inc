@@ -84,15 +84,15 @@ static void ssao_apply(Surf& scene) {   // scene: the colour target of the 3D sc
     const bool menu = ((scene.sfmt >> 12) & 0xF) == 0; const float str = SSAO.str * (menu ? 1.f : 1.6f);
     float c[16] = {g_cam.tx, g_cam.ty, g_cam.zo + g_cam.zs * g_cam.A, g_cam.zs * g_cam.B, 1.f / w, 1.f / h, SSAO.rad > 0 ? SSAO.rad : RT.str > 0 ? 0.9f : 1.4f, str, g_mirror[0], g_mirror[1], g_mirror[2], g_mirror[3], h / 9.f, (float)view};
     if (menu) memset(c + 8, 0, 16);
-    ctx->ClearState(); ctx->UpdateSubresource(SSAO.cb, 0, NULL, c, 0, 0);
+    ID3D11ShaderResourceView* const zs = gz_view(z); ctx->ClearState(); ctx->UpdateSubresource(SSAO.cb, 0, NULL, c, 0, 0);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(SSAO.vs, NULL, 0); ctx->PSSetConstantBuffers(0, 1, &SSAO.cb); ID3D11SamplerState* sm[2] = {SSAO.pt, SSAO.ln}; ctx->PSSetSamplers(0, 2, sm);
     auto pass = [&](ID3D11RenderTargetView* out, uint32_t ow, uint32_t oh, ID3D11PixelShader* ps, ID3D11ShaderResourceView* a, ID3D11ShaderResourceView* b, ID3D11ShaderResourceView* d, ID3D11ShaderResourceView* e) {
         ID3D11ShaderResourceView *n[4] = {}, *in[4] = {a, b, d, e}; ctx->PSSetShaderResources(0, 4, n); ID3D11RenderTargetView* o[2] = {out, SSAO.rtv[3]}; ctx->OMSetRenderTargets(ps == SSAO.lin ? 2 : 1, o, NULL); D3D11_VIEWPORT v = {0, 0, (float)ow, (float)oh, 0, 1}; ctx->RSSetViewports(1, &v);
         ctx->PSSetShaderResources(0, 4, in); ctx->PSSetShader(ps, NULL, 0); ctx->Draw(3, 0); };
-    pass(SSAO.rtv[0], w, h, SSAO.lin, z.zsrv, NULL, NULL, scene.srv);
+    pass(SSAO.rtv[0], w, h, SSAO.lin, zs, NULL, NULL, scene.srv);
     pass(SSAO.rtv[1], w, h, SSAO.ao, NULL, SSAO.srv[0], NULL, NULL);
     pass(SSAO.rtv[2], w, h, SSAO.blur, NULL, SSAO.srv[0], SSAO.srv[1], NULL);
     float bf[4] = {1, 1, 1, 1}; ctx->OMSetBlendState(SSAO.bs, bf, 0xFFFFFFFF); if (view) { float one[4] = {0.3f, 0.3f, 0.3f, 1}; ctx->ClearRenderTargetView(scene.rtv, one); }
-    pass(scene.rtv, scene.w, scene.h, SSAO.app, z.zsrv, SSAO.srv[0], SSAO.srv[2], SSAO.srv[3]);
+    pass(scene.rtv, scene.w, scene.h, SSAO.app, zs, SSAO.srv[0], SSAO.srv[2], SSAO.srv[3]);
     ctx->ClearState();
 }
