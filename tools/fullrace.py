@@ -48,7 +48,7 @@ class Pilot:
         for o, z in ((0x14, a[0]), (0x18, a[1]), (0x6d8, h), (0x6a0, -math.sin(h) * 12), (0x6a4, math.cos(h) * 12), (0x6cc, 0)): gt5.cmd('write %x %08x' % (st + o, struct.unpack('>I', struct.pack('>f', z))[0]))
         p.cur, p.at, p.u = i, k, 0
 def run(tr, out, limit=640):
-    spawn.race(tr); n0 = len(LOG()); t0 = time.time(); m = re.findall(r'\[PHYS\] car (\d+) at (\w{8})', LOG())[-1]; me = int(m[0]); car = int(m[1], 16); n = 16; pics = []; fps = []; fixes = back = 0; far = top = 0; f0 = None; keys = {}; tp = tf = tg = 0; still = None
+    spawn.race(tr); n0 = len(LOG()); t0 = time.time(); m = re.findall(r'\[PHYS\] car (\d+) at (\w{8})', LOG())[-1]; me = int(m[0]); car = int(m[1], 16); n = 16; pics = []; fps = []; back = 0; far = top = 0; f0 = None; keys = {}; tp = tf = tg = 0; still = None
     for i in range(16):   # how many cars: the slots are in one row
         a = car + (i - me) * 0x1e7c
         try: ok = 0x40000000 < W(a + 0xc) < 0x60000000 and W(a + 0x14) == W(car + 0x14)
@@ -63,21 +63,18 @@ def run(tr, out, limit=640):
         if a - tf > 0.5:
             tf = a; q = re.search(r'flips (\d+)', gt5.cmd('status')); q = (int(q.group(1)), a); f0 and fps.append((q[0] - f0[0]) / (q[1] - f0[1])); f0 = q; done = done + 1 if not jump.page().endswith('OnboardMeterRoot') else 0
             if done > 3: break
-            bad = re.findall(r'car %d (has a flat tyre|loses a wheel|blows a tyre|breaks down|has a broken radiator)' % me, LOG()[n0:])
-            if len(bad) > fixes: fixes = len(bad); gt5.cmd('knob 12 %d' % (700 + me))   # mend our own car: the race has to go on
-        if still and a - still > 4: back += 1; still = None; p.put_back(); gt5.cmd('knob 12 %d' % (700 + me))
+        if still and a - still > 4: back += 1; still = None; p.put_back()
         if a - tp > float(os.environ.get('EVERY', 6)):
             tp = a; f = '%s/_full.png' % D; gt5.shot(f, width=960); im = Image.open(f).convert('RGB').resize((480, 270)); ImageDraw.Draw(im).text((4, 256), '%d s  %d m/s  gone %d m' % (tp - t0, s[2], far), fill=(255, 255, 0)); pics.append(im)
             if os.environ.get('GRASS'):
                 m = re.search(r'fp 0FD7EC63 tris (\d+)', gt5.cmd('draws 0 4000'))   # gpu/grass.inc
                 if m: keys.append((len(pics) - 1, int(m.group(1)))); gt5.shot('%s/%s_grass%02d.png' % (os.environ['GRASS'], tr, len(pics) - 1))
         time.sleep(max(0, 0.04 - (time.time() - a)))
-    gt5.cmd('pad - 1'); L = LOG()[n0:]; ev = re.findall(r'\[CRASH2\] car (\d+) ([a-z ]+?) (?:m/s )?(\d+)', L); C = {}
-    for c, w, x in ev: C[w] = C.get(w, 0) + 1
+    gt5.cmd('pad - 1'); L = LOG()[n0:]
     fps.sort(); S = Image.new('RGB', (5 * 480, 270 * max(1, -(-len(pics) // 5))))
     for i, im in enumerate(pics): S.paste(im, (i % 5 * 480, i // 5 * 270))
     S.save('screenshots/%s_%s.jpg' % (out, tr), quality=88)
-    print('%-14s %s after %d s, %d cars, %.1f km, top %d m/s, fps middle %d slowest tenth %d, own car mended %d, put back %d, page %s' % (tr, 'finished' if done > 3 else 'NOT FINISHED', time.time() - t0, n, far / 1000, top, fps[len(fps) // 2], fps[len(fps) // 10], fixes, back, jump.page()), 'physics %s' % (re.findall(r'\[PHYS\] car \d+ at \w+ level (\d)', LOG()) or '?')[-1], C, 'FPOP %d CRASH %d' % (L.count('[FPOP]'), len(re.findall(r'\[CRASH\]', L))), flush=True)
+    print('%-14s %s after %d s, %d cars, %.1f km, top %d m/s, fps middle %d slowest tenth %d, put back %d, page %s' % (tr, 'finished' if done > 3 else 'NOT FINISHED', time.time() - t0, n, far / 1000, top, fps[len(fps) // 2], fps[len(fps) // 10], back, jump.page()), 'physics %s' % (re.findall(r'\[PHYS\] car \d+ at \w+ level (\d)', LOG()) or '?')[-1], 'FPOP %d CRASH %d' % (L.count('[FPOP]'), len(re.findall(r'\[CRASH\]', L))), flush=True)
     R = [i for i in range(n) if i != me]; print('   rivals: km %s; standing at the end %d of %d' % (' '.join('%.1f' % (g / 1000) for g in sorted((gone[i] for i in R), reverse=True)), sum(stood[i] > 5 for i in R), len(R)), flush=True)
     if keys: print('   3D grass in %d of %d pictures, up to %d triangles' % (len(keys), len(pics), max(k[1] for k in keys)), flush=True)
 if __name__ == '__main__':

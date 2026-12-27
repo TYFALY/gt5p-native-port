@@ -62,16 +62,14 @@ grep -q rt_race_step $f || sed -i 's|^PPU_FUNC(005A4BA8) {.*|&\n  { extern int64
 # 0061E498 builds a race car: driver aids and physics mode (runtime/physics.inc, --physics)
 f=$(grep -l '^PPU_FUNC(0061E498)' gen/*.cpp)
 grep -q rt_car_setup $f || sed -i 's|^PPU_FUNC(0061E498) {.*|&\n  { extern void rt_car_setup(uint8_t*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); rt_car_setup(m, (uint32_t)c.r[3], (uint32_t)c.r[4], (uint32_t)c.r[5], (uint32_t)c.r[7], (uint32_t)c.r[8]); }|' $f
-# crashes and smoke (runtime/crash.inc, --crashes, --smoke)
+# driving and smoke (runtime/drive.inc, --physics; runtime/smoke.inc, --smoke)
 hook() { f=$(grep -l "^PPU_FUNC($1)" gen/*.cpp); grep -q "$2" $f || sed -i "s|^PPU_FUNC($1) {.*|&\n  { $3 }|" $f; }
-hook 0060B210 rt_crash_step 'extern void rt_crash_step(PPUContext\&, uint8_t*, uint32_t); rt_crash_step(c, m, (uint32_t)c.r[3]);'
+hook 0060B210 rt_drive_step 'extern void rt_drive_step(PPUContext\&, uint8_t*, uint32_t); rt_drive_step(c, m, (uint32_t)c.r[3]);'
 hook 00606678 rt_drive_ai 'extern void rt_drive_ai(uint8_t*, uint32_t, uint32_t, uint32_t); rt_drive_ai(m, (uint32_t)c.r[3], (uint32_t)c.r[4], (uint32_t)c.r[5]);'
 hook 0062AB28 rt_drive_squeal 'extern void rt_drive_squeal(uint8_t*, uint32_t, uint32_t); rt_drive_squeal(m, (uint32_t)c.r[3], (uint32_t)c.r[4]);'
 hook 004E2D70 rt_drive_cam 'extern bool rt_drive_cam(PPUContext\&, uint8_t*); if (rt_drive_cam(c, m)) return;'
-hook 006162E0 rt_crash_input 'extern void rt_crash_input(uint8_t*, uint32_t); rt_crash_input(m, (uint32_t)c.r[3]);'
-hook 0060F530 rt_crash_grip 'extern void rt_crash_grip(uint8_t*, uint32_t); rt_crash_grip(m, (uint32_t)c.r[3]);'
-hook 0053C100 rt_crash_look 'extern bool rt_crash_look(PPUContext\&, uint8_t*); if (rt_crash_look(c, m)) return;'
-hook 00566188 rt_crash_driver 'extern bool rt_crash_driver(PPUContext\&, uint8_t*); if (rt_crash_driver(c, m)) return;'
+hook 006162E0 rt_drive_input 'extern void rt_drive_input(uint8_t*, uint32_t); rt_drive_input(m, (uint32_t)c.r[3]);'
+hook 0060F530 rt_drive_grip 'extern void rt_drive_grip(uint8_t*, uint32_t); rt_drive_grip(m, (uint32_t)c.r[3]);'
 hook 00630928 rt_smoke_draw 'extern void rt_smoke_draw(PPUContext\&, uint8_t*); rt_smoke_draw(c, m);'
 hook 0062F040 rt_smoke_puff 'extern bool rt_smoke_puff(PPUContext\&, uint8_t*); if (rt_smoke_puff(c, m)) return;'
 # The game code that is really built is gen/ after a second pass that keeps the guest registers in local variables (ppulocal.py -> genl/, NOTES aq); only changed files are

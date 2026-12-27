@@ -112,8 +112,11 @@ def race1(track='highspeedring', car=None, start=True):
             elif jump.page().endswith('QuickArcadeRoot'): time.sleep(1.5); gt5.press('cross', 5, 0.05); until('OnboardMeterRoot', 4)   # the grid list, Start is selected; left alone for some seconds the page hides its menu and the next press only brings it back
             else: time.sleep(0.3)
     return t
+def forget():   # a race throws the menu pages away: using the remembered car view page afterwards jumps into freed memory and ends the game
+    SHOW.clear(); os.path.exists(D + '/showroom.txt') and os.remove(D + '/showroom.txt')
 def leave():
     """From a running race back to Track Select: pause menu > X, then the race page > X (Cross on the page's first button would start the race again)."""
+    forget()
     for i in range(5):   # Start does nothing during the countdown: try again
         if not jump.page().endswith('OnboardMeterRoot'): break
         gt5.press('start', 5, 1.2); gt5.press('right', 5, 0.5); gt5.press('right', 5, 0.5); gt5.press('cross', 5, 0.1); until('QuickArcadeRoot', 7)

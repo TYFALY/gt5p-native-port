@@ -34,6 +34,7 @@ __declspec(dllimport) int __stdcall PatBlt(HW, int, int, int, int, unsigned);
 __declspec(dllimport) int __stdcall ShowCursor(int);
 __declspec(dllimport) HANDLE __stdcall LoadLibraryA(const char*);
 __declspec(dllimport) void* __stdcall GetProcAddress(HANDLE, const char*);
+__declspec(dllimport) HW __stdcall GetForegroundWindow();
 }
 extern "C" __declspec(dllimport) unsigned long long __stdcall GetTickCount64();
 extern uint8_t* g_mem;
@@ -105,6 +106,7 @@ static DWORD WINAPI window_thread(void*) {
     vsync_prop(win);
     HANDLE dwm = LoadLibraryA("dwmapi.dll"); auto dwm_flush = dwm ? (long (__stdcall*)())GetProcAddress(dwm, "DwmFlush") : nullptr;
     uint32_t* px = (uint32_t*)VirtualAlloc(nullptr, 1920 * 1080 * 4, 0x3000, 4);
+    HANDLE k32 = LoadLibraryA("kernel32.dll"); auto stay_awake = k32 ? (unsigned (__stdcall*)(unsigned))GetProcAddress(k32, "SetThreadExecutionState") : nullptr; unsigned long long awake = 0;
     uint32_t seen = 0, fps10 = 0, fseq = 0; unsigned long long ft = GetTickCount64();
     MSG_ msg;
     for (;;) {
@@ -112,6 +114,8 @@ static DWORD WINAPI window_thread(void*) {
         uint32_t seq = g_win_seq;
         { unsigned long long now = GetTickCount64();
           if (now - ft >= 1000) { fps10 = (uint32_t)((seq - fseq) * 10000ull / (now - ft)); fseq = seq; ft = now;
+            // Windows does not count a controller as somebody being there and turned the screen off in the middle of a race: say so while the game is the window in front
+            if (stay_awake && now - awake > 20000 && GetForegroundWindow() == win) { awake = now; stay_awake(3); }   // ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED: restarts both clocks once
             static int nl = 0; if (nl++ < 3600) { char b[24] = "[FPS] "; int k = 6, v = fps10 / 10; char d[8]; int m = 0;
                 do { d[m++] = '0' + v % 10; v /= 10; } while (v && m < 8);
                 while (m) b[k++] = d[--m];

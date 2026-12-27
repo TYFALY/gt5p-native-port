@@ -57,10 +57,11 @@ Legend: [ ] open, [x] done, [B] blocked (reason underneath)
 - [ ] 39. maxfps: test Fuji, Eiger, replays and 15-minute runs; settle whether the rivals drive differently above 60 (NOTES bd).
 - [ ] 40. Dips just before the player gets control (Suzuka 20-46 fps, NOTES bd).
 - [ ] 41. Run the corrected tools/glitch.py on all six tracks; look at the cockpit side windows.
-- [ ] 36. A car or track effect seen for the first time is missing until its shader is built (a Ford GT without bodywork for a few seconds at Daytona). Ship or prebuild a fuller shader list.
+- [x] 36. A car or track effect seen for the first time is missing until its shader is built (a Ford GT without bodywork for a few seconds at Daytona). Ship or prebuild a fuller shader list.
 - [ ] 35. Daytona: about half of the big textures still come late in the first seconds (NOTES aw).
 - [ ] 37. Small dark dashes on the sunlit roof and windscreen edge in the pit garage side view (Evo X), seen live only: compare live with the PS3 settings first (NOTES bb).
-- [x] 44. Crashes, damage, smoke with depth, contact shade (NOTES bf).
+- [x] 44. Smoke with depth, contact shade (NOTES bf). Crashes and damage were removed again on the user's wish (NOTES bl).
 - [x] 45. crashes with the rigid body (NOTES bg): whole races on every track. The test game that once ended without a record was most likely killed by `timeout` (NOTES bh).
 - [ ] 46. The floor of a car lying on its side is pure black (the console never showed it): find its program and give it dark grey metal with some light (NOTES bi).
 - [ ] 47. Bonnet view while the own car rolls over: the camera stays level and sees the car body from below. Switch to the outside view or turn the camera with the car.
+- [ ] 48. The own car's shadow on the road is pure black in bumper view with the sun straight behind (Suzuka, second lap, about 1'54): other shadows on the same track keep the road texture (NOTES bl).

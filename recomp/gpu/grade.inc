@@ -4,9 +4,10 @@
 static struct { bool parsed, tried, ok; float str; uint64_t frame; ID3D11PixelShader *down, *app; ID3D11Buffer* cb; ID3D11Texture2D *copy, *small; ID3D11ShaderResourceView *csrv, *ssrv; ID3D11RenderTargetView* srtv; ID3D11SamplerState* tri; uint32_t w, h; } GR;
 static float grade_str() { if (!GR.parsed) { GR.parsed = true; const char* c = strstr(opts(), "--grade"); GR.str = !c ? 0.f : c[7] == '=' ? (float)atof(c + 8) : 1.f; if (!(GR.str >= 0 && GR.str <= 2)) GR.str = 1; } return GR.str; }
 static const char* GR_SRC = R"HLSL(
-#define LIFT 0.5
-#define DETAIL 0.12
-#define SHARP 0.10
+#define LIFT 0.65
+#define DEEP 1.3   // deep shade on a sunny road was 24 times darker than the sun next to it, real shade is 5-8 times darker
+#define DETAIL 0.0
+#define SHARP 0.0
 cbuffer C : register(b0) { float4 cam; float4 zp; float4 mir; float4 k; };   // cam = zoff + zscl * A, zscl * B, has depth, 1 = race (menus keep neutral greys) ; k.x = brighter shade ; zp = 1/w, 1/h of the scene, strength
 Texture2D<float4> S : register(t0); Texture2D<float4> B : register(t1); Texture2D<float> Z : register(t2); SamplerState ln : register(s0);
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
@@ -16,7 +17,7 @@ float4 ps_down(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target { flo
 // pixel itself, so nothing glows around a dark roof). Dark surroundings get up to 1.5 times the light, black stays black, bright places stay as they are; the fine differences on top of base get a little stronger.
 float local(float2 uv, float l, float s) { float a = 0, v = 0; [unroll] for (int k = 0; k < 2; k++) { float m = k ? 5 : 3.5; float2 o = exp2(m) * float2(1 / 960.0, 1 / 540.0) * 0.5; float4 q = 0;
     [unroll] for (int y = 0; y < 2; y++) [unroll] for (int x = 0; x < 2; x++) q += B.SampleLevel(ln, uv + o * float2(x * 2 - 1, y * 2 - 1), m); q *= 0.25; float mu = lum(q.rgb), va = max(q.a - mu * mu, 0), g = va / (va + 0.006); a += 0.5 * g; v += 0.5 * (1 - g) * mu; }
-  float base = max(a * l + v, 0.004), lift = 1 + LIFT * s * smoothstep(-0.01, 0.045, base) * (1 - smoothstep(0.14, 0.42, base)); return lift * pow(clamp(l / base, 0.4, 2.5), DETAIL * s); }
+  float base = max(a * l + v, 0.004), lift = 1 + s * (LIFT * smoothstep(-0.03, 0.02, base) * (1 - smoothstep(0.14, 0.42, base)) + DEEP * smoothstep(0.0, 0.03, base) * (1 - smoothstep(0.05, 0.17, base))); return lift * pow(clamp(l / base, 0.4, 2.5), DETAIL * s); }
 float3 soft(float2 uv, float m) { float2 o = exp2(m) * float2(1 / 960.0, 1 / 540.0) * 0.5; float3 c = 0;   // tent filter hides the blocks of the small levels
   [unroll] for (int y = 0; y < 2; y++) [unroll] for (int x = 0; x < 2; x++) c += B.SampleLevel(ln, uv + o * float2(x * 2 - 1, y * 2 - 1), m).rgb; return c * 0.25; }
 float3 glow(float3 c) { float l = max(c.r, max(c.g, c.b)); return c * saturate((l - 0.72) / 0.28) ; }
@@ -25,10 +26,10 @@ float4 ps_app(float4 sp : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
   if (k.x > 0) { float3 n0 = S.Load(int3(sp.xy, 0), int2(0, -1)).rgb, n1 = S.Load(int3(sp.xy, 0), int2(-1, 0)).rgb, n2 = S.Load(int3(sp.xy, 0), int2(1, 0)).rgb, n3 = S.Load(int3(sp.xy, 0), int2(0, 1)).rgb;   // crisper surfaces: less where the contrast is high already
     float3 lo = min(c, min(min(n0, n1), min(n2, n3))), hi = max(c, max(max(n0, n1), max(n2, n3))), am = sqrt(saturate(min(lo, 1 - hi) / max(hi, 1e-3))); float w = -am.g * SHARP * s * zp.w; c = clamp((c + w * (n0 + n1 + n2 + n3)) / (1 + 4 * w), lo - 0.02, hi + 0.02); c = max(c, 0);
     float g = local(uv, lum(c), s * k.x), mxc = max(c.r, max(c.g, c.b)); c *= min(g, max(1, 0.98 / max(mxc, 1e-3))); }
-  float3 b = glow(soft(uv, 1)) * 0.30 + glow(soft(uv, 3)) * 0.35 + glow(soft(uv, 4.5)) * 0.35; if (!inm) c = 1 - (1 - c) * (1 - saturate(b * 0.16 * s));
-  float l = lum(c), t = l * l * (3 - 2 * l), nl = lerp(l, t, 0.12 * s);   // a little contrast; the shades stay dark
+  float3 b = glow(soft(uv, 1)) * 0.30 + glow(soft(uv, 3)) * 0.35 + glow(soft(uv, 4.5)) * 0.35; if (!inm) c = 1 - (1 - c) * (1 - saturate(b * 0.10 * s));
+  float l = lum(c), t = l * l * (3 - 2 * l), nl = lerp(l, t, 0.03 * s);   // hardly any: more contrast here looked hard and artificial
   c *= nl / max(l, 1e-4); float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), sat = (mx - mn) / max(mx, 1e-3);
-  c = lerp(nl.xxx, c, 1 + 0.14 * s * (1 - sat)); c *= lerp(1, lerp(float3(0.975, 1.0, 1.03), float3(1.025, 1.0, 0.975), smoothstep(0.1, 0.8, nl)), s * cam.w);
+  c = lerp(nl.xxx, c, 1 + 0.06 * s * (1 - sat)); c *= lerp(1, lerp(float3(0.975, 1.0, 1.03), float3(1.025, 1.0, 0.975), smoothstep(0.1, 0.8, nl)), s * cam.w);
   float n = frac(52.9829189 * frac(dot(sp.xy, float2(0.06711056, 0.00583715)))) - 0.5;   // hides steps in the sky
   return float4(saturate(c + n / 255), 1); }
 )HLSL";

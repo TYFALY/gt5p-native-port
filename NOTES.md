@@ -1124,3 +1124,23 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - 75 s each, physics 1 + chaos: High Speed Ring, London, Eiger, Fuji, Daytona without a crash; at most 3 rivals standing at the end. London and Eiger start 12 cars, so fullrace.py lists 4 empty slots with 0.0 km. Physics 0 without chaos: nobody standing. Restart from the pause menu: car whole again. check.py: all same.
 - NOT done: full races on those five tracks with this build, a real steering wheel, fps with the release settings.
 - Corner-cut penalty: a car shoved onto the grass got one. Not any more for 5 s after a blow, nor with a blown tyre, lost wheel, spin or failed brakes (5 shoves: 0 penalties; steering onto the grass: 1). Changed after the track runs above.
+
+## (bl) Original driving again, chaos mode removed, screen kept on, lean shader list, trailer (2026-12-27)
+- User: the driving felt ruined, cars always crashed and flipped. Chaos mode (crash.inc, body.inc, damage.inc/.hlsl, hooks 0053C100 and 00566188) is deleted, `physics` is 0 by default. Levels 1 to 3 (drive.inc) remain as an option.
+  With 0 every hook of drive.inc returns at once and the other cars have the 20 % larger friction circle of the disc again.
+- "The display turns off": Windows switched the screen off after 3 minutes without mouse or keyboard; a gamepad does not count. window.cpp calls SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) every 20 s while the
+  game window is in front. Separate and NOT proven fixed: the Windows log has display driver errors (nvlddmkm 153) on 23, 25 and 26 December.
+- shadercache.pak had grown to 762 MB (16,294 pixel shaders, mostly of old versions). All of it was read into memory and handed to the driver at every start. Now: every track and every car once with the release settings into a new pack
+  (scratch script shlist.py; put the old pack next to it as shadercache.old). shadercache.old is only mapped and indexed in the background, whatever is used from it moves to the new pack.
+- The committed memory of the process (Task Manager "commit") is mostly buffers of the graphics driver that are never touched; the working set is what occupies RAM. blocks: guest memory 420 MB, renderer queue 192 MB (always all touched).
+- `knob 12 1` = shows the picture without gauges on screen (trailer, photos). ffmpeg `gfxcapture=hwnd=N` films the game window alone, also with --bg=1; `--wav` writes the sound.
+- The new shader list is 127 MB: six tracks (49 MB) and all 72 cars. A repeated London race built 0 MB of shaders.
+- Direct3D 12 is not worth it: in the London start with every option on the graphics card is 97-99 % busy and the game's main thread waits 83 % of the time. The picture options decide the speed, not the API.
+- `unresolved indirect call to 0101F2C0 from lr 000CADF4` after a race = our own tool: spawn.show() reused the car view page remembered before the race, which the race had freed. spawn.leave() now forgets it.
+- Music: the table at 402D6000 names the songs (GT5P_Race13 = 0074.sgb = "We Have Control", Alloy Mental), stream headers from 402D3860 every 0xA0 bytes (+38 volume, +0C/+40/+4C/+54 length). Writing another song's name and length there makes the menu play it; volume 0 mutes the music only. Songs are never committed.
+- Whole races with the original driving (tools/fullrace.py, own settings without speed guard): all six tracks finished clean, middle 72-79 fps, slowest tenth 52-60, nobody stuck.
+
+## (bm) 2026-12-27: "the graphics look bad" = our own processing was too strong
+- tools/rtlab.py style A/B on one frozen scene (user's own settings): turning single effects off showed that `grade` caused most of it. It raised fine detail (DETAIL), sharpened (SHARP) and added contrast, then DLSS sharpening 0.6 did it again: road like gravel, noisy grass, hard shadows. Ray tracing, contact shade and car paint were not the cause.
+- grade.inc now: no detail boost, no sharpening of its own, hardly any contrast curve, less extra colour and glow. New DEEP lift (1.3, with LIFT 0.65; looked at in London and at Eiger): shade on a sunny road was 10 of 255 next to 76 (24 times darker in linear light, real shade is 5-8 times).
+- Defaults: motionblur 2 -> 1, sharpen 0.6 -> 0.2 (also the user's ini and the launcher). A comparison script must wait until the old game has really closed, or it attaches to it.

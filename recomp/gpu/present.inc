@@ -390,7 +390,7 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
         ID3D11ShaderResourceView* s2[2] = {raw, raw0}; c->PSSetShaderResources(0, 2, s2); c->PSSetShaderResources(7, 1, &P.fvSrv); c->PSSetShaderResources(8, 4, extra); c->Draw(3, 0); P.mbOk[cur] = true;
     }
     ID3D11ShaderResourceView* show = P.mbOk[cur] ? P.mbS[cur] : raw;
-    if (split) { if (!P.mbOk[cur]) show = P.colorSrv[cur]; else { pass(P.compR, P.hud, sw, sh, 0, 0, (float)sw, (float)sh, false); c->PSSetShaderResources(0, 1, &show); c->PSSetShaderResources(8, 4, extra); c->PSSetConstantBuffers(2, 1, &P.mbcb); c->Draw(3, 0); show = P.compS; } }
+    if (split && !(g_dbg && g_dbg->knob[12] == 1)) { if (!P.mbOk[cur]) show = P.colorSrv[cur]; else { pass(P.compR, P.hud, sw, sh, 0, 0, (float)sw, (float)sh, false); c->PSSetShaderResources(0, 1, &show); c->PSSetShaderResources(8, 4, extra); c->PSSetConstantBuffers(2, 1, &P.mbcb); c->Draw(3, 0); show = P.compS; } }
     pass(P.rtC[slot], P.blit, P.scw, P.sch, vx, vy, vw, vh, true);
     { ID3D11ShaderResourceView* t0 = show; c->PSSetShaderResources(0, 1, &t0); c->Draw(3, 0); }
     if (g_nofps < 0) g_nofps = strstr(opts(), "--nofps") != NULL;

@@ -1,6 +1,6 @@
 R"HLSL(
 // Tyre smoke and dust as small volumes (--smoke). The game draws a puff as a flat picture that faces the camera; here every pixel of it looks through a ball of drifting noise, lit by the sun.
-// f[4].xy = 8 * number +- 1 (runtime/crash.inc rt_smoke_puff): x: puff 0..31 + 32 * radius in 1/8 m, y: 1 + age 0..63. tscale[12]: direction to the sun seen by the camera (right, up, forward), w = known.
+// f[4].xy = 8 * number +- 1 (runtime/smoke.inc rt_smoke_puff): x: puff 0..31 + 32 * radius in 1/8 m, y: 1 + age 0..63. tscale[12]: direction to the sun seen by the camera (right, up, forward), w = known.
 Texture3D<float> SMN : register(t70);
 float smn(float3 p) { return SMN.SampleLevel(SM[1], (frac(p) * 32 + 1) / 34, 0); }   // the sampler clamps: the picture has a border of one cell
 float smd(float3 q, float3 o, float t, float fr) { float l = length(q); float n = smn(q * fr + o) * 0.55 + smn(q * fr * 2.3 + o.yzx) * 0.3 + smn(q * fr * 5.1 + o.zxy) * 0.15; return saturate((1 - l) * (1.9 - 0.7 * t) + (n - 0.62) * (3.4 + 1.8 * t)) * smoothstep(1, 0.55, l); }

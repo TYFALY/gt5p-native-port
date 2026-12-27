@@ -14,13 +14,19 @@ static uint8_t* sp_read(HANDLE f, uint64_t* size) {
     LARGE_INTEGER sz; GetFileSizeEx(f, &sz); uint64_t n = sz.QuadPart, o = 0; uint8_t* d = (uint8_t*)malloc(n + 1);
     while (o < n) { DWORD g = 0, w = (DWORD)(n - o > (16u << 20) ? 16u << 20 : n - o); if (!ReadFile(f, d + o, w, &g, NULL) || !g) break; o += g; } *size = o; return d;
 }
+// shadercache.old is not read into memory: mapped, and its list made in the background. 760 MB of shaders for settings nobody uses any more cost that much memory and 3-7 s at every start.
+static DWORD WINAPI sp_old_open(void* a) {
+    char* p = (char*)a; strcpy(p + strlen(p) - 3, "old"); HANDLE g = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL); free(p); if (g == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER sz; GetFileSizeEx(g, &sz); HANDLE m = CreateFileMappingA(g, NULL, PAGE_READONLY, 0, 0, NULL); CloseHandle(g); if (!m) return 0; const uint8_t* d = (const uint8_t*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0); CloseHandle(m); if (!d) return 0;
+    SPMap* q = new SPMap(); sp_index(d, sz.QuadPart, *q); MemoryBarrier(); sp_old = q; logf_("[GPU] older shaders within reach: %u\n", (unsigned)q->size()); return 0;
+}
 static void sp_open() {
     if (SP.open) return; SP.open = true; InitializeCriticalSection(&SP.cs); SP.map = new std::unordered_map<uint64_t, std::pair<const uint8_t*, uint32_t>>();
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "shadercache.pak");
     SP.f = CreateFileA(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (SP.f == INVALID_HANDLE_VALUE) return;
     SP.data = sp_read(SP.f, &SP.size); uint64_t o = sp_index(SP.data, SP.size, *SP.map);
-    { char b[MAX_PATH]; strcpy(b, p); strcpy(b + strlen(b) - 3, "old"); HANDLE g = CreateFileA(b, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL); if (g != INVALID_HANDLE_VALUE) { uint64_t n; uint8_t* d = sp_read(g, &n); CloseHandle(g); sp_old = new SPMap(); sp_index(d, n, *sp_old); } }
+    { HANDLE t = CreateThread(NULL, 0, sp_old_open, _strdup(p), CREATE_SUSPENDED, NULL); if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); ResumeThread(t); CloseHandle(t); } }
     if (o < SP.size) { LARGE_INTEGER e; e.QuadPart = o; SetFilePointerEx(SP.f, e, NULL, FILE_BEGIN); SetEndOfFile(SP.f); }   // cut-off tail
     CloseHandle(SP.f); SP.f = CreateFileA(p, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);   // atomic appends: several copies of the game may share the file
     logf_("[GPU] shader cache: %u shaders, %u KB\n", (unsigned)SP.map->size(), (unsigned)(o >> 10));

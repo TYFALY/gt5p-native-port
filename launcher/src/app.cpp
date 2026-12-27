@@ -65,8 +65,7 @@ static const Opt OPTS[] = {
     {"upscale", L"Sharp scaling", L"Sharper fit to your window", ONOFF, "0"},
     {"shadowcmp", L"Sun shadows", L"Sunlit road and real shadows", ONOFF, "1"},
     {"maxfps", L"Race frame rate", L"Above 60 needs a faster screen", {{"60", L"60"}, {"1", L"Match screen"}, {"100", L"100"}, {"120", L"120"}, {"200", L"200"}}, "1"},
-    {"physics", L"Driving physics", L"Tyre heat, brake fade, human rivals", {{"0", L"Console"}, {"1", L"Realistic"}, {"2", L"No aids"}, {"3", L"No ABS"}}, "1"},
-    {"chaos", L"Chaos mode", L"Blowouts, flips, dents, lost wheels", ONOFF, "1"},
+    {"physics", L"Driving physics", L"Tyre heat, brake fade, human rivals", {{"0", L"Console"}, {"1", L"Realistic"}, {"2", L"No aids"}, {"3", L"No ABS"}}, "0"},
     {"fullscreen", L"Fullscreen", L"Alt+Enter switches in game", ONOFF, "0"},
     {"vsync", L"V-sync", L"No tearing", ONOFF, "1"},
     {"scale", L"Window size", L"When not fullscreen", {{"", L"Fit screen"}, {"1.0", L"720p"}, {"1.5", L"1080p"}, {"2", L"1440p"}}, ""},
@@ -83,7 +82,7 @@ static const Opt OPTS[] = {
     {"grade", L"Colour and glow", L"Richer colours and a soft glow", {{"0", L"Original"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"flare", L"Lens flare", L"While you look at the sun", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"motionblur", L"Motion blur", L"Speed streaks, sharp gauges", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
-    {"sharpen", L"Sharpening", L"Crisper picture after DLSS", {{"0", L"Off"}, {"0.6", L"Normal"}, {"1", L"Strong"}}, "0.6"},
+    {"sharpen", L"Sharpening", L"Crisper picture after DLSS", {{"0", L"Off"}, {"0.2", L"Normal"}, {"0.6", L"Strong"}}, "0.2"},
     {"dof", L"Background blur", L"In replays, like a TV camera", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"dlss", L"NVIDIA DLSS", L"RTX cards; needs files, see README", {{"0", L"Off"}, {"1", L"DLAA (best)"}, {"2", L"Quality"}, {"3", L"Balanced"}, {"4", L"Performance"}}, "0"},
     {"reflex", L"NVIDIA Reflex", L"Quicker controls, same files", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Boost"}}, "0"},
@@ -95,7 +94,7 @@ static const wchar_t* PRESET_NAME[] = {L"Low", L"Medium", L"High", L"Ultra"};
 static const std::vector<const char*> SECTION_KEYS[3] = {
     {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "speedguard", "texup"},
     {"rtgi", "ssao", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texpack", "grade", "flare", "motionblur", "dof"},
-    {"physics", "chaos", "smoke", "padicons", "reflex", "fps"}};
+    {"physics", "smoke", "padicons", "reflex", "fps"}};
 static int opt_index(const char* key) { for (int i = 0; i < NOPT; i++) if (!strcmp(OPTS[i].key, key)) return i; return -1; }
 static const char* PRESET[4][NPRESET_KEYS] = {
     {"1", "1", "2", "0", "0", "1", "0", "1"},
