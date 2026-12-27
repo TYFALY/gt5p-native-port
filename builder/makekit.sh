@@ -14,7 +14,7 @@ printf '%s\n' boot runtime gcm fs kernel spurs spu savedata pad audio window hle
 [ "$(ls "$K/recomp/lib" | wc -l)" = 15 ]
 for l in kernel32 user32 gdi32; do cp build/$l.lib "$K/recomp/lib/"; done
 # compiler and linker, with only the headers the game code includes
-cp builder/LLVM-LICENSE.txt "$K/clang/LICENSE.txt"; cp "$LL/bin/clang++.exe" "$LL/bin/lld-link.exe" "$K/clang/bin/"; V=$(ls "$LL/lib/clang")
+cp ../builder/LLVM-LICENSE.txt "$K/clang/LICENSE.txt"; cp "$LL/bin/clang++.exe" "$LL/bin/lld-link.exe" "$K/clang/bin/"; V=$(ls "$LL/lib/clang")
 printf '#include "ppu.h"\n#include "spu.h"\n#include "runtime.h"\n#include <immintrin.h>\n#include <stddef.h>\n' > "$K/h.cpp"
 for m in v3 v4; do "$CXX" -std=c++20 -ffreestanding -march=x86-64-$m -Iruntime -H -fsyntax-only -w "$K/h.cpp" 2>&1; done | tr -d '\r' | tr '\\' '/' | tr -s '/' | sed -n 's|.*/lib/clang/[0-9]*/include/||p' | sort -u > "$K/h.txt"
 (cd "$LL/lib/clang/$V/include" && tar cf - -T "$K/h.txt") | (mkdir -p "$K/clang/lib/clang/$V/include" && tar xf - -C "$K/clang/lib/clang/$V/include"); rm "$K/h.cpp" "$K/h.txt"
