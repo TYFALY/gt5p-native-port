@@ -1159,3 +1159,6 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
   The key light is in guest memory: direction 406F4430, diffuse 406F4440, specular 406F4450 (4 floats each); a direct write sticks,
   the scene console is too slow to animate it. Light from +x shows only the outline, swinging to -x lights the car.
 - Filming and editing scripts are local (trailer/scripts, not in the repository, like the trailer itself: game content and music).
+- The game's recorded effects can be read from the memory of a running game: banks start with `SGXD` (name offset, header size, data size, then chunks
+  RGND/SEQD/WAVE/NAME); a WAVE entry is 56 bytes: codec 3 = PS ADPCM, rate at +12, samples +32, size +44, offset +48. gt5prace = 52 race effects, gt5pshop, crowds.
+- Long edits: Detent's straight cut drifted by up to 9 frames over 41 clips; joining on frames counted from the start of the song removes it.
