@@ -1101,3 +1101,8 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - With ssao/rtgi/dxr on (the player's settings) the blades and the lawn around them were nearly black: the shade passes took each blade for a solid thing. gpu/grassz.inc gives them the depth of the scene without the grass (copy before the first grass draw, copy after it, only pixels the grass covered go back). The grass is the last solid draw of the scene. All earlier grass pictures were made with --res=1 without these effects: **look at a change with the player's own settings too.**
 - Cost of the grass at 4K, paused scene: below 1 fps of about 45 (the readings differ by more than that from each other).
 - Run again after the log fix: London 243 s, 98/75 fps; Daytona 231 s, 91/71 fps; the test driver mends its own flat tyres now. userfps High Speed Ring start: mean 62, worst 5 s 45.
+
+## (bj) 2026-12-27: Chaos mode, one switch
+- `chaos=0|1` replaces `crashes=0..2` (ini, `--chaos` / `--nochaos`, F1 menu, launcher "Chaos mode"). On = everything, also failures of the player's own car (the old 2). `g_dbg.crash` is 0 or 1 now.
+- Old settings files keep working: without a `chaos` line the game (gcm.cpp chaos_opt), F8 (d_save) and the launcher (Ini::parse) read `crashes` and write it back as `chaos`.
+- Switched off during a race it makes every car whole (crash.inc, first line of rt_crash_step); before, the dents stayed on the cars.

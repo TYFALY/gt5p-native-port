@@ -1,4 +1,4 @@
-// Dents and scratches (--crashes). runtime/crash.inc keeps the damage of every race car (g_fx->cars) and where the cars are in the last views (g_fx->view); a draw belongs to the car
+// Dents and scratches (--chaos). runtime/crash.inc keeps the damage of every race car (g_fx->cars) and where the cars are in the last views (g_fx->view); a draw belongs to the car
 // nearest to the origin of its matrix. The body is bent in the vertex program (all its parts share one place on the car, metres: x right, y up, -z front), creases and scratches come
 // on top in the paint (damage2.hlsl). Included by gpu.cpp before the draw function; the shader text (damage.hlsl) is part of both programs; register b3 is empty for everything without damage.
 static ID3D11Buffer* g_dmgcb; static uint32_t g_dmg_n; static bool dmg_any() { return g_fx && g_fx->crash; }

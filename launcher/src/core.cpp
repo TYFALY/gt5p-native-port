@@ -388,9 +388,11 @@ bool build_image(const Disc& disc, const wstring& out, const Progress& progress,
 
 // ---- gt5p.ini ----------------------------------------------------------------------------
 static string trim(const string& s) { size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r"); return a == string::npos ? "" : s.substr(a, b - a + 1); }
+static bool line_key(const string& l, string& k, string& v);
 void Ini::parse(const string& t) {
     lines.clear(); size_t a = 0;
     while (a < t.size()) { size_t e = t.find('\n', a); if (e == string::npos) e = t.size(); string l = t.substr(a, e - a); if (!l.empty() && l.back() == '\r') l.pop_back(); lines.push_back(l); a = e + 1; }
+    if (get("chaos").empty()) { string k, v; for (auto& l : lines) if (line_key(l, k, v) && k == "crashes") l = v == "0" ? "chaos=0" : "chaos=1"; }   // the name and the three steps of older versions
 }
 bool Ini::load(const wstring& file) {
     File f(file); if (!f.ok() || f.size > (1u << 20)) return false;

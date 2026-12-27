@@ -1,5 +1,5 @@
-// Crashes and smoke of races. --crashes=N (ini crashes=N): 0 as on the console, 1 dents, scratches, roll-overs, lost wheels, and now and then a computer car that blows a tyre, spins or
-// breaks down with smoke, 2 the player's car can lose wheels too. --smoke=1: the game's tyre smoke and dust as volumes (the renderer draws them, gpu/smoke.hlsl).
+// Crashes and smoke of races. --chaos (ini chaos=1), one switch for all of it: dents, scratches, roll-overs, lost wheels, and now and then a car (also the player's) that blows a tyre, spins or
+// breaks down with smoke. Off = as on the console; switched off during a race it makes every car whole again. --smoke=1: the game's tyre smoke and dust as volumes (the renderer draws them, gpu/smoke.hlsl).
 // Hooks (build.sh): rt_crash_step before each step of the race world (0060B210), rt_crash_input after a car's driver was asked (006162E0), rt_crash_grip before the tyre forces (0060F530),
 // rt_crash_look after the game copied a car's place for drawing (0053C100), rt_smoke_draw before the smoke of one view is drawn (00630928), rt_smoke_puff around one puff (0062F040).
 // Physics axes: x, y on the ground, z up. Drawing axes: x, z up, -y; the front of a car is -z there.
@@ -35,14 +35,15 @@ static float c_low(float a, float b) { return a < b ? a : b; }
 static void c_dent(int i, int z, float a) { auto& d = g_dbg.cars[i]; float& x = d.dent[z & 7]; x += a; if (x > 1) x = 1; }
 static float g_dir_t = 12; static uint32_t g_dir_n;   // the next failure of a computer car: seconds of racing left
 void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
-    if (!g_dbg.crash) return; g_cstep++; const float dt = g_cdt = 1.0f / (float)g_race_hz; PPUContext c = c0; const int n = (int)ld32(m, world + 8); uint32_t t = g_dbg.knob[12]; if (t) g_dbg.knob[12] = 0;
+    static bool was; if (!g_dbg.crash) { if (was) { was = false; for (int i = 0; i < 32; i++) if (g_cc[i].car) { c_repair(g_cc[i], i); g_cc[i].car = 0; } g_dir_t = 12; g_dbg.knob[12] = 0; rt_print("[CRASH2] chaos off\n"); } return; } was = true;
+    g_cstep++; const float dt = g_cdt = 1.0f / (float)g_race_hz; PPUContext c = c0; const int n = (int)ld32(m, world + 8); uint32_t t = g_dbg.knob[12]; if (t) g_dbg.knob[12] = 0;
     { static bool sd; if (!sd) { sd = true; int64_t q; QueryPerformanceCounter(&q); g_crng ^= (uint32_t)q * 2654435761u; if (!g_crng) g_crng = 1; } }
     int me = -1, near_[8], nn = 0, any[32], na = 0; float mp[3] = {0, 0, 0}, mh = 0;
     for (int i = 0; i < n && i < 32; i++) { CrashCar& k = g_cc[i]; if (k.car && g_cstep - k.seen <= 2 && k.hp && !k.gone) { me = i; for (int a = 0; a < 3; a++) mp[a] = k.p[a]; mh = k.hdg; break; } }
     for (int i = 0; i < n && i < 32; i++) {
         c.r[3] = world; c.r[4] = i; f_0060A358(c, m); if (!ld32(m, (uint32_t)c.r[3] + 8)) continue; c.r[3] = world; c.r[4] = i; f_0060A438(c, m); const uint32_t car = (uint32_t)c.r[3], st = ld32(m, car + 0xC); CrashCar& k = g_cc[i];
         float v[3], p[3], ip[3]; for (int a = 0; a < 3; a++) { v[a] = (float)ldf32(m, st + 0x6A0 + a * 4); p[a] = (float)ldf32(m, st + 0x14 + a * 4); ip[a] = p[a] - k.p[a]; }
-        const bool ai = (uint8_t)(ld8(m, st + 3) - 1) < 2, player = !ai; const bool fails = ai || g_dbg.crash > 1;
+        const bool ai = (uint8_t)(ld8(m, st + 3) - 1) < 2, player = !ai;
         if (k.car != car || g_cstep - k.seen > 2 || c_len(ip) > c_len(v) * dt * 3 + 3) { bool keep = k.car == car && g_cstep - k.seen <= 2; if (!keep) { k.car = car; c_repair(k, i); } k.b.on = false; k.age = keep ? 1.f : 0.f; k.imp = 0; for (int a = 0; a < 3; a++) k.v[a] = v[a]; }
         k.seen = g_cstep; k.age += dt; k.hp = player; if (k.cool > 0) k.cool -= dt; k.hdg = (float)ldf32(m, st + 0x6D8); float wz = (float)ldf32(m, st + 0x6CC); const float sp = c_len(v), s = c_sin(k.hdg), co = c_cos(k.hdg), slide = v[0] * co + v[1] * s; if (sp > 12) k.run += dt;
         Ground g; for (int a = 0; a < 3; a++) { g.p[a] = (float)ldf32(m, st + 0x44 + a * 4); g.n[a] = (float)ldf32(m, st + 0x68 + a * 4); } if (!(g.n[2] > 0.5f)) { g.n[0] = g.n[1] = 0; g.n[2] = 1; } int soft = 0; for (int w = 0; w < 4; w++) soft += ld8(m, st + 0x74 + w * 0x114 + 0xE9) != 0; g.soft = soft >= 2;
@@ -82,7 +83,7 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
         }
         const bool fine = !k.dead && !k.blown && !k.lost && k.spin <= 0 && !k.nobrake && !b.on;
         if (ai && fine && k.run > 5 && sp > 16) { any[na++] = i; if (me >= 0 && nn < 8) { const float dx = p[0] - mp[0], dy = p[1] - mp[1], f = -dx * c_sin(mh) + dy * c_cos(mh); if (f > 12 && f < 190 && dx * dx + dy * dy < 200 * 200) near_[nn++] = i; } }
-        if (player && fails && fine && k.run > 20 && sp > 18 && c_rnd() < dt / 700.f) t = (c_rnd() < 0.6f ? 200 : 300) + i;
+        if (player && fine && k.run > 20 && sp > 18 && c_rnd() < dt / 700.f) t = (c_rnd() < 0.6f ? 200 : 300) + i;
         if (t && (int)(t % 100) == i) { uint32_t kd = t / 100; c_log(kd == 1 ? "spins" : kd == 2 ? "blows a tyre" : kd == 3 ? "breaks down" : kd == 4 ? "is struck in the side" : kd == 5 ? "loses a wheel" : kd == 8 ? "has no brakes" : "is hit", i, sp);
             if (kd == 1) { k.spin = 1.3f; k.spins = c_rnd() < 0.5f ? -1.f : 1.f; } if (kd == 2) { k.blown = 1 + (int)(c_rnd() * 3.99f); k.burst = 1.2f; } if (kd == 3) k.dead = 0.001f; if (kd == 8) k.nobrake = 0.001f;
             if (kd == 4) { const float q = c_rnd() < 0.5f ? 9.f : -9.f; stf32(m, st + 0x6A0, v[0] + co * q); stf32(m, st + 0x6A4, v[1] + s * q); if (b.on) b.climb = 0.26f; }   // 9 m/s sideways, as from another car; the rest is up to the body

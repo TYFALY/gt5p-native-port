@@ -119,8 +119,12 @@ static uint32_t race_hz_want() {
 }
 #include "physics.inc"
 #include "crash.inc"
+static uint32_t chaos_opt() {   // --chaos / --nochaos (ini chaos=1 / 0), whichever comes first; a settings file from before the switch has crashes=0..2 instead
+    for (const char* p = rt_cmdline(); *p; p++) { const char* k = "--chaos"; int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) return p[i] != '=' || p[i + 1] != '0'; k = "--nochaos"; i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) return 0; }
+    return cmdline_opt("--crashes") != 0;
+}
 static void race_rate(uint8_t* m, uint32_t hz) {
-    static bool once = false; if (!once) { once = true; g_dbg.crash = cmdline_opt("--crashes"); g_dbg.smoke = cmdline_opt("--smoke"); float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
+    static bool once = false; if (!once) { once = true; g_dbg.crash = chaos_opt(); g_dbg.smoke = cmdline_opt("--smoke"); float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
     if (hz == g_race_hz) return;
     float dt = 1.0f / (float)hz, dv = 1001.0f / 1000.0f / (float)hz; uint32_t a, b; __builtin_memcpy(&a, &dt, 4); __builtin_memcpy(&b, &dv, 4);
     for (uint32_t ea : RACE_DT) st32(m, ea, a);

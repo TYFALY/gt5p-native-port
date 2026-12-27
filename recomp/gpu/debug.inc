@@ -34,7 +34,7 @@ static const DOpt D_OPT[] = {
     {"carpaint", "Clear-coat car paint", 0, 2, 0.25, [] { return (double)paint_str(); }, [](double v) { g_paint = (float)v; }},
     {"grade", "Colour and glow", 0, 2, 0.25, [] { return (double)grade_str(); }, [](double v) { GR.parsed = true; GR.str = (float)v; }},
     {"physics", "Realistic driving (2 = no aids, next race)", 0, 2, 1, [] { return phys_opt(); }, [](double v) { g_dbg->knob[11] = (uint32_t)v + 1; }},
-    {"crashes", "Crashes and breakdowns (2 = your car too)", 0, 2, 1, [] { return (double)g_dbg->crash; }, [](double v) { g_dbg->crash = (uint32_t)v; }},
+    {"chaos", "Chaos mode (crashes, blowouts, flips, damage)", 0, 1, 1, [] { return (double)(g_dbg->crash != 0); }, [](double v) { g_dbg->crash = v > 0; }},
     {"smoke", "Volumetric smoke and dust", 0, 1, 1, [] { return (double)g_dbg->smoke; }, [](double v) { g_dbg->smoke = v > 0; }},
     {"flare", "Lens flare", 0, 2, 0.25, [] { return (double)flare_str(); }, [](double v) { AIR.flare = (float)v; }},
     {"fogfix", "Crowd colours (fog factor)", 0, 1, 1, [] { return (double)fogfix_on(); }, [](double v) { g_fogfix = v > 0; }},
@@ -61,7 +61,8 @@ static double vr_want(const char* n, double v);   // vram.inc
 static std::string d_save() {
     char p[MAX_PATH]; GetModuleFileNameA(NULL, p, MAX_PATH - 32); char* q = strrchr(p, '\\'); strcpy(q ? q + 1 : p, "gt5p.ini");
     std::string t; if (FILE* f = fopen(p, "rb")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) t.append(b, n); fclose(f); }
-    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"crashes", "crashes"}, {"smoke", "smoke"}, {"dlss", "dlss"}, {"aimodel", "aimodel"}, {"sharpen", "sharpen"}, {"dof", "dof"}, {"shadowsoft", "shadowsoft"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"physics", "physics"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"fps", "fps"}};
+    static const char* const K[][2] = {{"res", "res"}, {"ssx", "ssx"}, {"ssy", "ssy"}, {"texup", "texup"}, {"texpack", "texpack"}, {"rtgi", "rtgi"}, {"motionblur", "motionblur"}, {"dxr", "dxr"}, {"ssao", "ssao"}, {"chaos", "chaos"}, {"smoke", "smoke"}, {"dlss", "dlss"}, {"aimodel", "aimodel"}, {"sharpen", "sharpen"}, {"dof", "dof"}, {"shadowsoft", "shadowsoft"}, {"reflex", "reflex"}, {"shadows", "shadowcmp"}, {"shadowres", "shadowres"}, {"cuberes", "cuberes"}, {"carpaint", "carpaint"}, {"grade", "grade"}, {"flare", "flare"}, {"physics", "physics"}, {"fogfix", "fogfix"}, {"crowdres", "crowdres"}, {"fxaa", "fxaa"}, {"upscale", "upscale"}, {"fps", "fps"}};
+    { std::string u = "\n" + t; size_t c = u.find("\ncrashes="); if (c != std::string::npos && u.find("\nchaos=") == std::string::npos) t.replace(c, 7, "chaos"); }   // the old name of the switch
     for (auto& k : K) for (auto& o : D_OPT) if (!strcmp(o.name, k[0])) {
         char v[64]; double w = vr_want(o.name, o.get()); if (!strcmp(o.name, "res")) w = w == 1080 ? 1 : w == 2160 ? 2 : w; snprintf(v, sizeof v, "%s=%g", k[1], w); size_t n = strlen(k[1]), i = 0; bool done = false;
         while (i < t.size()) { size_t e = t.find('\n', i); if (e == std::string::npos) e = t.size(); if (t.compare(i, n, k[1]) == 0 && t[i + n] == '=') { size_t x = e; if (x > i && t[x - 1] == '\r') x--; t.replace(i, x - i, v); done = true; break; } i = e + 1; }

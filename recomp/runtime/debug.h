@@ -13,7 +13,7 @@ struct GtDbg {
     struct Tr { uint32_t who, kind, id, pad; uint64_t t0, t1; } *trace; volatile uint32_t trace_on, trace_n;   // timeline (command `trace`): who did what from t0 to t1 (rdtsc)
     uint8_t* mem; uint32_t* volatile* hits; void (*hits_start)(); int (*threads)(char* out, int cap); int (*script)(const char* cmd, char* out, int cap);
     volatile uint32_t knob[16];                  // `knob N V`: switches for live A/B tests; 0 vblanks stay at 60 Hz when the clock is slowed, 3 mesh cache off, 4 check it, 6 microseconds between vblanks, 7 SPU loops go through the dispatcher at every pass (NOTES aq)
-    volatile uint32_t crash, smoke;              // options --crashes and --smoke, set by the renderer (gpu_debug, F1 menu), used by runtime/crash.inc
+    volatile uint32_t crash, smoke;              // options --chaos and --smoke, set by the renderer (gpu_debug, F1 menu), used by runtime/crash.inc
     struct CarFx { float dent[8]; float scratch; uint32_t seq; } cars[32];   // damage of each race car: dents by direction (front, front right, right ... clockwise), 0..1; seq changes with every hit
     struct CarView { float p[32][3]; } view[4]; volatile uint32_t view_n;   // where the cars are as the last four views (screen, mirror) see them: right, up, towards the viewer; x > 1e8 = no car. The renderer finds the car of a draw with it
 };
