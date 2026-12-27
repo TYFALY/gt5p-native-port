@@ -68,6 +68,7 @@ hook 0060B210 rt_crash_step 'extern void rt_crash_step(PPUContext\&, uint8_t*, u
 hook 006162E0 rt_crash_input 'extern void rt_crash_input(uint8_t*, uint32_t); rt_crash_input(m, (uint32_t)c.r[3]);'
 hook 0060F530 rt_crash_grip 'extern void rt_crash_grip(uint8_t*, uint32_t); rt_crash_grip(m, (uint32_t)c.r[3]);'
 hook 0053C100 rt_crash_look 'extern bool rt_crash_look(PPUContext\&, uint8_t*); if (rt_crash_look(c, m)) return;'
+hook 00566188 rt_crash_driver 'extern bool rt_crash_driver(PPUContext\&, uint8_t*); if (rt_crash_driver(c, m)) return;'
 hook 00630928 rt_smoke_draw 'extern void rt_smoke_draw(PPUContext\&, uint8_t*); rt_smoke_draw(c, m);'
 hook 0062F040 rt_smoke_puff 'extern bool rt_smoke_puff(PPUContext\&, uint8_t*); if (rt_smoke_puff(c, m)) return;'
 # The game code that is really built is gen/ after a second pass that keeps the guest registers in local variables (ppulocal.py -> genl/, NOTES aq); only changed files are

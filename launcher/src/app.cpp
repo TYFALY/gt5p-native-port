@@ -66,7 +66,7 @@ static const Opt OPTS[] = {
     {"shadowcmp", L"Sun shadows", L"Sunlit road and real shadows", ONOFF, "1"},
     {"maxfps", L"Race frame rate", L"Above 60 needs a faster screen", {{"60", L"60"}, {"1", L"Match screen"}, {"100", L"100"}, {"120", L"120"}, {"200", L"200"}}, "1"},
     {"physics", L"Driving physics", L"Realistic: true tyre grip, slippery grass", {{"0", L"Console"}, {"1", L"Realistic"}, {"2", L"No aids"}}, "1"},
-    {"crashes", L"Crashes", L"Dents, blowouts, roll-overs, breakdowns", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Your car too"}}, "1"},
+    {"crashes", L"Crashes", L"Dents, blowouts, roll-overs, breakdowns", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Your car too"}}, "2"},
     {"fullscreen", L"Fullscreen", L"Alt+Enter switches in game", ONOFF, "0"},
     {"vsync", L"V-sync", L"No tearing", ONOFF, "1"},
     {"scale", L"Window size", L"When not fullscreen", {{"", L"Fit screen"}, {"1.0", L"720p"}, {"1.5", L"1080p"}, {"2", L"1440p"}}, ""},

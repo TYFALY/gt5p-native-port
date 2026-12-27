@@ -1069,3 +1069,11 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - A puff with +0x2C and +0x2E (sine, cosine of its turn) = 0 has no size. If GtDbg in debug.h grows, rebuild all runtime files that use it (fs gcm kernel pad runtime spu spurs).
 - **`--ssao`** is now ground-truth style contact shade: about 1.9 ms in the London crowd against 4.5 ms before (same load on the PC, other programs running, so only the comparison counts). Whole picture there: 25-28 fps with the previous version, 27-29 now.
 - Defaults of the repo ini = the user's own settings (physics 2, dxr 3, flare 2, motionblur 2, vsync 0, reflex 2).
+
+## (bg) 2026-12-27: crashes with a rigid body
+- The roll-over of (bf) was a fixed movement added when drawing. Now runtime/body.inc = rigid body beside the game's own car (4-6 sub-steps, spring wheels, 14 contact points, friction), started by a hit over 0.6 m/s in one step, a slide, a flat tyre or a lost wheel, handed back when upright and calm.
+- Coupling (crash.inc rt_crash_step): the game's change of speed goes into the body (tyres at ground height only while a wheel carries load, otherwise the body gains spin in the air; hits at the edge of the box with a share upwards), the body's speed, heading and wheel loads (rt_crash_grip) go back.
+- Drawing: snapshot turn = pitch, yaw, MINUS roll in degrees. The driver figure takes place and turn (radians) in 00566188: hook rt_crash_driver, else the driver stays upright outside the rolled car.
+- Failures: one rival every 18-45 s, near the player first: blowout, no brakes (new kind 8), spin, breakdown. A failing rival moves off the road away from the player; before that it stopped on the racing line and the field ran into it.
+- `knob 12 4xx` = 9 m/s sideways. The game log has [CRASH2] and, for the player, [BODY] (up %, degrees turned, speed x10, height cm, load %, spin x100).
+- No sign or size of the steering input known: st+0x51C/0x520 are only the limits.
