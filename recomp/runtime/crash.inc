@@ -10,7 +10,7 @@ static float c_cos(float x) { return c_sin(x + 1.5707963f); }
 struct CrashCar {
     uint32_t car, seen; float v[3], p[3], imp, id[2], cool, age, run;   // seen: step it was last alive; imp: speed lost in this hit, id: direction it came from (car axes: right, front)
     float spin, spins, dead, smoke, blow; int blown; uint32_t lost;     // spin: seconds left and its sign; dead: engine gone since; blown: wheel 1..4 flat; lost: bits of wheels that came off
-    float nobrake, burst; bool out; Body b; float wp[4][3], oz; bool dim, hp, gone; float slide, scr, last, tell, seat, aside, mix, off[6], last_look[6]; bool fresh; int soft, turns; float yield, dodge;   // hp: the player's; nobrake: brakes failed since; burst: seconds of the bang left; out: lies on its roof or side; wp: wheels in the car, oz: height of the car's origin over the road
+    float nobrake, burst; bool out; Body b; float wp[4][3], oz; bool dim, hp, gone; float slide, scr, last, tell, seat, aside, mix, off[6], last_look[6]; bool fresh; int soft, turns; float yield, dodge, help; bool retired;   // hp: the player's; nobrake: brakes failed since; burst: seconds of the bang left; out: lies on its roof or side; wp: wheels in the car, oz: height of the car's origin over the road
     struct { float p[3], v[3], a, w; bool on; } fly[4]; float hdg;
 };
 static CrashCar g_cc[32]; static uint32_t g_cstep, g_crng = 2463534242u; static float g_cdt = 0.0166f;
@@ -34,7 +34,9 @@ static void c_repair(CrashCar& k, int i) { uint8_t* z = (uint8_t*)&k; const uint
 static float c_low(float a, float b) { return a < b ? a : b; }
 static void c_dent(int i, int z, float a) { auto& d = g_dbg.cars[i]; float& x = d.dent[z & 7]; x += a; if (x > 1) x = 1; }
 static float g_dir_t = 12; static uint32_t g_dir_n;   // the next failure of a computer car: seconds of racing left
+static void drive_step(PPUContext&, uint8_t*, uint32_t); static void drive_input(uint8_t*, uint32_t); static void drive_grip(uint8_t*, uint32_t); static void drive_new(uint32_t);   // drive.inc
 void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
+    drive_step(c0, m, world);
     static bool was; if (!g_dbg.crash) { if (was) { was = false; for (int i = 0; i < 32; i++) if (g_cc[i].car) { c_repair(g_cc[i], i); g_cc[i].car = 0; } g_dir_t = 12; g_dbg.knob[12] = 0; rt_print("[CRASH2] chaos off\n"); } return; } was = true;
     g_cstep++; const float dt = g_cdt = 1.0f / (float)g_race_hz; PPUContext c = c0; const int n = (int)ld32(m, world + 8); uint32_t t = g_dbg.knob[12]; if (t) g_dbg.knob[12] = 0;
     { static bool sd; if (!sd) { sd = true; int64_t q; QueryPerformanceCounter(&q); g_crng ^= (uint32_t)q * 2654435761u; if (!g_crng) g_crng = 1; } }
@@ -78,7 +80,7 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
             const float e = k.imp, x = -k.id[0], y = -k.id[1], l = __builtin_sqrtf(x * x + y * y) + 1e-4f; k.imp = 0; k.id[0] = k.id[1] = 0;
             if (e > 1.1f && k.cool <= 0) { k.cool = 0.25f; auto& d = g_dbg.cars[i]; const float a = (e - 0.6f) / 13; c_log("hit m/s", i, e);
                 for (int z = 0; z < 8; z++) { float g = z * 0.78539816f, f = (x * c_sin(g) + y * c_cos(g)) / l; f = f < 0.5f ? 0 : (f - 0.5f) * 2; c_dent(i, z, (a > 0.8f ? 0.8f : a) * f); } d.scratch += a * 0.6f + 0.06f; if (d.scratch > 1) d.scratch = 1; d.seq++;
-                const int w = (y > 0 ? 0 : 2) + (x > 0 ? 1 : 0); if (__builtin_fabsf(x) > 0.25f * l && (e > 11 || (e > 7 && c_rnd() < 0.35f))) { c_wheel_off(k, m, st, w, x > 0 ? 2 : -2); c_log("loses a wheel", i, e); } else if (e > 6 && !k.blown && c_rnd() < 0.3f) { k.blown = 1 + w; k.burst = 0.5f; c_log("has a flat tyre", i, e); }
+                const int w = (y > 0 ? 0 : 2) + (x > 0 ? 1 : 0); if (__builtin_fabsf(x) > 0.25f * l && (e > 11 || (e > 7 && c_rnd() < 0.35f))) { c_wheel_off(k, m, st, w, x > 0 ? 2 : -2); c_log("loses a wheel", i, e); } else if (e > 5 && !k.blown && c_rnd() < 0.4f) { k.blown = 1 + w; k.burst = 0.5f; c_log("has a flat tyre", i, e); }
                 if (y > 0.6f * l && e > 13 && !k.dead) { k.dead = 0.001f; c_log("has a broken radiator", i, e); } }
         }
         const bool fine = !k.dead && !k.blown && !k.lost && k.spin <= 0 && !k.nobrake && !b.on;
@@ -88,11 +90,14 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
             if (kd == 1) { k.spin = 1.3f; k.spins = c_rnd() < 0.5f ? -1.f : 1.f; } if (kd == 2) { k.blown = 1 + (int)(c_rnd() * 3.99f); k.burst = 1.2f; } if (kd == 3) k.dead = 0.001f; if (kd == 8) k.nobrake = 0.001f;
             if (kd == 4) { const float q = c_rnd() < 0.5f ? 9.f : -9.f; stf32(m, st + 0x6A0, v[0] + co * q); stf32(m, st + 0x6A4, v[1] + s * q); if (b.on) b.climb = 0.26f; }   // 9 m/s sideways, as from another car; the rest is up to the body
             if (kd == 5) c_wheel_off(k, m, st, (int)(c_rnd() * 3.99f), 0); if (kd == 6) { auto& d = g_dbg.cars[i]; for (float& x : d.dent) x = 0.7f; d.scratch = 1; d.seq++; } if (kd == 7) { b.on = false; c_repair(k, i); } t = 0; }
-        k.yield = 0; if (ai && k.age > 2 && sp > 2 && !(b.on && b.R[2][2] < 0.8f)) {   // the game's drivers do not see a car that stands on the road: brake for it and pass it on the free side
-            float worst = 0, at = 0; const float bend = sp > 5 ? wz / sp : 0;   // the road ahead, as far as the car is turning now (left = positive)
+        if (ai && !k.retired && (k.dead > 0 || k.blown || k.lost || k.out)) {   // out of your sight a damaged rival is mended and races on, or the field would empty lap by lap; two at most stay out for good
+            k.help += dt; const float dx = p[0] - mp[0], dy = p[1] - mp[1]; const float away = dx * dx + dy * dy; if ((k.help > 14 && (me < 0 || away > 140 * 140)) || (k.help > 7 && away > 300 * 300)) { int o = 0; for (const CrashCar& q : g_cc) o += q.car && g_cstep - q.seen <= 2 && q.retired; if (k.dead > 0 && o < 2) { k.retired = true; c_log("is out of the race", i, 0); } else { b.on = false; c_repair(k, i); c_log("is mended and races on", i, 0); } } }
+        k.yield = 0; if (ai && k.age > 2 && sp > 0.5f && !k.dead && !k.lost && !(b.on && b.R[2][2] < 0.8f)) {   // the game's drivers do not see a car that stands on the road: brake for it and pass it on the free side
+            float worst = 0, at = 0, nat = 0; bool near = false; const float bend = sp > 5 ? wz / sp : 0;   // the road ahead, as far as the car is turning now (left = positive)
             for (int j = 0; j < n && j < 32; j++) { const CrashCar& o = g_cc[j]; if (j == i || !o.car || g_cstep - o.seen > 2) continue; const float dx = o.p[0] - p[0], dy = o.p[1] - p[1], f = -dx * s + dy * co; if (f < 2 || f > 110 || __builtin_fabsf(o.p[2] - p[2]) > 6) continue;
-                const float x = dx * co + dy * s + 0.5f * bend * f * f, vo = -o.v[0] * s + o.v[1] * co, dv = sp - vo; if (vo > 11 || dv < 3 || __builtin_fabsf(x) > 2.6f + f * 0.015f) continue; const float need = dv * dv / (2 * (f > 7.5f ? f - 6.5f : 1)); if (need > worst) { worst = need; at = x; } }
-            if (worst > 1.2f) { if (k.dodge == 0) k.dodge = at > 0 ? -1.f : 1.f; if (worst > 3.0f) k.yield = c_low(worst / 9, 1); if (soft < 2) { const float q = k.dodge * c_low(sp * 0.2f, 2.4f) * dt; stf32(m, st + 0x14, p[0] += co * q); stf32(m, st + 0x18, p[1] += s * q); } } else k.dodge = 0; }
+                const float x = dx * co + dy * s + 0.5f * bend * f * f, vo = -o.v[0] * s + o.v[1] * co, dv = sp - vo; if (vo < 3 && f < 14 && __builtin_fabsf(x) < 2.5f) { near = true; nat = x; }   // at walking pace behind a wreck: go round it, or the whole field queues up
+                if (vo > 11 || dv < 3 || __builtin_fabsf(x) > 2.6f + f * 0.015f) continue; const float need = dv * dv / (2 * (f > 7.5f ? f - 6.5f : 1)); if (need > worst) { worst = need; at = x; } }
+            if (worst > 1.2f || (near && sp < 9)) { if (at == 0) at = nat; if (k.dodge == 0) k.dodge = at > 0 ? -1.f : 1.f; if (worst > 3.0f && sp > 8) k.yield = c_low(worst / 9, 1); if (soft < 2) { const float q = k.dodge * (sp < 9 ? 1.8f : c_low(sp * 0.2f, 2.4f)) * dt; stf32(m, st + 0x14, p[0] += co * q); stf32(m, st + 0x18, p[1] += s * q); } } else k.dodge = 0; }
         if (ai && (k.dead > 1.5f || k.blown || k.lost) && !b.still && sp > 2.5f && soft < 4 && !(b.on && b.R[2][2] < 0.8f)) {   // a driver in trouble leaves the road, on the side away from you
             if (k.aside == 0) k.aside = me >= 0 && (p[0] - mp[0]) * co + (p[1] - mp[1]) * s < 0 ? -1.f : 1.f; const float q = k.aside * c_low(sp * 0.12f, 2.0f) * dt; stf32(m, st + 0x14, p[0] += co * q); stf32(m, st + 0x18, p[1] += s * q); }
         if (k.burst > 0) { k.burst -= dt; if (k.blown && c_rnd() < dt * 40) { const int w = k.blown - 1; float x = w & 1 ? 0.75f : -0.75f, y = w < 2 ? 1.3f : -1.3f, q[3] = {p[0] + co * x - s * y, p[1] + s * x + co * y, g.p[2] + 0.2f}, u[3] = {v[0] * 0.4f, v[1] * 0.4f, 1}; c_puff(q, u, 0.4f, 1.8f, 1.1f, 0.6f, 0x606060); } }
@@ -112,16 +117,19 @@ void rt_crash_step(PPUContext& c0, uint8_t* m, uint32_t world) {
     if (na && me >= 0 && c_len(g_cc[me].v) > 8 && (g_dir_t -= dt) <= 0) { const int i = nn ? near_[(int)(c_rnd() * (nn - 0.01f))] : any[(int)(c_rnd() * (na - 0.01f))]; const float q = c_rnd(); g_dbg.knob[12] = (q < 0.36f ? 200 : q < 0.60f ? 800 : q < 0.82f ? 100 : 300) + i; g_dir_t = 18 + 27 * c_rnd(); g_dir_n++; }
 }
 static CrashCar* c_find(uint32_t car, int* n = nullptr) { if (g_dbg.crash) for (int i = 0; i < 32; i++) if (g_cc[i].car == car) { if (g_cstep - g_cc[i].seen > 400) return nullptr; if (n) *n = i; return &g_cc[i]; } return nullptr; }
-void rt_crash_input(uint8_t* m, uint32_t car) {   // +0x524, +0x528 gas, +0x52C brake
+void rt_crash_input(uint8_t* m, uint32_t car) {   // +0x524, +0x528 gas, +0x52C brake; the brakes themselves use +0x84 of each wheel
+    drive_input(m, car);
     int i = 0; CrashCar* k = c_find(car, &i); if (!k) return; const uint32_t st = ld32(m, car + 0xC); float g = 1, b = 0; const auto& d = g_dbg.cars[i]; const float nose = (d.dent[7] + d.dent[0] * 2 + d.dent[1]) * 0.25f; if (nose > 0.25f) g = 1 - 0.6f * (nose - 0.25f);   // a crushed nose costs power
     if (k->dead > 0 || k->spin > 0) g = 0; if (k->dead > 4 && (k->soft >= 4 || k->dead > 16 || k->hp)) b = 0.25f; const bool ai = !k->hp; if (ai && k->blown) { g = g < 0.35f ? g : 0.35f; } if (ai && k->lost) { g = 0; b = 0.5f; } if (k->out) { g = 0; b = 1; } if (k->yield > 0) { g = 0; if (b < k->yield) b = k->yield; }
-    if (g < 1) for (uint32_t o = 0x524; o <= 0x528; o += 4) if (ldf32(m, st + o) > g) stf32(m, st + o, g); if (b > 0 && ldf32(m, st + 0x52C) < b) stf32(m, st + 0x52C, b); if (k->nobrake > 0) stf32(m, st + 0x52C, 0);
+    if (g < 1) for (uint32_t o = 0x524; o <= 0x528; o += 4) if (ldf32(m, st + o) > g) stf32(m, st + o, g); if (b > 0 && ldf32(m, st + 0x52C) < b) stf32(m, st + 0x52C, b); if (k->nobrake > 0) stf32(m, st + 0x52C, b = 0);
+    if (b > 0 || k->nobrake > 0) for (int w = 0; w < 4; w++) { const uint32_t a = st + 0x74 + w * 0x114 + 0x84; if (k->nobrake > 0 || ldf32(m, a) < b) stf32(m, a, b); }
 }
-void rt_crash_grip(uint8_t* m, uint32_t car) {
+void rt_crash_grip(uint8_t* m, uint32_t car) {   // +0x58 of a wheel = the grip it has at this step, in N (+0xA8 is already in it)
+    drive_grip(m, car);
     int i = 0; CrashCar* k = c_find(car, &i); if (!k) return; const uint32_t st = ld32(m, car + 0xC); const auto& d = g_dbg.cars[i]; static const uint8_t zone[4] = {7, 1, 5, 3}; const float dig = __builtin_fabsf(k->slide) - 3;
     for (int w = 0; w < 4; w++) { float f = 1 - 0.22f * d.dent[zone[w]]; if (k->blown == w + 1) f *= k->burst > 0 ? 0.2f : 0.45f; if (k->lost >> w & 1) f = 0; if (k->spin > 0 && w >= 2) f *= 0.35f;   // bent suspension, flat tyre, no wheel, tail loose
         if (k->b.on) { float l = k->b.load[w]; f *= l > 2.4f ? 2.4f : l; if (dig > 0 && ld8(m, st + 0x74 + w * 0x114 + 0xE9)) { float x = 1 + 0.30f * dig; f *= x > 3 ? 3 : x; } }   // the load the body puts on this wheel; sideways on grass and sand the wheels dig in
-        if (f != 1) { uint32_t a = st + 0x74 + w * 0x114 + 0xA8; stf32(m, a, ldf32(m, a) * f); } }
+        if (f != 1) { uint32_t a = st + 0x74 + w * 0x114 + 0x58; stf32(m, a, ldf32(m, a) * f); } }
 }
 // the driver figure takes its seat from the game's own car (place at r3 + 0x10, turn in radians at + 0x20): put it into the body
 bool rt_crash_driver(PPUContext& c, uint8_t* m) {
@@ -131,7 +139,7 @@ bool rt_crash_driver(PPUContext& c, uint8_t* m) {
     const Body b = k->b; float q[3]; const float r[3] = {0, 0, k->seat - b.hcg}; b_out(b, r, q); const float sp = b.R[2][1] > 1 ? 1 : b.R[2][1] < -1 ? -1 : b.R[2][1];
     stf32(m, o + 0x10, b.x[0] + q[0]); stf32(m, o + up, b.x[2] + q[2]); stf32(m, o + fr, flat ? -(b.x[1] + q[1]) : b.x[1] + q[1]); stf32(m, o + 0x20, c_atan2(sp, __builtin_sqrtf(1 - sp * sp))); stf32(m, o + 0x24, c_atan2(-b.R[0][1], b.R[1][1])); stf32(m, o + 0x28, -c_atan2(-b.R[2][0], b.R[2][2])); return true;
 }
-void rt_crash_new(uint32_t car) { for (int i = 0; i < 32; i++) if (g_cc[i].car == car) { c_repair(g_cc[i], i); g_cc[i].car = 0; } g_dir_t = 12; g_clog = 0; }   // a race starts or starts again: whole cars
+void rt_crash_new(uint32_t car) { drive_new(car); for (int i = 0; i < 32; i++) if (g_cc[i].car == car) { c_repair(g_cc[i], i); g_cc[i].car = 0; } g_dir_t = 12; g_clog = 0; }   // a race starts or starts again: whole cars
 // knob 15 1: every drawn place of the player's car goes to the log (millimetres, 1/100 degree), to look for jumps picture by picture
 static void c_trace(uint8_t* m, uint32_t o, const CrashCar& k) { if (!g_dbg.knob[15] || !k.hp) return; static uint32_t n; if (n++ > 6000) return; char s[160]; int e = 0; auto num = [&](int v) { char t[12]; int c = 0; uint32_t u = v < 0 ? (s[e++] = '-', (uint32_t)-v) : (uint32_t)v; do t[c++] = '0' + u % 10; while (u /= 10); while (c) s[e++] = t[--c]; s[e++] = ' '; };
     for (char c : "[LOOK] ") if (c) s[e++] = c; num(g_cstep); num(k.b.on); for (int j = 0; j < 3; j++) num((int)(ldf32(m, o + j * 4) * 100)); for (int j = 3; j < 6; j++) num((int)(ldf32(m, o + j * 4) * 1000)); for (int w = 0; w < 4; w++) num((int)(ldf32(m, o + 0x3C + w * 0x30 + 0x10) * 1000)); s[e++] = '\n'; s[e] = 0; rt_print(s); }

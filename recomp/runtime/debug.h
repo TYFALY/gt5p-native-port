@@ -16,6 +16,9 @@ struct GtDbg {
     volatile uint32_t crash, smoke;              // options --chaos and --smoke, set by the renderer (gpu_debug, F1 menu), used by runtime/crash.inc
     struct CarFx { float dent[8]; float scratch; uint32_t seq; } cars[32];   // damage of each race car: dents by direction (front, front right, right ... clockwise), 0..1; seq changes with every hit
     struct CarView { float p[32][3]; } view[4]; volatile uint32_t view_n;   // where the cars are as the last four views (screen, mirror) see them: right, up, towards the viewer; x > 1e8 = no car. The renderer finds the car of a draw with it
+   volatile uint32_t msg, msg_until;   // line shown to the player (1 cut, 2 rammed, 3 puncture, 4 engine, 5 steering) until this GetTickCount
+    volatile float ffb, ffb_speed; volatile uint32_t ffb_t;   // steering wheel: force -1..1 from the front tyres, speed m/s, when it was made
+    volatile uint32_t wheel_on; volatile int32_t wheel_x; volatile uint8_t wheel_gas, wheel_brake; volatile uint16_t wheel_btn;   // what gpu/wheel.inc reads from it (x: -32768..32767, buttons as XInput)
 };
 enum { TR_N = 1 << 18 };
 // kinds: 1 guest syscall that took long (id = number << 24 | object), 2 signal / post (same id), 3 RSX idle, 4 RSX semaphore wait, 5 flip, 6 vblank, 7 SPU workload busy (id = workload << 8 | spu), 8 SPURS job (id = binary),

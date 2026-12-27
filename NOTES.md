@@ -1106,3 +1106,21 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - `chaos=0|1` replaces `crashes=0..2` (ini, `--chaos` / `--nochaos`, F1 menu, launcher "Chaos mode"). On = everything, also failures of the player's own car (the old 2). `g_dbg.crash` is 0 or 1 now.
 - Old settings files keep working: without a `chaos` line the game (gcm.cpp chaos_opt), F8 (d_save) and the launcher (Ini::parse) read `crashes` and write it back as `chaos`.
 - Switched off during a race it makes every car whole (crash.inc, first line of rt_crash_step); before, the dents stayed on the cars.
+
+## (bk) 2026-12-27: tyres, brakes, rivals, consequences, feel (runtime/drive.inc, active with physics 1 to 3)
+- Grip of a wheel = +0x58 (not +0xA8, which the old crash code scaled for nothing); brake pedal a wheel really uses = +0x84 (car +0x52C is only the pedal). Both crash effects were too weak before and are fixed.
+- Road tyres x0.80, racing x0.91: Citroen C4 brakes at 1.02 to 1.04 g (was 1.24 to 1.28). Temperature, wear and brake fade per wheel; `[DRIVE]` lines in the log every 5 s.
+- physics=3 = no ABS. The game function 00617858 always applies its anti-lock whatever the setting says, so drive_grip puts the full pedal back: front wheels stand still after 0.6 s.
+- Rivals: hook 00606678 = inputs of one computer driver (gas, brake, steering). Own pace, brake point, temper; pressure from a car close behind gives missed gears, late braking, running wide; one move to defend.
+- Contact (chaos off): bent steering, lost power, puncture. Penalties limit the throttle for a few seconds, `--nopenalties`. Fuel changes the weight.
+- Feel: rt_feel (pad.cpp adds it to the game's vibration), hook 0062AB28 = squeal of one wheel, hook 004E2D70 = view of the cameras in and on the car (view number at cam+0x204: 26 cockpit, 6 bonnet; matrix at +0x10 with rows right, up, back, place in the world). `--feellog=1` = buzz, thump, wheel force %, squeal front/rear %, head mm, speed.
+- gpu/wheel.inc: DirectInput steering wheels with constant force (`--ffb`, `--ffbflip`, `--wheelpedals`, `--nowheel`). Written without a wheel here: never tried on real hardware. It also draws the short messages (Penalty, Puncture ...); `gt5.py shot x.png window` shows them, a plain shot does not.
+- A game that is still closing answers the next script ("game does not answer"): wait until gt5p.exe is gone.
+- **Correction to (bi):** its whole races ran with physics 0, not with realistic driving: fullrace.py read its options only from GAME and ignored GT5P_ARGS. It takes both now and prints the level it found in the log.
+- Tyre heat first stuck at the 190 degree limit after 3 minutes; now rolling heat 0.040, cooling 60 + 3 v: 60 degrees cruising, about 110 driven hard, 139 with the rough test driver.
+- Field report of fullrace.py (`rivals: km ...; standing at the end N`). Suzuka, 110 s: physics 0 no chaos 3.4 km each, physics 1 no chaos 2.8 km, nobody standing. Physics 1 + chaos: 11 of 15 standing. Cause: healthy cars queued behind wrecks (the yield rule braked them to walking pace, the sideways dodge fades with speed) and a rival without a wheel never drove again.
+- Fix (crash.inc): below 9 m/s a rival goes round a wreck; out of sight (140 m and 14 s, or 300 m and 7 s) a damaged rival is mended, at most two stay out. Same test: 4 standing, two of them retired.
+- Suzuka, 640 s with physics 1 + chaos: 13 of 15 rivals kept racing (11.6 to 16.4 km), 2 out for good, 3 standing at the end, 70 repairs out of sight, no crash of the game, 72 / 45 fps at --res=1. The rough test driver did 11.7 km and did not finish in time.
+- 75 s each, physics 1 + chaos: High Speed Ring, London, Eiger, Fuji, Daytona without a crash; at most 3 rivals standing at the end. London and Eiger start 12 cars, so fullrace.py lists 4 empty slots with 0.0 km. Physics 0 without chaos: nobody standing. Restart from the pause menu: car whole again. check.py: all same.
+- NOT done: full races on those five tracks with this build, a real steering wheel, fps with the release settings.
+- Corner-cut penalty: a car shoved onto the grass got one. Not any more for 5 s after a blow, nor with a blown tyre, lost wheel, spin or failed brakes (5 shoves: 0 penalties; steering onto the grass: 1). Changed after the track runs above.

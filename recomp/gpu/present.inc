@@ -400,7 +400,7 @@ static void pres_flip(Surf& s, uint32_t dw, uint32_t dh, float vs, float hs) {
         struct { uint32_t d[4]; float o[4]; } fc = {{fv >= 100 ? fv / 100 : 15, fv >= 10 ? fv / 10 % 10 : 15, fv % 10, 0}, {vx + vw - 14 * px, vy + 3 * px, px, 0}};
         c->UpdateSubresource(P.fcb, 0, NULL, &fc, 0, 0); c->PSSetConstantBuffers(1, 1, &P.fcb); c->PSSetShader(P.fps, NULL, 0); c->OMSetRenderTargets(1, &P.rtC[slot], NULL); c->Draw(3, 0);
     }
-    dbg_draw_menu(c, P.rtC[slot], vx, vy, vh); P.lastslot = slot;
+    msg_draw(c, P.rtC[slot], vx, vy, vw, vh); dbg_draw_menu(c, P.rtC[slot], vx, vy, vh); P.lastslot = slot;
     { ID3D11ShaderResourceView* none[16] = {}; c->PSSetShaderResources(0, 16, none); ID3D11RenderTargetView* nr = NULL; c->OMSetRenderTargets(1, &nr, NULL); }
     ID3D11CommandList* cl = NULL; c->FinishCommandList(FALSE, &cl);
     if (cl) { ctx->ExecuteCommandList(cl, TRUE); cl->Release(); }

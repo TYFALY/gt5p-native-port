@@ -33,7 +33,7 @@ static const DOpt D_OPT[] = {
     {"cuberes", "Car reflection sharpness (1 = PS3)", 1, 4, 1, [] { return (double)cuberes(); }, [](double v) { g_cuberes = (int)v; d_drop_surfaces(); }},
     {"carpaint", "Clear-coat car paint", 0, 2, 0.25, [] { return (double)paint_str(); }, [](double v) { g_paint = (float)v; }},
     {"grade", "Colour and glow", 0, 2, 0.25, [] { return (double)grade_str(); }, [](double v) { GR.parsed = true; GR.str = (float)v; }},
-    {"physics", "Realistic driving (2 = no aids, next race)", 0, 2, 1, [] { return phys_opt(); }, [](double v) { g_dbg->knob[11] = (uint32_t)v + 1; }},
+    {"physics", "Realistic driving (2 no aids, 3 no ABS; next race)", 0, 3, 1, [] { return phys_opt(); }, [](double v) { g_dbg->knob[11] = (uint32_t)v + 1; }},
     {"chaos", "Chaos mode (crashes, blowouts, flips, damage)", 0, 1, 1, [] { return (double)(g_dbg->crash != 0); }, [](double v) { g_dbg->crash = v > 0; }},
     {"smoke", "Volumetric smoke and dust", 0, 1, 1, [] { return (double)g_dbg->smoke; }, [](double v) { g_dbg->smoke = v > 0; }},
     {"flare", "Lens flare", 0, 2, 0.25, [] { return (double)flare_str(); }, [](double v) { AIR.flare = (float)v; }},
@@ -249,7 +249,8 @@ static void dbg_tick(bool flip) {
     dbg_keys(); std::vector<std::shared_ptr<DJob>> j; EnterCriticalSection(&D.cs); j.swap(D.jobs); for (auto& l : D.locks) d_wr(l.ea, l.v.data(), l.v.size()); LeaveCriticalSection(&D.cs);
     for (auto& q : j) { q->fn(q->out); SetEvent(q->done); }
 }
-extern "C" __declspec(dllexport) void gpu_debug(GtDbg* d) { g_fx = d; if (!d->on || g_dbg) return; InitializeCriticalSection(&D.cs); g_dbg = d; HANDLE t = CreateThread(NULL, 0, d_pipe, NULL, 0, NULL); if (t) CloseHandle(t); }
+static void wheel_start();   // wheel.inc
+extern "C" __declspec(dllexport) void gpu_debug(GtDbg* d) { g_fx = d; wheel_start(); if (!d->on || g_dbg) return; InitializeCriticalSection(&D.cs); g_dbg = d; HANDLE t = CreateThread(NULL, 0, d_pipe, NULL, 0, NULL); if (t) CloseHandle(t); }
 static void r_idle() {   // paused: keep menu, commands and the picture alive
     dbg_tick(false); if (D.disp && D.disp->used && D.disp->t && D.disp->off == D.dispoff) { P.prevValid = false; P_idle = true; pres_flip(*D.disp, g_dispw, g_disph, surf_vs(*D.disp), surf_hs(*D.disp)); P_idle = false; }
 }

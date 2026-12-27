@@ -119,6 +119,7 @@ static uint32_t race_hz_want() {
 }
 #include "physics.inc"
 #include "crash.inc"
+#include "drive.inc"
 static uint32_t chaos_opt() {   // --chaos / --nochaos (ini chaos=1 / 0), whichever comes first; a settings file from before the switch has crashes=0..2 instead
     for (const char* p = rt_cmdline(); *p; p++) { const char* k = "--chaos"; int i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) return p[i] != '=' || p[i + 1] != '0'; k = "--nochaos"; i = 0; while (k[i] && p[i] == k[i]) i++; if (!k[i]) return 0; }
     return cmdline_opt("--crashes") != 0;

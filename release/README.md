@@ -80,7 +80,9 @@ The file explains every setting. The picture ones:
 | `fxaa` | 1 | edge smoothing |
 | `dxr` | 3 | hardware ray tracing for `rtgi`: exact contact shade, bounced light and reflections on car paint. 1 to 3 = more rays, 0 = off. Needs an RTX-class card |
 | `maxfps` | 1 | frame rate limit in races: 1 = automatic (suits your screen, 120 at most), or 60, 75, 100, 120, 125, 150, 200. Car speed and lap times stay the same. Menus keep 60 |
-| `physics` | 2 | driving physics: 0 = as on the console (extra grip when turning while braking or accelerating, grass costs nothing), 1 = realistic (no extra grip for anybody, slippery grass), 2 = realistic without traction control and stability aid. Counts from the next race |
+| `physics` | 2 | driving physics: 0 = as on the console (extra grip when turning while braking or accelerating, grass costs nothing), 1 = realistic (no extra grip for anybody, slippery grass), 2 = realistic without traction control and stability aid, 3 = no ABS either. From 1 up tyres and brakes have a temperature, tyres wear, rivals have their own pace and make mistakes, blows cost steering, power or a tyre, and cutting corners or ramming limits your throttle for a few seconds. Counts from the next race |
+| `ffb` | 100 | force feedback of a steering wheel in %, 0 = off (`ffbflip=1` turns the direction round, `wheelpedals=1` swaps accelerator and brake). Not yet tried with a real wheel |
+| `nopenalties` | 0 | 1 = no penalties |
 | `chaos` | 1 | Chaos mode, one switch for everything that can go wrong: blown tyres, spins, failing brakes, breakdowns with smoke, flying wheels, roll-overs, dents and scratches. Rivals fail every 20 to 45 seconds, your own car about once in ten minutes, and damage costs grip and power. Restarting the race repairs every car. 0 = off as on the console; switching it off in the F1 menu during a race repairs every car too |
 | `ssao` | 1 | contact shade: soft dark where things meet, under cars and in corners; 0 = off, up to 2 |
 | `smoke` | 1 | tyre smoke and dust with depth and sunlight, without hard edges; 0 = the flat discs of the console |

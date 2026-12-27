@@ -1,5 +1,6 @@
 """Whole races without hands: an autopilot drives your car through the gamepad, along the line of a rival, from the start to the finish. One game, track after track.
 RACE_EXE=... RACE_DIR=racetest SPAWN_DIR=racetest python -u tools/fullrace.py OUT [track ...]   -> screenshots/OUT_<track>.jpg (a photo every few seconds) and one line of figures per race
+GT5P_ARGS (or GAME) = options of the game; the result line says which driving physics really ran. A running game keeps its old options: stop it first.
 GRASS=1 also notes which pictures show the game's grass and with which program it is drawn. Do not start it under `timeout`: the game would be killed with it."""
 import sys, os, time, re, struct, math; sys.path.insert(0, 'tools'); D = os.environ.setdefault('RACE_DIR', 'racetest'); os.environ.setdefault('SPAWN_DIR', D); import gt5, jump, spawn
 from PIL import Image, ImageDraw
@@ -46,16 +47,18 @@ class Pilot:
         i = p.cur if p.cur is not None else max(range(p.n), key=lambda i: len(p.tr[i])); t = p.tr[i]; k = min(range(len(t) - 8), key=lambda k: math.hypot(t[k][0] - p.s[p.me][0], t[k][1] - p.s[p.me][1])) if len(t) > 9 else 0; k = min(k + 6, len(t) - 2); a, b = t[k], t[k + 1]; h = math.atan2(-(b[0] - a[0]), b[1] - a[1]); st = p.st[p.me]
         for o, z in ((0x14, a[0]), (0x18, a[1]), (0x6d8, h), (0x6a0, -math.sin(h) * 12), (0x6a4, math.cos(h) * 12), (0x6cc, 0)): gt5.cmd('write %x %08x' % (st + o, struct.unpack('>I', struct.pack('>f', z))[0]))
         p.cur, p.at, p.u = i, k, 0
-def run(tr, out, limit=480):
+def run(tr, out, limit=640):
     spawn.race(tr); n0 = len(LOG()); t0 = time.time(); m = re.findall(r'\[PHYS\] car (\d+) at (\w{8})', LOG())[-1]; me = int(m[0]); car = int(m[1], 16); n = 16; pics = []; fps = []; fixes = back = 0; far = top = 0; f0 = None; keys = {}; tp = tf = tg = 0; still = None
     for i in range(16):   # how many cars: the slots are in one row
         a = car + (i - me) * 0x1e7c
         try: ok = 0x40000000 < W(a + 0xc) < 0x60000000 and W(a + 0x14) == W(car + 0x14)
         except Exception: ok = False
         if not ok: n = i; break
-    p = Pilot(car, me, n); p.look(); last = p.s[me]; done = 0
+    p = Pilot(car, me, n); p.look(); last = p.s[me]; done = 0; gone = [0.0] * n; stood = [0.0] * n; prev = list(p.s); pa = time.time()
     while time.time() - t0 < limit:
         a = time.time(); p.look(); s = p.s[me]; far += min(20, math.hypot(s[0] - last[0], s[1] - last[1])); last = s; top = max(top, s[2])
+        for i, q in enumerate(p.s): gone[i] += min(20, math.hypot(q[0] - prev[i][0], q[1] - prev[i][1])); stood[i] = 0 if q[2] > 3 else stood[i] + a - pa
+        prev = list(p.s); pa = a
         if gt5.read(p.st[me] + 3, 2) == b'\0\0': p.drive(); still = (still or a) if s[2] < 2 else None
         if a - tf > 0.5:
             tf = a; q = re.search(r'flips (\d+)', gt5.cmd('status')); q = (int(q.group(1)), a); f0 and fps.append((q[0] - f0[0]) / (q[1] - f0[1])); f0 = q; done = done + 1 if not jump.page().endswith('OnboardMeterRoot') else 0
@@ -74,10 +77,11 @@ def run(tr, out, limit=480):
     fps.sort(); S = Image.new('RGB', (5 * 480, 270 * max(1, -(-len(pics) // 5))))
     for i, im in enumerate(pics): S.paste(im, (i % 5 * 480, i // 5 * 270))
     S.save('screenshots/%s_%s.jpg' % (out, tr), quality=88)
-    print('%-14s %s after %d s, %d cars, %.1f km, top %d m/s, fps middle %d slowest tenth %d, own car mended %d, put back %d, page %s' % (tr, 'finished' if done > 3 else 'NOT FINISHED', time.time() - t0, n, far / 1000, top, fps[len(fps) // 2], fps[len(fps) // 10], fixes, back, jump.page()), C, 'FPOP %d CRASH %d' % (L.count('[FPOP]'), len(re.findall(r'\[CRASH\]', L))), flush=True)
+    print('%-14s %s after %d s, %d cars, %.1f km, top %d m/s, fps middle %d slowest tenth %d, own car mended %d, put back %d, page %s' % (tr, 'finished' if done > 3 else 'NOT FINISHED', time.time() - t0, n, far / 1000, top, fps[len(fps) // 2], fps[len(fps) // 10], fixes, back, jump.page()), 'physics %s' % (re.findall(r'\[PHYS\] car \d+ at \w+ level (\d)', LOG()) or '?')[-1], C, 'FPOP %d CRASH %d' % (L.count('[FPOP]'), len(re.findall(r'\[CRASH\]', L))), flush=True)
+    R = [i for i in range(n) if i != me]; print('   rivals: km %s; standing at the end %d of %d' % (' '.join('%.1f' % (g / 1000) for g in sorted((gone[i] for i in R), reverse=True)), sum(stood[i] > 5 for i in R), len(R)), flush=True)
     if keys: print('   3D grass in %d of %d pictures, up to %d triangles' % (len(keys), len(pics), max(k[1] for k in keys)), flush=True)
 if __name__ == '__main__':
-    out = sys.argv[1]; T = sys.argv[2:] or ['highspeedring', 'london', 'suzuka', 'eiger', 'new_fisco', 'daytona']; spawn.menu(tuple(os.environ.get('GAME', '--res=1').split()))
+    out = sys.argv[1]; T = sys.argv[2:] or ['highspeedring', 'london', 'suzuka', 'eiger', 'new_fisco', 'daytona']; spawn.menu(tuple((os.environ.get('GAME') or os.environ.get('GT5P_ARGS') or '--res=1').split()))
     for n, tr in enumerate(T):
         run(tr, out)
         if n + 1 < len(T):

@@ -65,6 +65,9 @@ grep -q rt_car_setup $f || sed -i 's|^PPU_FUNC(0061E498) {.*|&\n  { extern void 
 # crashes and smoke (runtime/crash.inc, --crashes, --smoke)
 hook() { f=$(grep -l "^PPU_FUNC($1)" gen/*.cpp); grep -q "$2" $f || sed -i "s|^PPU_FUNC($1) {.*|&\n  { $3 }|" $f; }
 hook 0060B210 rt_crash_step 'extern void rt_crash_step(PPUContext\&, uint8_t*, uint32_t); rt_crash_step(c, m, (uint32_t)c.r[3]);'
+hook 00606678 rt_drive_ai 'extern void rt_drive_ai(uint8_t*, uint32_t, uint32_t, uint32_t); rt_drive_ai(m, (uint32_t)c.r[3], (uint32_t)c.r[4], (uint32_t)c.r[5]);'
+hook 0062AB28 rt_drive_squeal 'extern void rt_drive_squeal(uint8_t*, uint32_t, uint32_t); rt_drive_squeal(m, (uint32_t)c.r[3], (uint32_t)c.r[4]);'
+hook 004E2D70 rt_drive_cam 'extern bool rt_drive_cam(PPUContext\&, uint8_t*); if (rt_drive_cam(c, m)) return;'
 hook 006162E0 rt_crash_input 'extern void rt_crash_input(uint8_t*, uint32_t); rt_crash_input(m, (uint32_t)c.r[3]);'
 hook 0060F530 rt_crash_grip 'extern void rt_crash_grip(uint8_t*, uint32_t); rt_crash_grip(m, (uint32_t)c.r[3]);'
 hook 0053C100 rt_crash_look 'extern bool rt_crash_look(PPUContext\&, uint8_t*); if (rt_crash_look(c, m)) return;'
@@ -94,6 +97,6 @@ COMMON="build/runtime.obj build/gcm.obj build/fs.obj build/kernel.obj build/spur
 [ -f build/gt5p.exe ] && mv build/gt5p.exe "build/gt5p.exe.old$$" || true; [ -f build/gt5p_gpu.dll ] && mv build/gt5p_gpu.dll "build/gt5p_gpu.dll.old$$" || true   # a running game keeps its (renamed) files, so a build never waits for it
 "$LLD" $LDF -map:build/gt5p.map -out:build/gt5p.exe build/boot.obj $COMMON
 [ ! -f build/leaf_list.obj ] || "$LLD" $LDF -out:build/find_libc.exe build/find_libc.obj build/leaf_list.obj $COMMON
-PATH="/c/msys64/mingw64/bin:$PATH" g++ -O2 -march=x86-64-v3 -shared -static -s -I../thirdparty/streamline/include gpu/gpu.cpp -o build/gt5p_gpu.dll -ld3d11 -ld3dcompiler_47 -ldxgi -lwinmm -lgdi32
+PATH="/c/msys64/mingw64/bin:$PATH" g++ -O2 -march=x86-64-v3 -shared -static -s -I../thirdparty/streamline/include gpu/gpu.cpp -o build/gt5p_gpu.dll -ld3d11 -ld3dcompiler_47 -ldxgi -lwinmm -lgdi32 -ldinput8 -ldxguid
 echo built build/gt5p.exe build/find_libc.exe
 rm -f build/gt5p.exe.old* build/gt5p_gpu.dll.old* 2>/dev/null || true   # those of closed games

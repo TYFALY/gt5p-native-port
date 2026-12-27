@@ -1528,8 +1528,10 @@ static void r_clear(uint32_t mask) {
 
 // end of frame: bring the display buffer into guest memory for the window / dumps
 static void dbg_draw_menu(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, float vx, float vy, float vh);
+static void msg_draw(ID3D11DeviceContext* c, ID3D11RenderTargetView* rt0, float vx, float vy, float vw, float vh);   // wheel.inc
 #include "present.inc"
 #include "debug.inc"
+#include "wheel.inc"
 #include "vram.inc"
 static void r_flip(uint32_t off) {
     g_bound = false;

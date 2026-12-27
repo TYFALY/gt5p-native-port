@@ -161,6 +161,14 @@ static void h_PadGetInfo2(PPUContext& c, uint8_t* m) {         // CellPadInfo2
     c.r[3] = 0;
 }
 void rt_script_poll(PPUContext& c, uint8_t* m);
+// vibration = what the game asks for and what the tyres do (runtime/drive.inc rt_feel: low byte fine buzz near the limit of grip, next byte strong: locked wheel, flat tyre, grass)
+uint32_t rt_feel(); static uint8_t g_rum_s, g_rum_l;
+static void feel_out() {
+    const uint32_t f = rt_feel(); const uint8_t s = (uint8_t)f, l = (uint8_t)(f >> 8); static uint32_t was; static unsigned long long t; const unsigned long long now = GetTickCount64(); const bool hid = g_hid_active >= 0;
+    const uint8_t big = l > g_rum_l ? l : g_rum_l; const uint32_t key = (uint32_t)(g_rum_s ? 1 : 0) | (uint32_t)(s & 0xF0) << 4 | (uint32_t)(big & 0xF8) << 16 | (uint32_t)hid << 24; if (key == was || now - t < 30) return; was = key; t = now;
+    hid_rumble(g_hid_active, hid ? (g_rum_s || s > 90) : 0, hid ? (big > s / 3 ? big : s / 3) : 0);
+    if (g_xset && g_xslot >= 0 && !g_vpad) { uint16_t v[2] = {(uint16_t)(hid ? 0 : big * 257), (uint16_t)(hid ? 0 : g_rum_s ? 0xC000 : s * 257)}; g_xset(g_xslot, v); }
+}
 static void h_PadGetData(PPUContext& c, uint8_t* m) {
     rt_script_poll(c, m);   // debug: page jumps etc., once per frame on the game's main thread
     uint32_t port = (uint32_t)c.r[3], p = (uint32_t)c.r[4];
@@ -184,7 +192,13 @@ static void h_PadGetData(PPUContext& c, uint8_t* m) {
     d2 |= 0x0100;
     if (key('J')) lx = 0x00; if (key('L')) lx = 0xFF; if (key('I')) ly = 0x00; if (key('K')) ly = 0xFF;
     uint16_t rx = 0x80, ry = 0x80; uint8_t pr[12] = {0};      // pressure override (0 = derive from the digital bit)
-    xinput_init(); XPad x;
+    xinput_init(); XPad x; feel_out();
+    if (g_dbg.wheel_on) {   // a steering wheel (gpu/wheel.inc)
+        const int wx = (g_dbg.wheel_x + 32768) >> 8; lx = (uint16_t)(wx < 0 ? 0 : wx > 255 ? 255 : wx); const uint16_t w = g_dbg.wheel_btn; keys = true;
+        if (w & 1) d1 |= 0x10; if (w & 2) d1 |= 0x40; if (w & 4) d1 |= 0x80; if (w & 8) d1 |= 0x20; if (w & 0x10) d1 |= 0x08; if (w & 0x20) d1 |= 0x01; if (w & 0x40) d1 |= 0x02; if (w & 0x80) d1 |= 0x04;
+        if (w & 0x0100) d2 |= 0x04; if (w & 0x0200) d2 |= 0x08; if (w & 0x1000) d2 |= 0x40; if (w & 0x2000) d2 |= 0x20; if (w & 0x4000) d2 |= 0x80; if (w & 0x8000) d2 |= 0x10;
+        if (g_dbg.wheel_gas) { d2 |= 0x40; if (!(w & 0x1000)) pr[6] = g_dbg.wheel_gas; } if (g_dbg.wheel_brake) { d2 |= 0x80; if (!(w & 0x4000)) pr[7] = g_dbg.wheel_brake; }
+    }
     if (pad_read(x, keys)) {
         uint16_t w = x.buttons;
         if (w & 0x0001) d1 |= 0x10; if (w & 0x0002) d1 |= 0x40; if (w & 0x0004) d1 |= 0x80; if (w & 0x0008) d1 |= 0x20;
@@ -220,7 +234,7 @@ static void h_PadSetActDirect(PPUContext& c, uint8_t* m) {
         rt_print("[RUMBLE] port "); rt_print_dec(c.r[3]); rt_print(" small "); rt_print_dec(m[p]); rt_print(" large "); rt_print_dec(m[p + 1]);
         rt_print(g_hid_active >= 0 ? " -> HID\n" : g_xslot >= 0 ? " -> XInput\n" : " (no controller)\n"); } }
     if (c.r[3] == 0 && p) {
-        bool hid = g_hid_active >= 0;
+        bool hid = g_hid_active >= 0; g_rum_s = m[p]; g_rum_l = m[p + 1];
         hid_rumble(g_hid_active, hid ? m[p] : 0, hid ? m[p + 1] : 0);
         if (g_xset && g_xslot >= 0 && !g_vpad) { uint16_t v[2] = { (uint16_t)(hid ? 0 : m[p + 1] * 257), (uint16_t)(!hid && m[p] ? 0xC000 : 0) }; g_xset(g_xslot, v); }
     }
