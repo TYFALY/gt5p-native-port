@@ -4,6 +4,8 @@
 #include "win_min.h"
 #include "hle.h"
 #include "runtime.h"
+#include "debug.h"
+extern GtDbg g_dbg;
 extern "C" void rt_usleep(uint64_t us);
 extern "C" void spu_record_write();
 uint32_t kernel_queue_by_key(uint64_t key);
@@ -190,9 +192,10 @@ DWORD WINAPI mixer(void*) {
     if (auto wm = LoadLibraryA("winmm.dll")) if (auto tbp = (unsigned (WINAPI*)(unsigned))GetProcAddress(wm, "timeBeginPeriod")) tbp(1);
     out_open();
     SetThreadPriority(GetCurrentThread(), 15);   // TIME_CRITICAL: this thread is the audio hardware clock
-    uint64_t start = now_us(), n = 0, last = 0;
+    uint64_t start = now_us(), n = 0, last = 0; uint32_t film = has_arg("--filmsound") ? 100 : 0, rate = film;   // --filmsound: the sound clock follows the game speed, so --wav is in step with a film made in slow motion
     for (;;) {
-        uint64_t due = start + (n + 1) * 16000 / 3, t = now_us();   // 256 frames = 16000/3 us
+        if (film && g_dbg.speed && g_dbg.speed != rate) { rate = g_dbg.speed; start = now_us(); n = 0; }
+        uint64_t due = start + (film ? (n + 1) * 1600000 / 3 / rate : (n + 1) * 16000 / 3), t = now_us();   // 256 frames = 16000/3 us
         if (t < due) { rt_usleep(due - t); continue; }
         if (t < last + 3500) { rt_usleep(last + 3500 - t); continue; }   // catching up: the game still needs time to mix each block
         if (t > due + 60000) { start = t; n = 0; }                   // stalled for long: drop the backlog

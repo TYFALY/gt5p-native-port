@@ -45,6 +45,7 @@ static GtDbg* g_dbg;                                    // debug menu / pipe (de
 struct DDraw { uint32_t zs[8]; float vz[2], cam[6];  uint32_t rt, w, h, z, fp, tris, mask, tex[16], vb; bool blend; };
 #include <vector>
 static struct { uint32_t n, last, limit; int rec, lo = 1, hi = 0; uint32_t fp; std::vector<DDraw> log; } g_dbgr;   // draw counter of this / the last frame, skip rules, draw log
+static uint32_t g_skipfp[7]; static bool dbg_skipfp(uint32_t k) { for (uint32_t x : g_skipfp) if (x && x == k) return true; return false; }   // `skip fp K1 K2 ...`: up to 8 programs
 static bool quiet() { static int q = -1; if (q < 0) q = strstr(opts(), "--play") != NULL; return q == 1; }   // --play: no debug output
 static void logf_(const char* fmt, ...) {
     static int n = 0; if (n++ > 400 || quiet()) return;
@@ -1266,7 +1267,7 @@ static void r_draw(const void* verts, uint32_t nv, const uint32_t* tris, uint32_
     if (g_dbg) {
         int k = (int)g_dbgr.n++; uint32_t key = (uint32_t)(ps->key ^ ps->key >> 32);
         if (g_dbgr.rec == 1) { DDraw d; memset(&d, 0, sizeof d); d.rt = off; d.w = cw; d.h = ch; d.z = zbuf ? zoff : 0; d.fp = key; d.tris = ntris; d.mask = ps->texmask; d.blend = g_reg[0x310 / 4] & 1; d.vb = g_reg[0x1680 / 4]; { static const uint16_t q[8] = {0xA74, 0xA70, 0xA6C, 0x328, 0x330, 0x334, 0x338, 0x340}; for (int k = 0; k < 8; k++) d.zs[k] = g_reg[q[k] / 4]; memcpy(d.vz, &g_reg[0xA28 / 4], 4); memcpy(d.vz + 1, &g_reg[0xA38 / 4], 4); const float* K = (const float*)g_vconst; auto d3 = [K](int a, int b) { return K[a] * K[b] + K[a + 1] * K[b + 1] + K[a + 2] * K[b + 2]; }; float w = d3(12, 12); if (w > 1e-9f) { float A = d3(8, 12) / w; d.cam[0] = sqrtf(w); d.cam[1] = sqrtf(d3(0, 0) / w); d.cam[2] = sqrtf(d3(4, 4) / w); d.cam[3] = A; d.cam[4] = K[11] - A * K[15]; d.cam[5] = K[15]; } } for (int u = 0; u < 16; u++) d.tex[u] = g_tex[u][0]; g_dbgr.log.push_back(d); }
-        if ((k >= g_dbgr.lo && k <= g_dbgr.hi) || (g_dbgr.fp && key == g_dbgr.fp) || (g_dbgr.limit && k >= (int)g_dbgr.limit)) return;
+        if ((k >= g_dbgr.lo && k <= g_dbgr.hi) || (g_dbgr.fp && (key == g_dbgr.fp || dbg_skipfp(key))) || (g_dbgr.limit && k >= (int)g_dbgr.limit)) return;
     }
     { static int on = -1; if (on < 0) on = getenv("GT5P_PASSLOG") != NULL; static uint32_t lo = 1, lp, cnt; if (on) {   // debug: one line per run of draws into the same target
         cnt++; uint32_t kfp = cw * ch > 200000 && ntris > 4 ? 0 : g_reg[0x8E4 / 4]; if (off != lo || kfp != lp) { char b[640]; int k = snprintf(b, sizeof b, "[PASS] draw %u rt %08x p%x fmt %x %ux%u (ax %g ay %g) z %08x tris %u fp %08x blend %u |", g_prof.draws, off, pitch, sfmt, cw, ch, ax, ay, zbuf ? zoff : 0, ntris, g_reg[0x8E4 / 4], g_reg[0x310 / 4] & 1);

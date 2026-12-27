@@ -1150,3 +1150,12 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Stutter-free film: `speed 40`, record the window at 60/s, drop the repeated pictures (ffmpeg mpdecimate) and play the rest at 60. Every picture is new. At speed 50 about 12% of the steps were missed.
 - The film and the editing scripts stay on this PC (trailer/, not in the repo): the song and the pictures belong to others.
 - Seen in this footage: red cars (F40, F2007) look pink to purple at a distance and turn red close up. Cause unknown (TODO 49).
+
+## (bo) Trailer version 3: lit cars, races with engine sound (2026-12-27)
+- `--filmsound` (audio.cpp): the audio clock follows the game speed, so at `speed 40` audio.wav still comes out at normal speed and fits the
+  picture once repeated frames are dropped (mpdecimate, then 60 pictures/s). Clip and sound lengths agree; exact lip-sync was not measured.
+- `gt5.py skip fp K1 K2 ...` hides up to 8 fragment programs at once.
+- Dealership car on a black stage: hide the text and room programs (6D64CA25 439D95DF AEAAE2E9 0ED82805 3890A447), ambient and ambient cube 0.
+  The key light is in guest memory: direction 406F4430, diffuse 406F4440, specular 406F4450 (4 floats each); a direct write sticks,
+  the scene console is too slow to animate it. Light from +x shows only the outline, swinging to -x lights the car.
+- Filming and editing scripts are local (trailer/scripts, not in the repository, like the trailer itself: game content and music).
