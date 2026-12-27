@@ -1162,3 +1162,9 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - The game's recorded effects can be read from the memory of a running game: banks start with `SGXD` (name offset, header size, data size, then chunks
   RGND/SEQD/WAVE/NAME); a WAVE entry is 56 bytes: codec 3 = PS ADPCM, rate at +12, samples +32, size +44, offset +48. gt5prace = 52 race effects, gt5pshop, crowds.
 - Long edits: Detent's straight cut drifted by up to 9 frames over 41 clips; joining on frames counted from the start of the song removes it.
+## (bp) 2026-12-27: the launcher moves
+- `launcher/src/motion.h` = clock, easing, springs and picture layers. GDI+ draws each layer once (photo, map, dial, calendar, icons, a whole sub page); SSE2 loops put them together 60 times a second. 1280x720: mean 5 ms a picture, worst 13 ms. Live: about half of one core on My Page in front, a twelfth on a resting sub page, nothing when minimised, behind another window or while the game runs.
+- A sub page is drawn again only when something changed (`g_dirty`, set by repaint()) or still moves (`g_live`, set by glide() and Spring). A new effect inside a page must use those two or set `g_live`, or it freezes half way.
+- `--film FILE` runs through every page with a made-up clock and writes raw BGRA pictures plus the time each part took; `--shot` and `--still` have no motion; `--front` animates behind other windows (to measure). Do not tie motion to Windows' own "animation effects" switch: it is off on many gaming PCs, and then nothing moved at all.
+- Play: the game starts at once, the 0.9 s animation runs meanwhile, then the window is minimised (`launched()`).
+- The launcher's background was the loading tunnel: the game takes that photo 8 s after My Page is built, also when the player had already gone on to a race. A press of a face button or START now drops the waiting photo (pad.cpp -> gpu_mypage_left).

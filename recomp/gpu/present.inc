@@ -298,6 +298,7 @@ static void pres_dump(ID3D11Texture2D* t, const char* name) {
 static bool pres_based(Surf& s) { return P.baseNew && P.baseOff == s.off; }   // the scene has arrived in this picture
 // A picture of My Page without the menu over it, for the launcher's background: data\mypage.bmp, 1600x900, each time the page has been open for eight seconds (it fades in slowly).
 extern "C" __declspec(dllexport) void gpu_mypage() { SNAP.at = (GetTickCount() + 8000) | 1; }
+extern "C" __declspec(dllexport) void gpu_mypage_left() { SNAP.at = 0; }   // before, a race started within eight seconds left the loading tunnel as the launcher's background
 static void snap_take(Surf& s) {
     int late = SNAP.at ? (int)(GetTickCount() - SNAP.at) : -1; if (late > 4000) SNAP.at = 0;   // another page by now
     if (late < 0 || late > 4000 || s.w < P.sw || s.h < P.sh || P.sw < 1600) return;

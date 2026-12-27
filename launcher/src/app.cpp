@@ -18,6 +18,10 @@
 
 using namespace Gdiplus;
 
+#include <map>
+#include <cmath>
+#include <mmsystem.h>
+#include "motion.h"
 static const int W = 1600, H = 900;   // the game's picture; the window shows it at 0.8 (1280x720) on a 96 dpi screen
 static const float UNIT = 0.8f;
 static const UINT WM_WORK_DONE = WM_APP + 1, WM_GAME_EXIT = WM_APP + 2;
@@ -44,7 +48,9 @@ struct App {
     bool playing = false;
     // looks
     int section = S_PICTURE;
-    int shown = -1; ULONGLONG since = 0;   // page transition
+    int shown = -1; double since = 0;   // page transition
+    double launch = 0;               // Play was pressed: the start animation
+    int down = ID_NONE; float px = -1, py = -1; double pressed = -9999; float mx = 0, my = 0;   // button held, last click, mouse place (-1..1)
     Page from = P_HOME;              // where Verify was started
 };
 static App A;
@@ -122,7 +128,7 @@ static void load_ini() { if (!A.ini.load(ini_path())) A.ini.parse(default_ini())
 static void say(Level l, const wstring& m) { A.message = m; A.message_level = l; }
 static bool disc_ok() { return A.have_disc && A.disc.usable(); }
 static bool elf_ok() { return !A.elf_f.empty() && worst(A.elf_f) < FAIL; }
-static void repaint() { if (A.wnd) InvalidateRect(A.wnd, nullptr, FALSE); }
+static void repaint() { g_dirty = true; if (A.wnd) InvalidateRect(A.wnd, nullptr, FALSE); }
 static void begin_change() {   // leaving the main screen (or a page under it) for the wizard
     if (A.changing || A.page < P_HOME) return;
     A.changing = true; A.old_disc = A.disc; A.old_elf = A.elf; A.old_elf_f = A.elf_f;
@@ -215,7 +221,7 @@ static void play() {
     wstring err; HANDLE p = start_game(L"", err);
     if (!p) { say(FAIL, err); return; }
     A.playing = true; say(INFO, L"The game is running.");
-    ShowWindow(A.wnd, SW_MINIMIZE);
+    if (g_still) ShowWindow(A.wnd, SW_MINIMIZE); else A.launch = ms();   // the game loads while the animation runs
     std::thread([p] { WaitForSingleObject(p, INFINITE); DWORD c = 1; GetExitCodeProcess(p, &c); CloseHandle(p); PostMessageW(A.wnd, WM_GAME_EXIT, c, 0); }).detach();
 }
 
@@ -223,7 +229,6 @@ static void play() {
 // The game's own screens, drawn again with lines and shapes: its main page (My Page) for the main screen, its Options and list screens for the rest.
 // All positions are those of the game in a 1600x900 picture. Nothing here is taken from the disc; the photo behind the main screen is saved by the user's own game (data\mypage.bmp).
 static const Color INK(255, 232, 232, 234), DIM(255, 158, 158, 162), FAINT(255, 112, 112, 116), LINE(255, 176, 176, 180), GOOD(255, 120, 206, 130), WARNC(255, 236, 188, 80), BAD(255, 240, 70, 70), RED(255, 224, 22, 34);
-static const DWORD ANIM_MS = 260;
 #define THIN L"Segoe UI Light"
 #define SEMI L"Segoe UI"
 #define BOLD L"Segoe UI Semibold"
@@ -272,7 +277,17 @@ static void mirror(Graphics& g, const std::function<void(Graphics&)>& f, const R
     }
     g.Restore(st);
 }
+static Color fade(Color c, float k) { return Color((BYTE)(c.GetA() * clamp1(k)), c.GetR(), c.GetG(), c.GetB()); }
+static Color mixc(Color a, Color b, float k) { auto m = [k](int x, int y) { return (BYTE)(x + (y - x) * k); }; return Color(m(a.GetA(), b.GetA()), m(a.GetR(), b.GetR()), m(a.GetG(), b.GetG()), m(a.GetB(), b.GetB())); }
+static void setup(Graphics& g, float s, float ox = 0, float oy = 0) { g.TranslateTransform(-ox, -oy); g.ScaleTransform(s, s); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetPixelOffsetMode(PixelOffsetModeHighQuality); g.SetTextRenderingHint(TextRenderingHintAntiAlias); }
+// draws something into a layer of its own
+static void make(Layer& l, const RectF& r, float s, const std::function<void(Graphics&)>& f) {
+    l.x = (int)floorf(r.X * s); l.y = (int)floorf(r.Y * s); l.size((int)ceilf(r.Width * s) + 1, (int)ceilf(r.Height * s) + 1);
+    Bitmap b(l.w, l.h, l.w * 4, PixelFormat32bppPARGB, (BYTE*)l.p.data()); Graphics g(&b); setup(g, s, (float)l.x, (float)l.y); f(g); g.Flush(FlushIntentionSync);
+}
 static bool hot(int id) { return A.hover == id || (A.keys && A.focus == id); }
+static std::map<int, float> g_heat;   // how far each button is lit
+static float heat(int id, bool en = true) { return glide(g_heat[id], en && hot(id) ? 1.f : 0.f, 16); }
 static void hit(const RectF& r, int id, bool enabled = true) { hits.push_back({r, id, enabled}); }
 // the arrow of the game
 static void pointer(Graphics& g, float x, float y, float s = 1) {
@@ -280,13 +295,14 @@ static void pointer(Graphics& g, float x, float y, float s = 1) {
     SolidBrush b(Color(255, 236, 236, 238)), d(Color(255, 120, 120, 126)); Pen p(Color(255, 20, 20, 22), 2.2f * s); p.SetLineJoin(LineJoinRound); g.DrawPolygon(&p, a, 4); g.FillPolygon(&b, a, 4); g.FillPolygon(&d, l, 3);
 }
 // button of the game's message boxes: black pill, red ring when chosen
-static void button(Graphics& g, const RectF& r, const wstring& label, int id, bool chosen = false, bool enabled = true, float size = 24) {
-    bool h = enabled && hot(id); float rad = r.Height / 2 - 0.5f;
-    shade(g, r, Color(255, 58, 58, 62), Color(255, 4, 4, 5), rad);
+static void button(Graphics& g, const RectF& at, const wstring& label, int id, bool chosen = false, bool enabled = true, float size = 24) {
+    bool h = enabled && hot(id); float k = heat(id, enabled), in = enabled && A.down == id && !g_still ? 2.f : 0; RectF r(at.X + in, at.Y + in, at.Width - in * 2, at.Height - in * 2); float rad = r.Height / 2 - 0.5f;
+    shade(g, r, in ? Color(255, 30, 30, 33) : mixc(Color(255, 58, 58, 62), Color(255, 96, 34, 40), k), Color(255, 4, 4, 5), rad);
     shade(g, RectF(r.X + 5, r.Y + 2, r.Width - 10, r.Height * 0.44f), Color(enabled ? 62 : 20, 255, 255, 255), Color(6, 255, 255, 255), r.Height * 0.2f);
-    if (h) { edge(g, r, Color(110, 230, 20, 34), rad, 7); edge(g, r, Color(255, 214, 40, 54), rad, 2.6f); } else edge(g, r, chosen ? Color(255, 220, 220, 224) : Color(enabled ? 255 : 90, 104, 104, 110), rad, chosen ? 2.4f : 2.f);
+    edge(g, r, chosen ? Color(255, 220, 220, 224) : Color(enabled ? 255 : 90, 104, 104, 110), rad, chosen ? 2.4f : 2.f);
+    if (k > 0.01f) { for (int i = 0; i < 3; i++) edge(g, r, Color((BYTE)(48 * k), 240, 24, 38), rad, 5 + i * 4 * k); edge(g, r, Color((BYTE)(255 * k), 226, 44, 58), rad, 2.6f); }
     line(g, label, r.X, r.Y + r.Height / 2 - 1, r.Width, size, enabled ? h || chosen ? Color(255, 255, 255, 255) : INK : FAINT, CENTER);
-    hit(r, id, enabled); if (h && A.keys) pointer(g, r.X + r.Width * 0.62f, r.Y + r.Height * 0.62f);
+    hit(at, id, enabled); if (h && A.keys) pointer(g, r.X + r.Width * 0.62f, r.Y + r.Height * 0.62f);
 }
 static Color level_color(Level l) { return l == OK ? GOOD : l == INFO ? DIM : l == WARN ? WARNC : BAD; }
 static void mark(Graphics& g, float x, float y, Level l) {   // 22 wide
@@ -335,11 +351,11 @@ static void icon_path(GraphicsPath& p, int n) {   // about 84 x 66, centre 0
         box(-16, -34, 32, 16, 4); box(-40, -20, 80, 23, 3); poly({{-37, 3}, {37, 3}, {37, 32}, {-37, 32}}); box(-27, -3, 13, 13, 2); box(14, -3, 13, 13, 2);
     }
 }
-static void icon(Graphics& g, int n, float cx, float cy, float s, bool on) {
-    GraphicsPath p; icon_path(p, n); Matrix m(s, 0, 0, s, cx, cy); p.Transform(&m); p.SetFillMode(FillModeAlternate);
-    if (on) for (int i = 0; i < 6; i++) { Pen q(Color(16, 255, 255, 255), (24.f - i * 3.4f) * s); q.SetLineJoin(LineJoinRound); g.DrawPath(&q, &p); }
-    SolidBrush core(Color(on ? 150 : 110, 0, 0, 0)); g.FillPath(&core, &p);
-    Pen dark(Color(200, 0, 0, 0), 7.4f * s), light(on ? Color(255, 250, 250, 252) : Color(255, 178, 178, 182), 4.6f * s), in(on ? Color(255, 96, 96, 100) : Color(255, 62, 62, 65), 1.5f * s);
+static void icon(Graphics& g, int n, float cx, float cy, float s, float on, float turn = 0) {
+    GraphicsPath p; icon_path(p, n); Matrix m(s, 0, 0, s, cx, cy); m.Rotate(turn); p.Transform(&m); p.SetFillMode(FillModeAlternate);
+    if (on > 0.02f) for (int i = 0; i < 6; i++) { Pen q(Color((BYTE)(16 * std::min(on, 1.f) + 0.5f), 255, 255, 255), (24.f - i * 3.4f) * s); q.SetLineJoin(LineJoinRound); g.DrawPath(&q, &p); }
+    float k = clamp1(on); SolidBrush core(Color((BYTE)(110 + 40 * k), 0, 0, 0)); g.FillPath(&core, &p);
+    Pen dark(Color(200, 0, 0, 0), 7.4f * s), light(mixc(Color(255, 178, 178, 182), Color(255, 250, 250, 252), k), 4.6f * s), in(mixc(Color(255, 62, 62, 65), Color(255, 96, 96, 100), k), 1.5f * s);
     for (Pen* q : {&dark, &light, &in}) { q->SetLineJoin(LineJoinRound); g.DrawPath(q, &p); }
 }
 static void car_icon(Graphics& g, float cx, float cy) {
@@ -370,6 +386,16 @@ static void world(Graphics& g) {   // tilted map with the race towns
     Color c(118, 200, 200, 204); stretched(g, L"LOS ANGELES", 560, 173, 113, 13, c, NAV, 0); stretched(g, L"NEW YORK", 778, 143, 86, 13, c, NAV, 0); stretched(g, L"LONDON", 936, 79, 68, 13, c, NAV, 0); stretched(g, L"TOKYO", 1291, 49, 53, 13, c, NAV, 0);
     g.Restore(st);
 }
+// rings around the race towns and a light flying from one to the next
+static void world_alive(Graphics& g, double t) {
+    static const PointF C[] = {{607, 181}, {766, 158}, {1002, 87}, {1277, 43}};
+    for (int i = 0; i < 4; i++) { float p = (float)fmod(t / 2600 + i * 0.27, 1.0), r = 3 + 17 * ease_out(p); Pen q(Color((BYTE)(190 * (1 - p) * (1 - p)), 255, 40, 40), 1.6f); g.DrawEllipse(&q, C[i].X - r, C[i].Y - r * 0.72f, r * 2, r * 1.44f); }
+    double leg = fmod(t / 2100, 6.0); int n = (int)leg; bool back = n >= 3; int a = back ? 6 - n : n, b = back ? a - 1 : a + 1; float f = (float)(leg - n) * 1.35f;
+    for (int i = 0; i < 16; i++) {
+        float q = f - i * 0.017f; if (q < 0 || q > 1) continue; q = q * q * (3 - 2 * q); float x = C[a].X + (C[b].X - C[a].X) * q, y = C[a].Y + (C[b].Y - C[a].Y) * q - 34 * sinf(q * 3.1416f), r = 2.9f * (1 - i / 17.f) + 0.4f;
+        SolidBrush s(Color((BYTE)(230 * (1 - i / 16.f)), 255, (BYTE)(210 - i * 10), (BYTE)(190 - i * 11))); g.FillEllipse(&s, x - r, y - r, r * 2, r * 2);
+    }
+}
 static const float DIAL_X = 1158, DIAL_Y = 120;
 static void clock_face(Graphics& g) {
     RectF r(DIAL_X - 90, DIAL_Y - 90, 180, 180); { GraphicsPath e; e.AddEllipse(r); LinearGradientBrush b(r, Color(190, 0, 0, 0), Color(24, 0, 0, 0), LinearGradientModeVertical); g.FillPath(&b, &e); }
@@ -381,27 +407,32 @@ static void hand(Graphics& g, double turn, float len, float tail, float wide, Co
     float s = (float)sin(turn * 6.2831853), k = -(float)cos(turn * 6.2831853); PointF v[] = {{DIAL_X + s * len, DIAL_Y + k * len}, {DIAL_X - k * wide - s * tail, DIAL_Y + s * wide - k * tail}, {DIAL_X + k * wide - s * tail, DIAL_Y - s * wide - k * tail}};
     PointF d[3]; for (int i = 0; i < 3; i++) d[i] = {v[i].X + 2, v[i].Y + 3}; SolidBrush sh(Color(110, 0, 0, 0)), b(c); g.FillPolygon(&sh, d, 3); g.FillPolygon(&b, v, 3);
 }
-static void clock_hands(Graphics& g, const SYSTEMTIME& t) {
-    double m = t.wMinute + t.wSecond / 60.0; hand(g, (t.wHour % 12 + m / 60) / 12, 48, 10, 3.2f, Color(255, 214, 214, 218)); hand(g, m / 60, 77, 12, 2.8f, Color(255, 214, 214, 218)); hand(g, t.wSecond / 60.0, 82, 22, 2.6f, Color(255, 226, 8, 8));
+static void clock_hands(Graphics& g, const SYSTEMTIME& t, float in) {   // in: 0..1, the hands run up from twelve when the page opens
+    float f = t.wMilliseconds / 1000.f; double sec = g_still ? t.wSecond : t.wSecond - 1 + (f < 0.22f ? ease_back(f / 0.22f) : 1.f);   // a tick that swings a little too far
+    double m = t.wMinute + t.wSecond / 60.0; hand(g, (t.wHour % 12 + m / 60) / 12 * in, 48, 10, 3.2f, Color(255, 214, 214, 218)); hand(g, m / 60 * in, 77, 12, 2.8f, Color(255, 214, 214, 218)); hand(g, sec / 60.0 + (in - 1) * 1.5, 82, 22, 2.6f, Color(255, 226, 8, 8));
 }
 static void cloud(Graphics& g, float x, float y, float s, Color c) {
     GraphicsPath p; p.SetFillMode(FillModeWinding); p.AddEllipse(x - 17 * s, y - 3 * s, 17 * s, 14 * s); p.AddEllipse(x - 10 * s, y - 12 * s, 20 * s, 20 * s); p.AddEllipse(x + 1 * s, y - 6 * s, 17 * s, 17 * s); p.AddRectangle(RectF(x - 9 * s, y + 2 * s, 19 * s, 9 * s));
     LinearGradientBrush b(RectF(x - 20 * s, y - 14 * s, 40 * s, 28 * s), c, Color(255, (BYTE)(c.GetR() * 0.68), (BYTE)(c.GetG() * 0.69), (BYTE)(c.GetB() * 0.72)), LinearGradientModeVertical); g.FillPath(&b, &p);
 }
-static void sky(Graphics& g, int n, float x, float y) {
+static void sky(Graphics& g, int n, float x, float y, float t) {   // t: seconds, moves sun, clouds, rain and snow
     bool sun = n == 1 || n == 2 || n == 4 || n == 5, moon = n >= 18 && n <= 20, wet = (n >= 6 && n <= 11) || n == 21;
     if (sun || moon) { float ox = n == 1 || n == 2 || n == 18 ? 0 : 7, oy = ox ? -7 : 0; GraphicsPath e; e.AddEllipse(x + ox - 17, y + oy - 17, 34.f, 34.f); PathGradientBrush b(&e); Color out = moon ? Color(255, 132, 132, 126) : n == 2 ? Color(255, 240, 90, 20) : Color(255, 250, 150, 20); int k = 1;
         b.SetCenterPoint(PointF(x + ox - 5, y + oy - 6)); b.SetCenterColor(moon ? Color(255, 226, 226, 216) : Color(255, 255, 236, 120)); b.SetSurroundColors(&out, &k);
-        if (sun) for (int i = 0; i < 12; i++) { double a = i * 0.5236; Pen p(Color(210, 255, 190, 60), 2.6f); g.DrawLine(&p, x + ox + (float)cos(a) * 19, y + oy + (float)sin(a) * 19, x + ox + (float)cos(a) * 24, y + oy + (float)sin(a) * 24); } g.FillPath(&b, &e); }
-    if (n == 5 || n == 20) cloud(g, x + 1, y + 5, 1.15f, Color(255, 232, 232, 236)); else if (n == 4 || n == 19) cloud(g, x - 7, y + 8, 0.8f, Color(255, 240, 240, 244)); else if (wet || n == 12 || n == 14) cloud(g, x, y - 5, 1.2f, n >= 7 && n != 12 ? Color(255, 176, 178, 186) : Color(255, 220, 221, 226));
-    if (wet) { int k = n == 6 ? 2 : n == 8 || n == 9 ? 5 : 3; for (int i = 0; i < k; i++) { float a = x - 14 + 28.f * (i + 0.5f) / k; Pen p(Color(255, 90, 160, 240), 2.4f); p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); g.DrawLine(&p, a + 2, y + 12, a - 2, y + 21); } }
-    if (n == 11 || n == 12 || n == 14) for (int i = 0; i < 3; i++) { float a = x - 10 + i * 10.f, b = y + 16 + (i & 1) * 5; Pen p(Color(255, 245, 250, 255), 1.6f); for (int k = 0; k < 3; k++) { double t = k * 1.0472; g.DrawLine(&p, a - (float)cos(t) * 4, b - (float)sin(t) * 4, a + (float)cos(t) * 4, b + (float)sin(t) * 4); } }
-    if (n == 9 || n == 10) { PointF v[] = {{x + 3, y - 2}, {x - 7, y + 12}, {x - 1, y + 12}, {x - 5, y + 24}, {x + 8, y + 8}, {x + 1, y + 8}, {x + 8, y - 2}}; SolidBrush b(Color(255, 255, 214, 60)); g.FillPolygon(&b, v, 7); }
+        if (sun) for (int i = 0; i < 12; i++) { double a = i * 0.5236 + t * 0.35; Pen p(Color(210, 255, 190, 60), 2.6f); g.DrawLine(&p, x + ox + (float)cos(a) * 19, y + oy + (float)sin(a) * 19, x + ox + (float)cos(a) * (24 + 1.6f * sinf(t * 3 + i * 3.1416f)), y + oy + (float)sin(a) * (24 + 1.6f * sinf(t * 3 + i * 3.1416f))); } g.FillPath(&b, &e); }
+    float cx = x; x += 2.4f * sinf(t * 0.9f); if (n == 5 || n == 20) cloud(g, x + 1, y + 5, 1.15f, Color(255, 232, 232, 236)); else if (n == 4 || n == 19) cloud(g, x - 7, y + 8, 0.8f, Color(255, 240, 240, 244)); else if (wet || n == 12 || n == 14) cloud(g, x, y - 5, 1.2f, n >= 7 && n != 12 ? Color(255, 176, 178, 186) : Color(255, 220, 221, 226));
+    x = cx; if (wet) { int k = n == 6 ? 2 : n == 8 || n == 9 ? 5 : 3; for (int i = 0; i < k; i++) { float a = x - 14 + 28.f * (i + 0.5f) / k; Pen p(Color(255, 90, 160, 240), 2.4f); p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); float d = t > 0 ? fmodf(t * 1.9f + i * 0.37f, 1.f) : 0.4f; p.SetColor(Color((BYTE)(255 * std::min(1.f, 3.4f * (1 - d))), 90, 160, 240)); g.DrawLine(&p, a + 2 - d * 3, y + 8 + d * 11, a - 2 - d * 3, y + 16 + d * 11); } }
+    if (n == 11 || n == 12 || n == 14) for (int i = 0; i < 3; i++) { float d = fmodf(t * 0.45f + i * 0.31f, 1.f), a = x - 10 + i * 10.f + (t > 0 ? 3 * sinf(t * 2 + i) : 0), b = t > 0 ? y + 9 + d * 18 : y + 16 + (i & 1) * 5; Pen p(Color(t > 0 ? (BYTE)(255 * std::min(1.f, 3 * (1 - d))) : 255, 245, 250, 255), 1.6f); for (int k = 0; k < 3; k++) { double q = k * 1.0472 + t; g.DrawLine(&p, a - (float)cos(q) * 4, b - (float)sin(q) * 4, a + (float)cos(q) * 4, b + (float)sin(q) * 4); } }
+    if (n == 9 || n == 10) { PointF v[] = {{x + 3, y - 2}, {x - 7, y + 12}, {x - 1, y + 12}, {x - 5, y + 24}, {x + 8, y + 8}, {x + 1, y + 8}, {x + 8, y - 2}}; float f = t > 0 ? fmodf(t, 2.6f) : 0; SolidBrush b(f < 0.09f || (f > 0.17f && f < 0.4f) ? Color(255, 255, 236, 150) : Color(t > 0 ? 170 : 255, 255, 214, 60)); g.FillPolygon(&b, v, 7); }
+}
+static void now_utc(SYSTEMTIME& t, bool local) {   // the real time (moved on by the made-up clock while filming)
+    FILETIME f; GetSystemTimeAsFileTime(&f); if (g_fake >= 0) { static uint64_t z = ((uint64_t)f.dwHighDateTime << 32) + f.dwLowDateTime; uint64_t v = z + (uint64_t)(g_fake * 10000); f.dwHighDateTime = (DWORD)(v >> 32); f.dwLowDateTime = (DWORD)v; }
+    if (local) { SYSTEMTIME u; FileTimeToSystemTime(&f, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &t); } else { FileTimeToSystemTime(&f, &t); }
 }
 static void weather(Graphics& g) {   // the same usual weather as in the game, one town after the other; not live
-    SYSTEMTIME u; GetSystemTime(&u); int id = 1 + (int)((u.wHour * 3600 + u.wMinute * 60 + u.wSecond) / 10 % 21); MpWeather w = mp_forecast(id, u.wYear, u.wMonth, u.wDay, u.wHour);
+    SYSTEMTIME u; now_utc(u, false); int id = 1 + (int)((u.wHour * 3600 + u.wMinute * 60 + u.wSecond) / 10 % 21); MpWeather w = mp_forecast(id, u.wYear, u.wMonth, u.wDay, u.wHour);
     line(g, widen(w.name), 1311, 102, 200, 20, INK, 0, BOLD); grad(g, RectF(1311, 121, 153, 1.4f), Color(220, 190, 190, 194), Color(60, 190, 190, 194), true);
-    sky(g, w.sky, 1347, 161); line(g, std::to_wstring(w.temp), 1380, 152, 74, 30, INK, RIGHT, BOLD); line(g, L"\u00B0C", 1380, 189, 74, 18, INK, RIGHT, BOLD);
+    sky(g, w.sky, 1347, 161, g_still ? 0.f : (float)fmod(ms() / 1000, 3600) + 0.01f); line(g, std::to_wstring(w.temp), 1380, 152, 74, 30, INK, RIGHT, BOLD); line(g, L"\u00B0C", 1380, 189, 74, 18, INK, RIGHT, BOLD);
 }
 static void calendar(Graphics& g, const SYSTEMTIME& t) {
     static const wchar_t* MONTH[] = {L"January", L"February", L"March", L"April", L"May", L"June", L"July", L"August", L"September", L"October", L"November", L"December"}; static const int DAYS[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
@@ -418,30 +449,38 @@ static void calendar(Graphics& g, const SYSTEMTIME& t) {
 // ---- backgrounds ---------------------------------------------------------------------------------------------
 static const wchar_t* TILE[7] = {L"Play", L"Picture", L"Effects", L"Controls", L"Game Files", L"Verify", L"Folder"};
 static float tile_x(int i) { return 265.f + i * 178; }
-static void tile(Graphics& g, int i, bool on) {
-    float x = tile_x(i); bool en = i == 0 ? !A.playing : i == 5 ? disc_ok() && !A.playing : true;
-    auto f = [=](Graphics& q) { icon(q, i, x, 722, on ? 1.05f : 1.f, on); }; mirror(g, f, RectF(x - 62, 668, 124, 96), 764, 44, on ? 0.3f : 0.2f); f(g);
-    if (on) { GraphicsPath e; e.AddEllipse(x - 100, 764.f, 200.f, 72.f); PathGradientBrush b(&e); Color none(0, 255, 255, 255); int n = 1; b.SetCenterColor(Color(34, 255, 255, 255)); b.SetSurroundColors(&none, &n); g.FillPath(&b, &e); }
-    line(g, i == 0 && A.playing ? L"Running" : TILE[i], x - 89, 800, 178, 25, on ? Color(255, 240, 240, 242) : en ? Color(255, 154, 154, 157) : FAINT, CENTER, BOLD);
+static bool tile_on(int i) { return i == 0 ? !A.playing : i == 5 ? disc_ok() && !A.playing : true; }
+static void tile(Graphics& g, int i, float k, float lift = 0, float turn = 0, float grow = 0) {   // k: 0 resting .. 1 chosen (a little more while it springs)
+    float x = tile_x(i), s = 1 + 0.1f * k + grow, y = 722 - lift;
+    auto f = [=](Graphics& q) { icon(q, i, x, y, s, k, turn); }; mirror(g, f, RectF(x - 66, 660, 132, 104), 764, 44, 0.2f + 0.1f * clamp1(k)); f(g);
+    if (k > 0.02f) { GraphicsPath e; e.AddEllipse(x - 100, 764.f, 200.f, 72.f); PathGradientBrush b(&e); Color none(0, 255, 255, 255); int n = 1; b.SetCenterColor(Color((BYTE)(34 * clamp1(k)), 255, 255, 255)); b.SetSurroundColors(&none, &n); g.FillPath(&b, &e); }
+    line(g, i == 0 && A.playing ? L"Running" : TILE[i], x - 89, 800, 178, 25, mixc(tile_on(i) ? Color(255, 154, 154, 157) : FAINT, Color(255, 240, 240, 242), clamp1(k)), CENTER, BOLD);
 }
-static Bitmap* photo() {   // the user's car, saved by the game (which must be able to replace the file: do not keep it open)
+static Bitmap* photo(int w, int h) {   // the user's car, saved by the game (which must be able to replace the file: do not keep it open)
     Bitmap f((A.dir + L"\\data\\mypage.bmp").c_str()); if (f.GetLastStatus() != Ok || f.GetWidth() < 640) return nullptr;
-    Bitmap* b = new Bitmap(W, H, PixelFormat32bppPARGB); Graphics g(b); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.DrawImage(&f, 0, 0, W, H); return b;
+    Bitmap* b = new Bitmap(w, h, PixelFormat32bppPARGB); Graphics g(b); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.DrawImage(&f, 0, 0, w, h); return b;
 }
-static void background(Graphics& g, bool home) {
-    fill(g, RectF(0, 0, W, H), Color(255, 0, 0, 0));
-    if (!home) { grad(g, RectF(0, 690, W, 210), Color(255, 0, 0, 0), Color(255, 34, 34, 35)); return; }
-    if (Bitmap* p = photo()) { g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.DrawImage(p, 0, 0, W, H); delete p; }
-    else {   // no picture yet: an empty hall with one lamp
-        grad(g, RectF(0, 0, W, 520), Color(255, 10, 11, 13), Color(255, 46, 48, 52)); grad(g, RectF(0, 520, W, 380), Color(255, 62, 63, 66), Color(255, 12, 12, 13));
-        GraphicsPath e; e.AddEllipse(420.f, 380.f, 1000.f, 330.f); PathGradientBrush b(&e); Color none(0, 220, 220, 226); int n = 1; b.SetCenterColor(Color(110, 220, 222, 230)); b.SetSurroundColors(&none, &n); g.FillPath(&b, &e);
-        GraphicsPath c; PointF v[] = {{860, 0}, {980, 0}, {1330, 545}, {510, 545}}; c.AddPolygon(v, 4); LinearGradientBrush l(RectF(0, 0, 10, 546), Color(44, 230, 232, 240), Color(0, 230, 232, 240), LinearGradientModeVertical); g.FillPath(&l, &c);
+// The layers of the main page. Each is drawn once for a window size and day, then only moved.
+static const float ROOM = 1.07f;   // the photo is this much larger than the window, so that it can wander
+static struct { Layer photo, shade, map, dial, title, days, foot, tile[7], key, car; } L;
+static void hall(Graphics& g) {   // no picture yet: an empty hall with one lamp
+    grad(g, RectF(0, 0, W, 520), Color(255, 10, 11, 13), Color(255, 46, 48, 52)); grad(g, RectF(0, 520, W, 380), Color(255, 62, 63, 66), Color(255, 12, 12, 13));
+    GraphicsPath e; e.AddEllipse(420.f, 380.f, 1000.f, 330.f); PathGradientBrush b(&e); Color none(0, 220, 220, 226); int n = 1; b.SetCenterColor(Color(110, 220, 222, 230)); b.SetSurroundColors(&none, &n); g.FillPath(&b, &e);
+    GraphicsPath c; PointF v[] = {{860, 0}, {980, 0}, {1330, 545}, {510, 545}}; c.AddPolygon(v, 4); LinearGradientBrush l(RectF(0, 0, 10, 546), Color(44, 230, 232, 240), Color(0, 230, 232, 240), LinearGradientModeVertical); g.FillPath(&l, &c);
+}
+static void home_layers(float s, bool new_photo) {
+    if (new_photo || L.photo.w != (int)(W * s * ROOM)) {
+        L.photo.size((int)(W * s * ROOM), (int)(H * s * ROOM)); Bitmap b(L.photo.w, L.photo.h, L.photo.w * 4, PixelFormat32bppPARGB, (BYTE*)L.photo.p.data()); Graphics g(&b);
+        if (Bitmap* p = photo(L.photo.w, L.photo.h)) { g.DrawImage(p, 0, 0, L.photo.w, L.photo.h); delete p; } else { setup(g, s * ROOM); hall(g); }
     }
-    fill(g, RectF(0, 0, W, H), Color(46, 0, 0, 0)); fill(g, RectF(0, 0, W, 233), Color(158, 8, 9, 11)); fill(g, RectF(0, 233, 548, 667), Color(128, 4, 4, 5)); grad(g, RectF(1180, 0, 420, H), Color(0, 0, 0, 0), Color(96, 0, 0, 0), true);
-    grad(g, RectF(0, 600, W, 240), Color(0, 0, 0, 0), Color(232, 0, 0, 0)); fill(g, RectF(0, 840, W, 60), Color(232, 0, 0, 0));
-    world(g); clock_face(g); logo(g); big_title(g, L"My Page", false); SYSTEMTIME t; GetLocalTime(&t); calendar(g, t);
-    line(g, L"Unofficial PC port. Gran Turismo is a trademark of Sony Interactive Entertainment Inc.", 0, 849, W, 13, Color(255, 96, 96, 99), CENTER, NAV);
-    for (int i = 0; i < 7; i++) tile(g, i, false);
+    make(L.shade, RectF(0, 0, W, H), s, [](Graphics& g) {
+        fill(g, RectF(0, 0, W + 2, H + 2), Color(46, 0, 0, 0)); fill(g, RectF(0, 0, W + 2, 233), Color(158, 8, 9, 11)); fill(g, RectF(0, 233, 548, 669), Color(128, 4, 4, 5)); grad(g, RectF(1180, 0, 422, H + 2), Color(0, 0, 0, 0), Color(96, 0, 0, 0), true);
+        grad(g, RectF(0, 600, W + 2, 240), Color(0, 0, 0, 0), Color(232, 0, 0, 0)); fill(g, RectF(0, 840, W + 2, 62), Color(232, 0, 0, 0)); });
+    make(L.map, RectF(430, 0, 1170, 234), s, world); make(L.dial, RectF(DIAL_X - 96, DIAL_Y - 96, 192, 192), s, clock_face); make(L.title, RectF(80, 44, 860, 158), s, [](Graphics& g) { logo(g); big_title(g, L"My Page", false); });
+    SYSTEMTIME t; GetLocalTime(&t); make(L.days, RectF(127, 256, 380, 390), s, [&](Graphics& g) { calendar(g, t); });
+    make(L.foot, RectF(0, 836, W, 26), s, [](Graphics& g) { line(g, L"Unofficial PC port. Gran Turismo is a trademark of Sony Interactive Entertainment Inc.", 0, 849, W, 13, Color(255, 96, 96, 99), CENTER, NAV); });
+    make(L.key, RectF(1318, 24, 282, 58), s, [](Graphics& g) { prompt(g, L"\u21B5", L"Accept"); }); make(L.car, RectF(120, 184, 44, 34), s, [](Graphics& g) { car_icon(g, 141, 200); });
+    for (int i = 0; i < 7; i++) make(L.tile[i], RectF(tile_x(i) - 89, 656, 178, 172), s, [i](Graphics& g) { tile(g, i, 0); });
 }
 
 // ---- pages -----------------------------------------------------------------------------------------------------
@@ -449,18 +488,55 @@ static wstring value_label(const Ini& ini, const Opt& o) { string v = opt_value(
 static int home_tile() { return A.hover >= ID_TILE && A.hover < ID_TILE + 7 ? A.hover - ID_TILE : A.focus >= ID_TILE && A.focus < ID_TILE + 7 ? A.focus - ID_TILE : 0; }
 static bool home_box() { return A.page == P_HOME && !A.message.empty() && A.message_level >= WARN; }
 static void box(Graphics& g, const RectF& r) { grad(g, r, Color(248, 52, 52, 54), Color(248, 26, 26, 27)); fill(g, RectF(r.X, r.Y, r.Width, 2), Color(255, 74, 74, 77)); grad(g, RectF(r.X, r.Y + 2, r.Width, 16), Color(150, 0, 0, 0), Color(0, 0, 0, 0)); }
-static void page_home(Graphics& g) {
-    SYSTEMTIME t; GetLocalTime(&t); clock_hands(g, t); weather(g); prompt(g, L"\u21B5", L"Accept"); bool modal = home_box();
-    wstring info; int pr = current_preset(A.ini);
-    switch (!A.message.empty() && !modal ? 9 : (t.wMinute * 60 + t.wSecond) / 5 % 4) {   // the game shows car, money and days here in turn
-    case 9: info = A.message; break; case 0: info = L"BCES00104  Version 01.00"; break; case 1: info = wstring(L"Picture: ") + (pr < 0 ? L"Custom" : PRESET_NAME[pr]) + L", " + value_label(A.ini, OPTS[opt_index("res")]); break;
-    case 2: info = A.pc.gpu; break; default: info = L"F1 in the game opens the live menu"; }
-    car_icon(g, 141, 200); line(g, info, 171, 199, 440, 24, INK);
-    int now = home_tile(); tile(g, now, true); if (!modal && (A.keys || !A.hover)) pointer(g, tile_x(now) + 4, 736);
+static Layer g_before; static float g_intro = 1;   // the first opening takes a little longer
+static void page_home(Layer& f, Graphics& g, float s) {
+    SYSTEMTIME t; now_utc(t, true); bool modal = home_box(); double now = ms(), t0 = A.since; auto in = [&](double delay, double len) { return part(t0, delay * g_intro, len * g_intro); };
+    float gone = A.launch ? clamp1((now - A.launch) / 380) : 0, stay = 1 - gone; auto px = [s](float v) { return (int)lroundf(v * s); };
+    // the photo: wanders slowly, follows the mouse a little, and a light glides over the car
+    float sec = g_still ? 0.f : (float)(now / 1000), rush = A.launch ? clamp1((now - A.launch) / 900) : 0; static float mx = 0, my = 0; glide(mx, A.mx, 5); glide(my, A.my, 5);
+    float room = W * s * (ROOM - 1) / 2, roomy = H * s * (ROOM - 1) / 2, open = in(0, 1500), z = 1 + 0.10f * (1 - ease_out(open)) + 0.9f * rush * rush * rush, sweep = g_still ? -9999.f : (float)(fmod(now, 6500) / 2400) * 2.f * W * s - 0.2f * W * s;
+    view(f, L.photo, L.photo.w / 2.f + room * (0.55f * sinf(sec * 0.21f) + 0.4f * mx), L.photo.h / 2.f + roomy * (0.5f * sinf(sec * 0.16f + 1) + 0.4f * my), z, sweep, 95 * s, 0.55f, ease_out(in(0, 700)));
+    blit(f, L.shade, 0, 0, 1 - 0.8f * gone); if (!g_still && g_before.w == f.w && now - t0 < 260) blit(f, g_before, 0, 0, 1 - (float)(now - t0) / 260);   // the page before fades out
+    if (stay > 0) {
+        float a = ease_out(in(120, 520)), up = 1 - a;
+        blit(f, L.map, L.map.x + px(60 * up), L.map.y, a * stay); blit(f, L.title, L.title.x - px(90 * up) - px(120 * gone), L.title.y, a * stay); a = in(200, 420); blit(f, L.dial, L.dial.x, L.dial.y - px(70 * (1 - ease_back(a))) - px(90 * gone), a * stay);
+        // the calendar falls into place day by day
+        if (in(0, 1200) >= 1) blit(f, L.days, L.days.x - px(80 * gone), L.days.y, stay);
+        else { int top = px(392) - L.days.y; a = ease_out(in(160, 400)); blit(f, L.days, L.days.x, L.days.y + px(14 * (1 - a)), a, 0, 0, 1 << 20, top);
+            for (int r = 0; r < 6; r++) for (int c = 0; c < 7; c++) { int x0 = c ? px(127 + c * 54.2f - 1.3f) - L.days.x : 0, x1 = c == 6 ? L.days.w : px(127 + (c + 1) * 54.2f - 1.3f) - L.days.x, y0 = r ? px(392 + r * 41.7f - 1.6f) - L.days.y : top, y1 = std::min(L.days.h, px(392 + (r + 1) * 41.7f - 1.6f) - L.days.y);
+                a = in(240 + (r + c) * 45, 300); blit(f, L.days, L.days.x + x0, L.days.y + y0 + px(26 * (1 - ease_back(a))), a, x0, y0, x1 - x0, y1 - y0); } }
+        blit(f, L.foot, L.foot.x, L.foot.y, stay);
+    }
+    // the seven icons: the chosen one springs up and moves
+    static Spring lit[7], hand_x; static double chosen = 0; static int before = -1; int sel = home_tile(); if (sel != before) { before = sel; chosen = now; } float q = g_still ? 0.f : (float)((now - chosen) / 1000);
+    for (int i = 0; i < 7 && stay > 0.01f; i++) {
+        float e = in(260 + i * 55, 460), k = lit[i].to(i == sel && !gone ? 1.f : 0.f); if (e < 1 || gone || k < 0.01f) { blit(f, L.tile[i], L.tile[i].x, L.tile[i].y + px(70 * (1 - ease_back(e)) + 60 * gone), e * stay); if (e < 1 || gone) continue; }
+        if (k < 0.01f) continue;
+        float w = clamp1(q * 2) * clamp1(k); tile(g, i, k, i == 0 || i == 3 ? 4 * k : 4 * k + 3.5f * w * sinf(q * 2.6f), i == 0 ? 16 * w * sinf(q * 1.9f) : i == 3 ? 5 * w * sinf(q * 3.1f) : 0, i == 5 ? 0.03f * w * sinf(q * 4) : A.down == ID_TILE + i ? -0.07f : 0);
+    }
+    if (stay < 0.02f) { hits.clear(); }
+    else {
+        float a = in(350, 400) * stay; if (!g_still && a > 0.5f) world_alive(g, now); static Layer c; float ca = in(200, 420) * stay; make(c, RectF(DIAL_X - 96, DIAL_Y - 96, 192, 192), s, [&](Graphics& q) { clock_hands(q, t, ease_out(in(250, 1100))); }); blit(f, c, c.x, c.y - px(70 * (1 - ease_back(in(200, 420)))) - px(90 * gone), ca);
+        // weather: one town slides out, the next one in
+        static Layer w; make(w, RectF(1300, 84, 190, 124), s, weather); SYSTEMTIME u; now_utc(u, false); float ph = u.wSecond % 10 + u.wMilliseconds / 1000.f, wi = g_still ? 1.f : ease_out(clamp1(ph / 0.45f)), wo = g_still ? 0.f : clamp1((ph - 9.75f) / 0.25f); blit(f, w, w.x + px(34 * (1 - wi) - 24 * wo), w.y, a * wi * (1 - wo));
+        blit(f, L.key, L.key.x + px(40 * (1 - a)), L.key.y, a); blit(f, L.car, L.car.x, L.car.y, a); wstring info; int pr = current_preset(A.ini); bool own = !A.message.empty() && !modal; float five = (t.wMinute * 60 + t.wSecond) % 5 + t.wMilliseconds / 1000.f;
+        switch (own ? 9 : (t.wMinute * 60 + t.wSecond) / 5 % 4) {   // the game shows car, money and days here in turn
+        case 9: info = A.message; break; case 0: info = L"BCES00104  Version 01.00"; break; case 1: info = wstring(L"Picture: ") + (pr < 0 ? L"Custom" : PRESET_NAME[pr]) + L", " + value_label(A.ini, OPTS[opt_index("res")]); break;
+        case 2: info = A.pc.gpu; break; default: info = L"F1 in the game opens the live menu"; }
+        float ii = g_still || own ? 1.f : ease_out(clamp1(five / 0.4f)) * (1 - clamp1((five - 4.8f) / 0.2f)); line(g, info, 171 + 22 * (1 - ii), 199, 440, 24, fade(INK, ii * a));
+        if (!modal && in(0, 900) >= 1 && (A.keys || !A.hover)) { if (g_still || hand_x.x < 10) hand_x.x = tile_x(sel); hand_x.to(tile_x(sel), 500, 34); pointer(g, hand_x.x + 4, 736 + (g_still ? 0 : 3 * sinf(sec * 4))); }
+    }
+    static double boxed = 0; if (!modal) boxed = 0; else if (!boxed) boxed = now;
     if (modal) {
-        hits.clear(); fill(g, RectF(0, 0, W, H), Color(150, 0, 0, 0)); RectF r(402, 325, 796, 249); box(g, r); line(g, A.message_level == FAIL ? L"Error" : L"Note", 402, 350, 796, 24, DIM, CENTER); text(g, A.message, RectF(450, 376, 700, 110), 23, INK, CENTER | WRAP | MIDDLE);
-        fill(g, RectF(402, 492, 796, 1.4f), Color(255, 84, 84, 88)); bool log = A.message_level == FAIL && file_exists(A.dir + L"\\game.log"); if (log) button(g, RectF(592, 514, 196, 42), L"Open log", ID_LOG); button(g, RectF(log ? 812.f : 702.f, 514, 196, 42), L"OK", ID_OK, !log);
-    } else for (int i = 0; i < 7; i++) hit(RectF(tile_x(i) - 88, 664, 176, 160), ID_TILE + i, i == 0 ? !A.playing : i == 5 ? disc_ok() && !A.playing : true);
+        float p = g_still ? 1.f : clamp1((now - boxed) / 260), e = 0.86f + 0.14f * ease_back(p); hits.clear(); fill(g, RectF(0, 0, W, H), Color((BYTE)(150 * p), 0, 0, 0)); RectF r(402, 325, 796, 249); GraphicsState st = g.Save(); g.TranslateTransform(800, 450); g.ScaleTransform(e, e); g.TranslateTransform(-800, -450);
+        box(g, r); line(g, A.message_level == FAIL ? L"Error" : L"Note", 402, 350, 796, 24, DIM, CENTER); text(g, A.message, RectF(450, 376, 700, 110), 23, INK, CENTER | WRAP | MIDDLE);
+        fill(g, RectF(402, 492, 796, 1.4f), Color(255, 84, 84, 88)); bool log = A.message_level == FAIL && file_exists(A.dir + L"\\game.log"); if (log) button(g, RectF(592, 514, 196, 42), L"Open log", ID_LOG); button(g, RectF(log ? 812.f : 702.f, 514, 196, 42), L"OK", ID_OK, !log); g.Restore(st);
+    } else if (stay > 0.02f) for (int i = 0; i < 7; i++) hit(RectF(tile_x(i) - 88, 664, 176, 160), ID_TILE + i, tile_on(i));
+    if (A.launch) {   // off to the race: streaks of light, then black
+        unsigned r = 7; auto rnd = [&r] { r = r * 1103515245 + 12345; return (r >> 16 & 0x7FFF) / 32768.f; }; float v = clamp1((now - A.launch - 160) / 620);
+        for (int i = 0; i < 90 && v > 0; i++) { float an = rnd() * 6.2832f, at = 130 + rnd() * 700, sp = 0.6f + rnd(), len = (60 + rnd() * 330) * v * v, d = at + 900 * v * v * sp, c = cosf(an), si = sinf(an); Pen p(Color((BYTE)(150 * v * rnd()), 255, 246, 238), 1.2f + 2.6f * rnd() * v); g.DrawLine(&p, 900 + c * d, 440 + si * d * 0.8f, 900 + c * (d + len), 440 + si * (d + len) * 0.8f); }
+        float b = clamp1((now - A.launch - 640) / 260); if (b > 0) fill(g, RectF(-2, -2, W + 4, H + 4), Color((BYTE)(255 * b), 0, 0, 0));
+    }
 }
 // frame of every other page: title, two light lines, buttons under them
 static void sub_page(Graphics& g, const wchar_t* title, const wchar_t* what = L"Accept") {
@@ -475,8 +551,8 @@ static void message_line(Graphics& g) { if (!A.message.empty()) text(g, A.messag
 static void nav(Graphics& g, const wchar_t* left, int lid, const wchar_t* right = nullptr, int rid = 0, bool en = true) { if (left) button(g, RectF(114, 818, 196, 44), left, lid); if (right) button(g, RectF(1290, 818, 196, 44), right, rid, en, en); message_line(g); }
 // a choice of the Options page: name, picture, explanation
 static void choice(Graphics& g, float x, float w, const wchar_t* name, int pic, const wchar_t* about, int id, bool en = true, float y = 318) {
-    bool h = en && hot(id); if (h) { GraphicsPath e; e.AddEllipse(x + w / 2 - 150, y + 20, 300.f, 170.f); PathGradientBrush b(&e); Color none(0, 255, 255, 255); int n = 1; b.SetCenterColor(Color(40, 255, 255, 255)); b.SetSurroundColors(&none, &n); g.FillPath(&b, &e); }
-    line(g, name, x, y + 12, w, 24, h ? Color(255, 255, 255, 255) : en ? DIM : FAINT, CENTER, BOLD); auto f = [=](Graphics& q) { icon(q, pic, x + w / 2, y + 88, 1.15f, h); }; mirror(g, f, RectF(x + w / 2 - 70, y + 30, 140, 106), y + 136, 26, 0.2f); f(g);
+    bool h = en && hot(id); float k = heat(id, en), press = A.down == id && en && !g_still ? 0.06f : 0; if (k > 0.01f) { GraphicsPath e; e.AddEllipse(x + w / 2 - 150, y + 20, 300.f, 170.f); PathGradientBrush b(&e); Color none(0, 255, 255, 255); int n = 1; b.SetCenterColor(Color((BYTE)(44 * k), 255, 255, 255)); b.SetSurroundColors(&none, &n); g.FillPath(&b, &e); }
+    line(g, name, x, y + 12, w, 24, h ? Color(255, 255, 255, 255) : en ? DIM : FAINT, CENTER, BOLD); auto f = [=](Graphics& q) { icon(q, pic, x + w / 2, y + 88 - 6 * k, 1.15f + 0.13f * k - press, k); }; mirror(g, f, RectF(x + w / 2 - 74, y + 24, 148, 112), y + 136, 26, 0.2f + 0.08f * k); f(g);
     text(g, about, RectF(x + 26, y + 174, w - 52, 130), 20, en ? DIM : FAINT, CENTER | WRAP); hit(RectF(x + 6, y, w - 12, 270), id, en); if (h && A.keys) pointer(g, x + w / 2 + 12, y + 104);
 }
 // a line of the game's tables: black, the chosen one light with dark letters
@@ -514,18 +590,29 @@ static void page_files(Graphics& g) {
     table_head(g, 114, 610, 1372, L"File", L"Location"); file_row(g, 640, L"Disc image", d.path, disc_ok()); file_row(g, 680, L"Game program", A.elf, elf_ok()); line(g, L"You can also drop a disc image, a disc folder or EMAIN.elf on this window.", 114, 750, 1372, 18, FAINT, CENTER); nav(g, L"Back", ID_CANCEL);
 }
 static void chevron(Graphics& g, float x, float y, float dx, float dy, Color c, float w = 3) { Pen p(c, w); PointF v[] = {{x - dx - dy * 1.7f, y - dy - dx * 1.7f}, {x + dx, y + dy}, {x - dx + dy * 1.7f, y - dy + dx * 1.7f}}; g.DrawLines(&p, v, 3); }
+static struct { int opt = -1, dir = 0; double at = -9999; wstring old; } g_val;   // the setting changed last: its value slides
+static void names(Graphics& g, int i, const RectF& r, bool sel, float a) {   // one line of the settings table
+    const Opt& o = OPTS[i]; float cy = r.Y + r.Height / 2 - 1, p = g_val.opt == i ? part(g_val.at, 0, 210) : 1.f, e = ease_out(p); if (p < 1) g_live = true;
+    line(g, o.label, r.X + 24, cy, 480, 21, fade(sel ? Color(255, 12, 12, 13) : INK, a), 0, BOLD); Color c = sel ? Color(255, 12, 12, 13) : opt_value(A.edit, o) == "0" ? FAINT : INK;
+    line(g, value_label(A.edit, o), r.X + 780 + g_val.dir * 70 * (1 - e), cy, 300, 21, fade(c, a * e), CENTER, BOLD); if (p < 1) line(g, g_val.old, r.X + 780 - g_val.dir * 70 * e, cy, 300, 21, fade(c, a * (1 - e)), CENTER, BOLD);
+    for (int s = 0; s < 2; s++) { bool now = p < 1 && g_val.dir == (s ? 1 : -1), h = now || A.hover == (s ? ID_RIGHT : ID_LEFT) + i; float cx = r.X + (s ? 1116 : 744) + (now ? (s ? 9 : -9) * (1 - e) : 0); chevron(g, cx, cy, s ? 3.6f : -3.6f, 0, fade(h ? RED : sel ? Color(255, 12, 12, 13) : FAINT, a), h ? 4.f : 2.6f); }
+}
 static void page_settings(Graphics& g) {
     static const wchar_t* HEADING[] = {L"Picture", L"Effects", L"Controls"}; sub_page(g, L"Options", L"Change"); bar(g, HEADING[A.section]);
     for (int s = -1; s <= 1; s += 2) { int to = A.section + s; if (to < 0 || to > 2) continue; float y = s < 0 ? 194.f : 749.f; int id = ID_SECTION + to; Color c = hot(id) ? Color(255, 255, 255, 255) : FAINT; line(g, HEADING[to], 114, y, 1372, 25, c, CENTER, BOLD); chevron(g, 800, s < 0 ? 128.f : 806.f, 0, s < 0 ? -4.f : 4.f, hot(id) ? INK : DIM); hit(RectF(560, y - 24, 480, 48), id); }
     if (A.section != S_CONTROLS) { int pr = current_preset(A.edit); line(g, pr < 0 ? L"Preset: custom" : L"Preset", 850, 118, 170, 20, DIM, RIGHT); for (int i = 0; i < 4; i++) button(g, RectF(1036.f + i * 114, 100, 106, 36), PRESET_NAME[i], ID_PRESET + i, pr == i, true, 19); }
-    const Opt* about = nullptr; const auto& keys = SECTION_KEYS[A.section]; int n = 0, k = (int)keys.size(); float rh = 38;
+    const Opt* about = nullptr; int pick = -1; const auto& keys = SECTION_KEYS[A.section]; int n = 0, k = (int)keys.size(); float rh = std::min(38.f, 417.f / k);
     fill(g, RectF(114, 715, 1372, 1.6f), Color(255, 92, 92, 96));
     for (const char* key : keys) {
         int i = opt_index(key); if (i < 0) continue; const Opt& o = OPTS[i]; RectF r(220, 296.f + n * rh, 1160, rh); int id = A.keys ? A.focus : A.hover; bool sel = id == ID_ROW + i || (!A.keys && (id == ID_LEFT + i || id == ID_RIGHT + i));
-        if (sel) about = &o; row_back(g, r, sel); float cy = r.Y + rh / 2 - 1; line(g, o.label, r.X + 24, cy, 480, 21, sel ? Color(255, 12, 12, 13) : INK, 0, BOLD); bool off = opt_value(A.edit, o) == "0";
-        line(g, value_label(A.edit, o), r.X + 780, cy, 300, 21, sel ? Color(255, 12, 12, 13) : off ? FAINT : INK, CENTER, BOLD);
-        for (int s = 0; s < 2; s++) { float cx = s ? r.X + 1116 : r.X + 744; int aid = (s ? ID_RIGHT : ID_LEFT) + i; bool h = A.hover == aid; chevron(g, cx, cy, s ? 3.6f : -3.6f, 0, h ? RED : sel ? Color(255, 12, 12, 13) : FAINT, h ? 4.f : 2.6f); hit(RectF(cx - 24, r.Y, 48, rh), aid); }
-        if (sel && A.keys) pointer(g, r.X + r.Width - 14, cy - 2, 0.85f); hit(r, ID_ROW + i); n++;
+        if (sel) { about = &o; pick = n; } row_back(g, r, false); names(g, i, r, false, 1);
+        for (int s = 0; s < 2; s++) hit(RectF(r.X + (s ? 1092 : 720), r.Y, 48, rh), (s ? ID_RIGHT : ID_LEFT) + i); hit(r, ID_ROW + i); n++;
+    }
+    // the light bar glides from line to line; letters under it are dark
+    static float at = 0, on = 0; static int of = -1; if (pick >= 0 && (of != A.section || on < 0.05f)) at = (float)pick; of = A.section; if (pick >= 0) glide(at, (float)pick, 26); glide(on, pick >= 0 ? 1.f : 0.f, 18);
+    if (on > 0.01f) {
+        RectF b(220, 296 + at * rh, 1160, rh); GraphicsState st = g.Save(); g.SetClip(b, CombineModeIntersect); grad(g, b, Color((BYTE)(255 * on), 226, 226, 228), Color((BYTE)(255 * on), 150, 150, 154));
+        int m = 0; for (const char* key : keys) { int i = opt_index(key); if (i < 0) continue; if (fabsf(m - at) < 1) names(g, i, RectF(220, 296.f + m * rh, 1160, rh), true, on); m++; } g.Restore(st); if (A.keys && pick >= 0) pointer(g, 1366, b.Y + rh / 2 - 3, 0.85f);
     }
     if (A.section == S_CONTROLS) {   // the keys of the game, as information
         const wchar_t* map[][2] = {{L"Live settings menu", L"F1"}, {L"Fullscreen", L"Alt + Enter"}, {L"Accelerate / brake", L"RT / LT"}, {L"Steer", L"Left stick or arrow keys"}}; float y = 296 + k * rh + 34; table_head(g, 220, y, 1160, L"In the Game", L"Button"); y += 30;
@@ -536,7 +623,9 @@ static void page_settings(Graphics& g) {
 }
 static void progress(Graphics& g, const wchar_t* title, const wchar_t* what) {   // message box with a bar
     RectF r(402, 325, 796, 249); box(g, r); line(g, title, 402, 350, 796, 24, DIM, CENTER); line(g, what, 442, 398, 716, 22, INK, CENTER); std::lock_guard<std::mutex> lk(A.lock); line(g, widen(A.current), 442, 430, 716, 17, FAINT, CENTER | PATH);
-    float part = A.total ? std::min(1.f, (float)((double)A.done / (double)A.total)) : 0; fill(g, RectF(462, 456, 600, 14), Color(255, 0, 0, 0)); grad(g, RectF(462, 456, 600 * part, 14), Color(255, 240, 60, 66), Color(255, 150, 8, 18)); fill(g, RectF(462, 470, 600, 1.4f), Color(255, 120, 120, 124)); line(g, std::to_wstring((int)(part * 100)) + L"%", 1074, 462, 80, 20, INK);
+    float goal = A.total ? std::min(1.f, (float)((double)A.done / (double)A.total)) : 0; static float part = 0; if (goal < part) part = goal; glide(part, goal, 9); g_live = true; fill(g, RectF(462, 456, 600, 14), Color(255, 0, 0, 0)); grad(g, RectF(462, 456, 600 * part, 14), Color(255, 240, 60, 66), Color(255, 150, 8, 18));
+    if (!g_still && part > 0.01f) { GraphicsState st = g.Save(); g.SetClip(RectF(462, 456, 600 * part, 14), CombineModeIntersect); float x = 462 - 90 + (float)fmod(ms() / 1300, 1.0) * (600 * part + 180); grad(g, RectF(x - 60, 456, 60, 14), Color(0, 255, 255, 255), Color(150, 255, 230, 230), true); grad(g, RectF(x, 456, 60, 14), Color(150, 255, 230, 230), Color(0, 255, 255, 255), true); g.Restore(st); }
+    fill(g, RectF(462, 470, 600, 1.4f), Color(255, 120, 120, 124)); line(g, std::to_wstring((int)(part * 100)) + L"%", 1074, 462, 80, 20, INK);
     fill(g, RectF(402, 492, 796, 1.4f), Color(255, 84, 84, 88)); button(g, RectF(702, 514, 196, 42), L"Stop", ID_CANCEL, true);
 }
 static void page_verify(Graphics& g) {
@@ -548,26 +637,42 @@ static void page_verify(Graphics& g) {
 static void page_busy(Graphics& g) { sub_page(g, L"Disc Image"); progress(g, L"Making the Disc Image", L"Copying your disc folder into disc\\disc.iso."); }
 
 static bool g_new_photo;   // the game may have saved another picture
-static void draw(Graphics& g, float scale) {
-    // the background is painted once for each size, page kind and day, and then only copied
-    static Bitmap* back = nullptr; static int kind = -1; SYSTEMTIME now_t; GetLocalTime(&now_t); bool home = A.page == P_HOME;
-    int bw = (int)(W * scale + 0.5f), bh = (int)(H * scale + 0.5f), k = home ? now_t.wDay * 4 + 2 + A.playing : 0;
-    if (!back || kind != k || g_new_photo || (int)back->GetWidth() != bw || (int)back->GetHeight() != bh) {
-        delete back; back = new Bitmap(bw, bh, PixelFormat32bppPARGB); kind = k; g_new_photo = false;
-        Graphics b(back); b.ScaleTransform(scale, scale); b.SetSmoothingMode(SmoothingModeAntiAlias); b.SetPixelOffsetMode(PixelOffsetModeHighQuality); b.SetTextRenderingHint(TextRenderingHintAntiAlias); background(b, home);
+static Layer F, g_page;   // the picture, the page now (g_before: the last picture of the page before)
+static void draw(float scale) {
+    static double last = 0; double now = ms(); g_dt = std::min(0.05f, (float)((now - last) / 1000)); if (g_dt < 0) g_dt = 0; last = now;
+    int bw = (int)(W * scale + 0.5f), bh = (int)(H * scale + 0.5f); bool home = A.page == P_HOME; if (F.w != bw || F.h != bh) { F.size(bw, bh); A.shown = -1; g_page.w = 0; }
+    static int dir = 1; static bool down = false; int at = A.page * 8 + (A.page == P_SETTINGS ? A.section : A.page == P_VERIFY ? A.busy : 0);
+    if (at != A.shown) {
+        bool first = A.shown < 0; int old = A.shown / 8; g_before = F; if (first) g_before.w = 0; down = !first && old == A.page; dir = !first && (A.page == P_HOME || (down && at < A.shown)) ? -1 : 1; g_intro = first && home ? 1.5f : 1.f;
+        A.shown = at; A.since = now; g_dirty = true; g_heat.clear();
     }
-    g.DrawImage(back, 0, 0, bw, bh);
-    g.ScaleTransform(scale, scale); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetPixelOffsetMode(PixelOffsetModeHighQuality); g.SetTextRenderingHint(TextRenderingHintAntiAlias);
-    hits.clear();
-    int now = A.page * 8 + (A.page == P_SETTINGS ? A.section : 0);
-    if (now != A.shown) { bool first = A.shown < 0 || !A.wnd; A.shown = now; A.since = first ? 0 : GetTickCount64(); if (!first) SetTimer(A.wnd, 2, 15, nullptr); }
-    float t = A.wnd && A.since ? std::min(1.f, (GetTickCount64() - A.since) / (float)ANIM_MS) : 1.f;
-    switch (A.page) {
-    case P_DISC: page_disc(g); break; case P_ELF: page_elf(g); break; case P_PC: page_pc(g); break; case P_HOME: page_home(g); break;
-    case P_SETTINGS: page_settings(g); break; case P_VERIFY: page_verify(g); break; case P_BUSY: page_busy(g); break; case P_FILES: page_files(g); break;
+    if (home) {
+        static int kind = -1; SYSTEMTIME d; GetLocalTime(&d); int k = d.wDay * 4 + A.playing * 2 + disc_ok(); static int size = 0;
+        if (kind != k || size != bw || g_new_photo) { home_layers(scale, g_new_photo || size != bw); kind = k; size = bw; g_new_photo = false; }
+        hits.clear(); Bitmap b(F.w, F.h, F.w * 4, PixelFormat32bppPARGB, (BYTE*)F.p.data()); Graphics g(&b); setup(g, scale); page_home(F, g, scale); g.Flush(FlushIntentionSync);
+    } else {
+        // black hall with a soft light on the floor that moves slowly
+        for (int y = 0; y < bh; y++) { float v = y / scale; int c = v < 690 ? 0 : (int)((v - 690) / 210 * 34); std::fill_n(&F.p[(size_t)y * bw], bw, 0xFF000000u | c << 16 | c << 8 | c); }
+        static Layer glow, run; static int size = 0; if (size != bw) { size = bw;
+            make(glow, RectF(0, 0, 900, 240), scale, [](Graphics& g) { GraphicsPath e; e.AddEllipse(0.f, 0.f, 900.f, 240.f); PathGradientBrush b(&e); Color none(0, 200, 206, 220); int n = 1; b.SetCenterColor(Color(46, 200, 206, 220)); b.SetSurroundColors(&none, &n); g.FillPath(&b, &e); });
+            make(run, RectF(0, 0, 340, 8), scale, [](Graphics& g) { grad(g, RectF(0, 2, 300, 2), Color(0, 255, 40, 50), Color(255, 255, 70, 76), true); fill(g, RectF(300, 1, 26, 4), Color(255, 255, 226, 222)); }); }
+        double sec = now / 1000; if (!g_still) blit(F, glow, (int)((350 + 420 * sin(sec * 0.37)) * scale), (int)(785 * scale));
+        if (g_dirty || g_live || g_page.w != bw + 1) { g_dirty = g_live = false; hits.clear(); make(g_page, RectF(0, 0, W, H), scale, [](Graphics& g) {
+            switch (A.page) { case P_DISC: page_disc(g); break; case P_ELF: page_elf(g); break; case P_PC: page_pc(g); break; case P_SETTINGS: page_settings(g); break; case P_VERIFY: page_verify(g); break; case P_BUSY: page_busy(g); break; default: page_files(g); } }); }
+        float t = g_still ? 1e6f : (float)(now - A.since); if (g_before.w == bw && t < 200) blit(F, g_before, 0, 0, 1 - t / 200);
+        if (t > 620) blit(F, g_page, 0, 0);
+        else for (int y = 0; y < bh; y++) {   // every line comes in a moment after the one above it
+            float d = (down && dir < 0 ? bh - y : y) / (float)bh * 230, p = ease_out(clamp1((t - 40 - d) / 330)); if (p > 0) blit(F, g_page, down ? 0 : (int)lroundf(dir * 110 * scale * (1 - p)), y + (down ? (int)lroundf(dir * 36 * scale * (1 - p)) : 0), p, 0, y, 1 << 20, 1); }
+        if (!g_still && t > 500) for (int i = 0; i < 2; i++) {   // a light runs along the two lines
+            float p = (float)fmod((now - A.since) / 5200 + i * 0.5, 1.0) * 2.4f; if (p >= 1) continue; int x = (int)((80 + (1440 + 340) * p - 340) * scale), l = (int)(80 * scale), r = (int)(1520 * scale), a = std::max(0, l - x); blit(F, run, x + a, (int)((i ? 779 : 159) * scale), 1, a, 0, std::min(run.w - a, r - x - a)); }
     }
-    if (t < 1) fill(g, RectF(-2, -2, W + 4, H + 4), Color((BYTE)(255 * (1 - t) * (1 - t)), 0, 0, 0));   // the game fades in from black
+    float c = part(A.pressed, 0, 420);   // a ring where the mouse was clicked
+    if (c < 1 && A.px >= 0) { Bitmap b(F.w, F.h, F.w * 4, PixelFormat32bppPARGB, (BYTE*)F.p.data()); Graphics g(&b); setup(g, scale); float r = 6 + 46 * ease_out(c); Pen q(Color((BYTE)(200 * (1 - c)), 255, 255, 255), 3.4f * (1 - c) + 0.6f), e(Color((BYTE)(150 * (1 - c)), 236, 26, 40), 7 * (1 - c) + 0.6f); g.DrawEllipse(&e, A.px - r * 0.8f, A.py - r * 0.8f, r * 1.6f, r * 1.6f); g.DrawEllipse(&q, A.px - r, A.py - r, r * 2, r * 2); }
 }
+// is there anything to animate now? Nothing moves while the game runs or another program is in front.
+static bool g_front = false;   // --front: animate even behind other windows (to measure)
+static bool moving() { return !g_still && A.wnd && !IsIconic(A.wnd) && (A.launch || ms() - A.since < 1900 || (!A.playing && (g_front || GetForegroundWindow() == A.wnd))); }
+static void launched() { if (A.launch && ms() - A.launch > 920) { A.launch = 0; if (A.playing) ShowWindow(A.wnd, SW_MINIMIZE); repaint(); } }
 
 // ---- input -------------------------------------------------------------------------------------------
 static wstring pick(bool folder, const wchar_t* title, const wchar_t* filter_name, const wchar_t* filter) {
@@ -583,7 +688,7 @@ static wstring pick(bool folder, const wchar_t* title, const wchar_t* filter_nam
     d->Release(); return out;
 }
 static void cycle(int i, int step) {
-    const Opt& o = OPTS[i]; string v = opt_value(A.edit, o); int n = (int)o.values.size(), at = 0;
+    const Opt& o = OPTS[i]; string v = opt_value(A.edit, o); int n = (int)o.values.size(), at = 0; g_val.opt = i; g_val.dir = step; g_val.at = ms(); g_val.old = value_label(A.edit, o);
     for (int k = 0; k < n; k++) if (v == o.values[k].first) at = k;
     const char* nv = o.values[(at + step + n) % n].first;
     A.edit.set(o.key, nv);
@@ -645,9 +750,8 @@ static void move_focus(int step) {
 static void paint(HWND w) {
     PAINTSTRUCT ps; HDC dc = BeginPaint(w, &ps); RECT r; GetClientRect(w, &r);
     if (r.right > 0 && r.bottom > 0) {
-        Bitmap buf(r.right, r.bottom, PixelFormat32bppPARGB);
-        { Graphics g(&buf); draw(g, A.scale); }
-        Graphics out(dc); out.DrawImage(&buf, 0, 0, r.right, r.bottom);
+        draw(A.scale); BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), F.w, -F.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        SetDIBitsToDevice(dc, 0, 0, F.w, F.h, 0, 0, 0, F.h, F.p.data(), &bi, DIB_RGB_COLORS);
     }
     EndPaint(w, &ps);
 }
@@ -670,13 +774,14 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_PAINT: paint(w); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_MOUSEMOVE: {
-        int id = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        int id = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); A.mx = GET_X_LPARAM(lp) / A.scale / W * 2 - 1; A.my = GET_Y_LPARAM(lp) / A.scale / H * 2 - 1;
         static LPARAM last = -1; bool moved = lp != last; last = lp; if (id != A.hover || (moved && A.keys)) { A.hover = id; A.keys = false; if (id >= ID_TILE && id < ID_TILE + 7) A.focus = id; repaint(); }
         TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, w, 0}; TrackMouseEvent(&t); return 0;
     }
-    case WM_MOUSELEAVE: A.hover = ID_NONE; repaint(); return 0;
+    case WM_MOUSELEAVE: A.hover = A.down = ID_NONE; A.mx = A.my = 0; repaint(); return 0;
     case WM_SETCURSOR: if (LOWORD(lp) == HTCLIENT) { static HCURSOR arrow = make_arrow(); SetCursor(A.keys ? nullptr : arrow); return TRUE; } break;
-    case WM_LBUTTONUP: { int id = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); if (id >= ID_ROW) { A.focus = id; repaint(); } else if (id) act(id); return 0; }
+    case WM_LBUTTONDOWN: A.down = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); A.px = GET_X_LPARAM(lp) / A.scale; A.py = GET_Y_LPARAM(lp) / A.scale; if (A.down) A.pressed = ms(); repaint(); return 0;
+    case WM_LBUTTONUP: { A.down = ID_NONE; repaint(); int id = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); if (id >= ID_ROW) { A.focus = id; repaint(); } else if (id) act(id); return 0; }
     case WM_KEYDOWN:
         if (wp == VK_TAB) move_focus(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
         else if ((wp == VK_LEFT || wp == VK_RIGHT) && A.keys && A.page == P_SETTINGS && A.focus >= ID_ROW) { cycle(A.focus - ID_ROW, wp == VK_LEFT ? -1 : 1); repaint(); }
@@ -700,13 +805,13 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         DragFinish(d); SetForegroundWindow(w); repaint(); return 0;
     }
     case WM_TIMER:
-        if (wp == 2) { if (GetTickCount64() - A.since >= ANIM_MS) KillTimer(w, 2); repaint(); }
+        launched(); if (moving()) InvalidateRect(w, nullptr, FALSE);   // also while a file dialog is open or the window is dragged
         else if (A.busy) repaint();
         else if (A.page == P_HOME && !IsIconic(w)) { static WORD second = 99; SYSTEMTIME t; GetLocalTime(&t); if (t.wSecond != second) { second = t.wSecond; repaint(); } }   // the clock
         return 0;
     case WM_WORK_DONE: work_done(); return 0;
     case WM_GAME_EXIT:
-        A.playing = false; g_new_photo = true; ShowWindow(w, SW_RESTORE); SetForegroundWindow(w);
+        A.playing = false; A.launch = 0; g_new_photo = true; ShowWindow(w, SW_RESTORE); SetForegroundWindow(w);
         if (wp) say(FAIL, L"The game stopped with an error (code " + std::to_wstring((unsigned)wp) + L"). game.log in the game folder has the details."); else say(INFO, L"");
         repaint(); return 0;
     case WM_DPICHANGED: fit_window(w, HIWORD(wp), (RECT*)lp); repaint(); return 0;
@@ -735,7 +840,7 @@ static bool save_png(Bitmap& b, const wstring& file) {
 }
 static void shot(const wstring& dir, const wchar_t* name, float scale) {
     Bitmap b((int)(W * scale * UNIT), (int)(H * scale * UNIT), PixelFormat32bppPARGB);
-    { Graphics g(&b); draw(g, scale * UNIT); }
+    { g_dirty = true; draw(scale * UNIT); Bitmap f(F.w, F.h, F.w * 4, PixelFormat32bppPARGB, (BYTE*)F.p.data()); Graphics g(&b); g.DrawImage(&f, 0, 0, F.w, F.h); }
     save_png(b, dir + L"\\launcher_" + name + (scale > 1.01f ? L"_150" : L"") + L".png");
 }
 static void shots(const wstring& out, float scale, const wstring& disc, const wstring& elf, const wstring& bad) {
@@ -754,6 +859,19 @@ static void shots(const wstring& out, float scale, const wstring& disc, const ws
     A.page = P_VERIFY; A.busy = true; A.done = 41; A.total = 100; A.current = "PS3_GAME/USRDIR/TV.DAT"; shot(out, L"8_verifying", scale);
     A.busy = false; A.verify = verify_files(A.disc, nullptr); say(worst(A.verify) >= FAIL ? FAIL : OK, worst(A.verify) >= FAIL ? L"Some files are damaged or missing. Dump the disc again." : L"All files are correct.");
     shot(out, L"9_verified", scale);
+}
+
+// one run through all pages with a made-up clock, every picture written to a file (raw BGRA): for looking at the motion
+static void film(const wstring& file) {
+    load_ini(); probe(); string iso = A.ini.get("iso"), elf = A.ini.get("elf"); set_disc(from_game_path(iso, A.dir)); set_elf(from_game_path(elf, A.dir)); g_still = false; g_fake = 1000; A.page = P_HOME; HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD n; if (h == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER q, a, b; QueryPerformanceFrequency(&q); string out; double sum = 0, top = 0; int count = 0;
+    auto run = [&](const char* name, double len) { double s = 0, m = 0; int k = 0; for (double e = g_fake + len; g_fake < e; g_fake += 1000 / 60.0) { QueryPerformanceCounter(&a); draw(UNIT); QueryPerformanceCounter(&b); double t = (b.QuadPart - a.QuadPart) * 1000.0 / q.QuadPart; s += t; if (k > 1) m = std::max(m, t); k++; WriteFile(h, F.p.data(), F.w * F.h * 4, &n, nullptr); }
+        char l[120]; snprintf(l, sizeof l, "%-10s frame %4d  mean %5.2f ms  worst %5.2f ms\n", name, count, s / k, m); out += l; count += k; sum += s; top = std::max(top, m); };
+    auto click = [&](float x, float y) { A.px = x; A.py = y; A.pressed = g_fake; g_dirty = true; };
+    run("open", 2600); for (int i = 1; i < 4; i++) { A.focus = ID_TILE + i; A.keys = true; run("icons", 420); } A.focus = ID_TILE; run("wheel", 1500); click(tile_x(1), 722); open_section(0); run("picture", 900); A.keys = true; for (int i = 0; i < 4; i++) { A.focus = ID_ROW + opt_index(SECTION_KEYS[0][i]); g_dirty = true; run("rows", 200); }
+    cycle(A.focus - ID_ROW, 1); g_dirty = true; run("value", 400); open_section(1); A.focus = ID_NONE; run("section", 800); A.keys = false; A.hover = ID_SAVE; g_dirty = true; run("button", 400); A.edit = A.ini; A.hover = 0; A.page = P_HOME; run("back", 1300); A.page = P_FILES; run("files", 700); A.hover = ID_VERIFY; g_dirty = true; run("card", 400); A.hover = 0;
+    A.page = P_VERIFY; A.busy = true; A.total = 100; A.current = "PS3_GAME/USRDIR/TV.DAT"; for (int i = 0; i < 5; i++) { A.done = i * 25; run("progress", 260); } A.busy = false; A.verify = {{OK, "a", L"PS3_GAME/PARAM.SFO", L"correct"}, {OK, "b", L"PS3_GAME/USRDIR/TV.DAT", L"correct"}, {OK, "c", L"EMAIN.elf", L"correct"}}; run("verified", 800);
+    A.page = P_HOME; say(FAIL, L"The game files have moved or changed. Choose them again under Game Files."); run("message", 1200); say(INFO, L""); run("home", 500); A.launch = g_fake; run("launch", 950); CloseHandle(h); char l[120]; snprintf(l, sizeof l, "all: %d frames, mean %.2f ms, worst %.2f ms, %d x %d\n", count, sum / count, top, F.w, F.h); print(out + l);
 }
 
 struct Args {
@@ -812,6 +930,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         shots(full_path(a.get(L"--shot")), s.empty() ? 1.f : (float)_wtof(s.c_str()), a.get(L"--disc"), a.get(L"--elf"), a.get(L"--bad"));
         return 0;
     }
+    if (a.has(L"--film")) { film(full_path(a.get(L"--film"))); return 0; }
+    g_still = a.has(L"--still"); g_front = a.has(L"--front");   // Windows' own "animation effects" switch
     WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = inst; wc.lpszClassName = L"PrologueLauncher";
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = make_icon(64); wc.hIconSm = make_icon(32);
     RegisterClassExW(&wc);
@@ -826,7 +946,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     else if (!iso.empty()) { set_disc(ip); if (file_exists(ep)) set_elf(ep); say(WARN, disc_ok() && !elf_ok() ? L"EMAIN.elf is missing or has changed. Continue to choose it again." : L"The files set up before cannot be used any more. Choose them again."); }
     SetTimer(A.wnd, 1, 100, nullptr);
     ShowWindow(A.wnd, show); UpdateWindow(A.wnd);
-    MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+    // about 60 pictures a second while something moves, asleep otherwise
+    timeBeginPeriod(1); double next = 0;
+    for (MSG m;;) {
+        bool quit = false; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) { quit = true; break; } TranslateMessage(&m); DispatchMessageW(&m); }
+        if (quit) break; launched();
+        if (!moving()) { MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE); continue; }
+        double now = ms(), wait = next - now; if (wait > 1) { MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE); continue; }
+        next = std::max(next + 1000 / 60.0, now); InvalidateRect(A.wnd, nullptr, FALSE); UpdateWindow(A.wnd);
+    }
+    timeEndPeriod(1);
     GdiplusShutdown(token); CoUninitialize();
     return 0;
 }

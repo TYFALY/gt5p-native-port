@@ -4,6 +4,7 @@
 struct MpDate { uint16_t year, month, wday, day, hour, minute, second, ms; };
 extern "C" __declspec(dllimport) void __stdcall GetSystemTime(MpDate*);
 #include "mypage_weather.h"
+void (*g_mp_left)();   // gt5p_gpu.dll: the player pressed something, drop the picture that was waiting
 void (*g_mp_shown)();   // gt5p_gpu.dll: save a picture of the scene for the launcher
 static PPUFunc g_mp_opt, g_mp_wea;
 static bool mp_text(uint8_t* m, uint32_t obj, const char* want, PPUContext& c) { char t[64]; sc_text(c, m, obj, t, sizeof t); int i = 0; while (want[i] && t[i] == want[i]) i++; return !want[i] && !t[i]; }

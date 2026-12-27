@@ -214,6 +214,7 @@ static void h_PadGetData(PPUContext& c, uint8_t* m) {
     }
     uint16_t b[24] = {0};
     b[1] = 0x007C;          // pad code 7 in bits 4-7, data length in words/2 (0xC -> 24 words)
+    { extern void (*g_mp_left)(); static uint32_t was; uint32_t now = (d1 & 0x08) | (d2 & 0xF0); if ((now & ~was) && g_mp_left) g_mp_left(); was = now; }   // a press on My Page may open another page: no launcher picture this time
     b[2] = d1; b[3] = d2; b[4] = rx; b[5] = ry; b[6] = lx; b[7] = ly;
     b[8] = (d1 & 0x20) ? 0xFF : 0; b[9] = (d1 & 0x80) ? 0xFF : 0; b[10] = (d1 & 0x10) ? 0xFF : 0; b[11] = (d1 & 0x40) ? 0xFF : 0;
     b[12] = (d2 & 0x10) ? 0xFF : 0; b[13] = (d2 & 0x20) ? 0xFF : 0; b[14] = (d2 & 0x40) ? 0xFF : 0; b[15] = (d2 & 0x80) ? 0xFF : 0;
