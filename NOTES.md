@@ -1198,3 +1198,10 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - The launcher does not unlock EMAIN.SELF (that needs the console's keys, which are not part of this project). On the Program page it now looks once a second next to the disc image, in elf/, in PS3_GAME/USRDIR, in Downloads,
   next to itself and next to a dropped EMAIN.SELF (`elf_places`, `elf_appeared`). A file counts when size and date stay the same for a second and nobody writes to it any more; then the build starts by itself.
 - Trailer version 5 (local only): grey page names with reflections, icon row, My Page footage, soft fades instead of 3D transitions, less colour in the race shots.
+
+## (bu) 2026-12-28: menu sounds in the launcher; trailer 6
+- The game's menu sounds are the bank "gt5psys" (SGXD, PS ADPCM, 44.1 kHz): 0 ok, 1 cursor, 2+3 next, 4+5 return, 6 cancel, 7 disable, 8 select, 9 param. It lies in the heap (0x40000000 and up), not in the first 256 MB: `bank_write` in present.inc
+  walks the committed memory and keeps it once as data/menu.sgd, together with the My Page picture. Never commit that file.
+- `launcher/src/sounds.h` decodes and plays it (four voices, so quick key presses overlap). Setting `launchersounds`. The first version of the search looked below 0x10000000 only and found nothing.
+- Trailer version 6 (local only): titles6.py lays the pages out like the real ones: Dealership (maker at the right, car name with reflection), map with a red dot at the circuit, running clock, button prompt, pointer over the icons. v6.py uses the real cursor sound.
+  Rendering needs memory: Pool(6), chunksize 4, and no game at the same time.

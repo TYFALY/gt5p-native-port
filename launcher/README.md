@@ -15,6 +15,7 @@ Put `PrologueLauncher.exe` next to `gt5p.exe` and `gt5p_gpu.dll` and start it.
 - **Later:** a main page laid out like the game's own My Page, with calendar, clock, world map and weather, and seven icons: Play, Picture,
   Effects, Controls (settings with Low to Ultra presets; OK or Cancel), Game Files (Verify Files, Change Disc, Open Folder), Verify and Folder.
   Keys: arrows and Tab move, Left/Right change the selected setting, Page Up/Down change section, Enter presses, Esc goes back.
+- Menu sounds are the game's own: it saves `data\menu.sgd` from your disc the first time My Page has been open for about 8 seconds. Until then the launcher is silent. Switch: Options, Controls, Launcher sounds (`launchersounds`).
 - The car behind the page is your own: the game saves `data\mypage.bmp` about 8 seconds after it shows My Page. Until then the page has a plain
   dark background. The weather is typical for the town, month and hour. It is not a live forecast, and nothing is sent or fetched.
 - The game reads disc images only, so for a folder the launcher makes `disc\disc.iso` next to the game. The folder is only read.

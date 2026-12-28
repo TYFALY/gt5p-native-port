@@ -126,8 +126,9 @@ The launcher also needs `EMAIN.elf`, the decrypted game program from your disc. 
 the window when asked. [What is that?](#about-emainelf)
 
 You can use it from the sofa: a PlayStation, Xbox or Switch pad works, and the button shown at the top changes to match. After your
-first visit to the game's menus it also opens with the steel GT emblem and quietly plays the menu music. Both are saved from your own
-disc while you play. **M** turns the music off, and so does Y or triangle.
+first visit to the game's menus it also opens with the steel GT emblem, quietly plays the menu music and makes the game's own menu
+sounds. All of it is saved from your own disc while you play. **M** turns the music off, and so does Y or triangle. The sounds have a switch under
+Options, Controls.
 
 <img src="docs/img/launcher.png" width="70%" alt="The launcher, ready to play">
 

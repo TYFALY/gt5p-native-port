@@ -24,6 +24,7 @@ using namespace Gdiplus;
 #include "motion.h"
 #include "pad.h"
 #include "music.h"
+#include "sounds.h"
 static const int W = 1600, H = 900;   // the game's picture; the window shows it at 0.8 (1280x720) on a 96 dpi screen
 static const float UNIT = 0.8f;
 static const UINT WM_WORK_DONE = WM_APP + 1, WM_GAME_EXIT = WM_APP + 2;
@@ -77,6 +78,7 @@ static const Opt OPTS[] = {
     {"maxfps", L"Race frame rate", L"Above 60 needs a faster screen", {{"60", L"60"}, {"1", L"Match screen"}, {"100", L"100"}, {"120", L"120"}, {"200", L"200"}}, "1"},
     {"physics", L"Driving physics", L"Tyre heat, brake fade, human rivals", {{"0", L"Console"}, {"1", L"Realistic"}, {"2", L"No aids"}, {"3", L"No ABS"}}, "0"},
     {"launchermusic", L"Launcher music", L"The game's own jazz; M or Y switches it", ONOFF, "1"},
+    {"launchersounds", L"Launcher sounds", L"The game's own menu sounds", ONOFF, "1"},
     {"fullscreen", L"Fullscreen", L"Alt+Enter switches in game", ONOFF, "0"},
     {"vsync", L"V-sync", L"No tearing", ONOFF, "1"},
     {"scale", L"Window size", L"When not fullscreen", {{"", L"Fit screen"}, {"1.0", L"720p"}, {"1.5", L"1080p"}, {"2", L"1440p"}}, ""},
@@ -105,7 +107,7 @@ static const wchar_t* PRESET_NAME[] = {L"Low", L"Medium", L"High", L"Ultra"};
 static const std::vector<const char*> SECTION_KEYS[3] = {
     {"res", "ssx", "ssy", "fullscreen", "scale", "vsync", "upscale", "fxaa", "dlss", "sharpen", "maxfps", "speedguard", "texup"},
     {"rtgi", "ssao", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texpack", "grade", "flare", "motionblur", "dof"},
-    {"physics", "smoke", "padicons", "reflex", "fps", "launchermusic"}};
+    {"physics", "smoke", "padicons", "reflex", "fps", "launchermusic", "launchersounds"}};
 static int opt_index(const char* key) { for (int i = 0; i < NOPT; i++) if (!strcmp(OPTS[i].key, key)) return i; return -1; }
 static const char* PRESET[4][NPRESET_KEYS] = {
     {"1", "1", "2", "0", "0", "1", "0", "1"},
@@ -258,16 +260,18 @@ static void advance() {
     if (!elf_ok()) { A.page = P_ELF; return; }
     probe(); A.page = P_PC; if (needs_build() && worst(A.pc_f) < FAIL) finish_setup();
 }
+static Sounds g_sounds; static bool sounds_on();
+static void sound(Snd k) { if (sounds_on() && g_sounds.ready(A.dir + L"\\data\\menu.sgd")) g_sounds.play(k); }
 static void work_done() {
     join(); A.busy = false;
     if (A.page == P_BUSY) {
         wstring err; bool ok = A.work_ok;
         if (A.made_image) { A.disc = inspect_disc(image_path()); if (!disc_ok()) { ok = false; A.work_error = L"The new disc image did not pass the checks."; } else if (!save_paths(image_path(), err)) { ok = false; A.work_error = err; } }
-        if (ok) { probe(); A.page = P_HOME; A.changing = false; A.focus = ID_TILE; say(OK, A.building ? L"Your game is ready. Press Play" : L"Setup finished"); }
-        else { probe(); A.page = P_PC; A.focus = ID_FINISH; say(A.cancel ? WARN : FAIL, A.work_error); }
+        if (ok) { probe(); A.page = P_HOME; A.changing = false; A.focus = ID_TILE; say(OK, A.building ? L"Your game is ready. Press Play" : L"Setup finished"); sound(SE_NEXT); }
+        else { probe(); A.page = P_PC; A.focus = ID_FINISH; say(A.cancel ? WARN : FAIL, A.work_error); if (!A.cancel) sound(SE_DISABLE); }
     } else if (A.page == P_VERIFY) {
         Level w = worst(A.verify);
-        say(w, w >= FAIL ? L"Some files are damaged or missing. Dump the disc again." : w == WARN ? L"Finished with notes." : L"All files are correct.");
+        say(w, w >= FAIL ? L"Some files are damaged or missing. Dump the disc again." : w == WARN ? L"Finished with notes." : L"All files are correct."); sound(w >= FAIL ? SE_DISABLE : SE_NEXT);
     }
     repaint();
 }
@@ -710,7 +714,7 @@ static void page_settings(Graphics& g) {
         int m = 0; for (const char* key : keys) { int i = opt_index(key); if (i < 0) continue; if (fabsf(m - at) < 1) names(g, i, RectF(220, 296.f + m * rh, 1160, rh), true, on); m++; } g.Restore(st); if (A.keys && pick >= 0) pointer(g, 1366, b.Y + rh / 2 - 3, 0.85f);
     }
     if (A.section == S_CONTROLS) {   // the keys of the game, as information
-        const wchar_t* map[][2] = {{L"Live settings menu", L"F1"}, {L"Fullscreen", L"Alt + Enter"}, {L"Accelerate / brake", L"RT / LT"}, {L"Steer", L"Left stick or arrow keys"}}; float y = 296 + k * rh + 12; table_head(g, 220, y, 1160, L"In the Game", L"Button"); y += 30;
+        const wchar_t* map[][2] = {{L"Live settings menu", L"F1"}, {L"Fullscreen", L"Alt + Enter"}, {L"Accelerate / brake", L"RT / LT"}}; float y = 296 + k * rh + 12; table_head(g, 220, y, 1160, L"In the Game", L"Button"); y += 30;
         for (auto& m : map) { RectF r(220, y, 1160, rh); row_back(g, r, false); line(g, m[0], r.X + 24, y + 18, 480, 20, DIM); line(g, m[1], r.X + 560, y + 18, 576, 20, DIM, RIGHT); y += rh; }
     }
     if (A.message.empty()) line(g, about ? about->help : A.section == S_CONTROLS ? L"Choose a setting; left and right change it." : L"Suggested preset for this PC: " + wstring(PRESET_NAME[suggested_preset(A.pc)]), 330, 842, 940, 21, about ? INK : DIM, CENTER);
@@ -790,7 +794,7 @@ static void cycle(int i, int step) {
     const Opt& o = OPTS[i]; string v = opt_value(A.edit, o); int n = (int)o.values.size(), at = 0; g_val.opt = i; g_val.dir = step; g_val.at = ms(); g_val.old = value_label(A.edit, o);
     for (int k = 0; k < n; k++) if (v == o.values[k].first) at = k;
     const char* nv = o.values[(at + step + n) % n].first;
-    A.edit.set(o.key, nv);
+    A.edit.set(o.key, nv); sound(SE_PARAM);
     if (string(o.key) == "speedguard") A.edit.set("vramguard", nv);
 }
 static void act(int id);
@@ -804,6 +808,7 @@ static void open_tile(int t) {   // the seven icons of the main page
 }
 static void act(int id) {
     if (A.busy && id != ID_CANCEL) return;
+    if (id < ID_LEFT) sound(id >= ID_PRESET ? SE_PARAM : id >= ID_SECTION ? SE_SELECT : id == ID_CANCEL ? (A.busy ? SE_CANCEL : SE_RETURN) : id == ID_BACK || id == ID_OK ? SE_RETURN : SE_OK);   // before the action: Play minimises the launcher
     if (id >= ID_ROW) cycle(id - ID_ROW, 1);
     else if (id >= ID_RIGHT) cycle(id - ID_RIGHT, 1);
     else if (id >= ID_LEFT) cycle(id - ID_LEFT, -1);
@@ -844,7 +849,7 @@ static void move_focus(int step) {
     if (ids.empty()) return;
     int n = (int)ids.size(), at = step > 0 ? -1 : 0; if (A.page == P_HOME && !home_box()) A.focus = ID_TILE + home_tile(); else if (A.page == P_SETTINGS && A.focus == ID_NONE && step > 0) for (int i = n - 1; i >= 0; i--) if (ids[i] >= ID_ROW) at = i - 1;   // the list first
     for (int i = 0; i < n; i++) if (ids[i] == A.focus) at = i;
-    A.focus = ids[(at + step + n) % n]; A.keys = true; repaint();
+    int to = ids[(at + step + n) % n]; if (to != A.focus || !A.keys) sound(SE_CURSOR); A.focus = to; A.keys = true; repaint();
 }
 static void paint(HWND w) {
     PAINTSTRUCT ps; HDC dc = BeginPaint(w, &ps); RECT r; GetClientRect(w, &r);
@@ -869,6 +874,7 @@ static HCURSOR make_arrow() {   // the game's pointer
     i.fIcon = FALSE; i.xHotspot = i.yHotspot = (DWORD)(3 * A.scale); HCURSOR c = CreateIconIndirect(&i); DeleteObject(i.hbmColor); DeleteObject(i.hbmMask); DestroyIcon(h); return c ? c : LoadCursorW(nullptr, IDC_ARROW);
 }
 static Music g_music;
+static bool sounds_on() { return A.wnd && !A.playing && !IsIconic(A.wnd) && (g_front || GetForegroundWindow() == A.wnd) && A.ini.get("launchersounds", "1") != "0" && A.edit.get("launchersounds", A.ini.get("launchersounds", "1")) != "0"; }
 static bool in_front() { return A.wnd && !A.playing && !A.launch && !IsIconic(A.wnd) && (g_front || GetForegroundWindow() == A.wnd); }
 static void music() { g_music.play(in_front() && A.ini.get("launchermusic", "1") != "0", A.dir + L"\\data\\music"); }
 static void switch_music() {
@@ -895,7 +901,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_MOUSEMOVE: {
         int id = hit_at(GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); A.mx = GET_X_LPARAM(lp) / A.scale / W * 2 - 1; A.my = GET_Y_LPARAM(lp) / A.scale / H * 2 - 1;
-        static LPARAM last = -1; bool moved = lp != last; last = lp; if (id != A.hover || (moved && A.keys)) { A.hover = id; A.keys = false; if (id >= ID_TILE && id < ID_TILE + 7) A.focus = id; repaint(); }
+        static LPARAM last = -1; bool moved = lp != last; last = lp; if (id != A.hover || (moved && A.keys)) { if (moved && id && id != A.hover && !A.splash) sound(SE_CURSOR); A.hover = id; A.keys = false; if (id >= ID_TILE && id < ID_TILE + 7) A.focus = id; repaint(); }
         TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, w, 0}; TrackMouseEvent(&t); return 0;
     }
     case WM_MOUSELEAVE: A.hover = A.down = ID_NONE; A.mx = A.my = 0; repaint(); return 0;
@@ -906,7 +912,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (A.splash) { A.splash = 0; return 0; } if (wp == 'M') { if (!(lp & 0x40000000)) switch_music(); return 0; }
         if (wp == VK_TAB) move_focus(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
         else if ((wp == VK_LEFT || wp == VK_RIGHT) && A.keys && A.page == P_SETTINGS && A.focus >= ID_ROW) { cycle(A.focus - ID_ROW, wp == VK_LEFT ? -1 : 1); repaint(); }
-        else if ((wp == VK_PRIOR || wp == VK_NEXT) && A.page == P_SETTINGS) { int to = A.section + (wp == VK_NEXT ? 1 : -1); if (to >= 0 && to <= 2) { open_section(to); A.focus = ID_NONE; repaint(); } }
+        else if ((wp == VK_PRIOR || wp == VK_NEXT) && A.page == P_SETTINGS) { int to = A.section + (wp == VK_NEXT ? 1 : -1); if (to >= 0 && to <= 2) { sound(SE_SELECT); open_section(to); A.focus = ID_NONE; repaint(); } }
         else if (wp == VK_DOWN || wp == VK_RIGHT) move_focus(1);
         else if (wp == VK_UP || wp == VK_LEFT) move_focus(-1);
         else if ((wp == VK_RETURN || wp == VK_SPACE) && A.keys) { for (auto& h : hits) if (h.id == A.focus && h.enabled) { act(A.focus); break; } }
@@ -1082,7 +1088,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         double now = ms(), wait = next - now; if (wait > 1) { MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE); continue; }
         next = std::max(next + 1000 / 60.0, now); InvalidateRect(A.wnd, nullptr, FALSE); UpdateWindow(A.wnd);
     }
-    g_music.end(); timeEndPeriod(1);
+    g_music.end(); g_sounds.end(); timeEndPeriod(1);
     GdiplusShutdown(token); CoUninitialize();
     return 0;
 }

@@ -313,8 +313,26 @@ static DWORD WINAPI snap_write(LPVOID p) {   // area average down to 1600x900, t
     if (FILE* f = fopen("data\\mypage.tmp", "wb")) { bool ok = fwrite(o.data(), 1, o.size(), f) == o.size(); ok = !fclose(f) && ok; if (ok) MoveFileExA("data\\mypage.tmp", "data\\mypage.bmp", MOVEFILE_REPLACE_EXISTING); }
     free(v); return 0;
 }
+// The menu sounds for the launcher: the small bank "gt5psys" (cursor, ok, cancel ...) lies in memory from the start; it is kept once as data\\menu.sgd, from the player's own disc.
+static DWORD WINAPI bank_write(LPVOID) {
+    MEMORY_BASIC_INFORMATION m;
+    for (uint64_t a = 0x10000; a < 0xF0000000ull && VirtualQuery(g_mem + a, &m, sizeof m); a = (uint64_t)((uint8_t*)m.BaseAddress - g_mem) + m.RegionSize) {
+        if (m.State != MEM_COMMIT || (m.Protect & (PAGE_GUARD | PAGE_NOACCESS))) continue;
+        const uint8_t *p = g_mem + a, *end = (const uint8_t*)m.BaseAddress + m.RegionSize; uint32_t v[3];
+        for (; p + 0x4000 < end; p += 16) {
+            if (*(const uint32_t*)p != 0x44584753) continue;   // SGXD
+            memcpy(v, p + 4, 12); v[2] &= 0x7FFFFFFF; if (v[1] < 64 || v[1] > 0x4000 || v[2] < 4096 || v[2] > (1u << 20) || p + v[1] + v[2] > end) continue;
+            bool sys = false; for (uint32_t i = 16; i + 8 < v[1] && !sys; i++) sys = !memcmp(p + i, "gt5psys", 8); if (!sys) continue;
+            CreateDirectoryA("data", NULL); FILE* f = fopen("data\\menu.tmp", "wb"); if (!f) return 0;
+            bool ok = fwrite(p, 1, v[1] + v[2], f) == v[1] + v[2]; ok = !fclose(f) && ok; if (ok) MoveFileExA("data\\menu.tmp", "data\\menu.sgd", MOVEFILE_REPLACE_EXISTING);
+            return 0;
+        }
+    }
+    return 0;
+}
 static void snap_flip() {   // the picture is finished: what was copied last is the scene as it looks under the menu
-    if (!SNAP.taken) return; SNAP.taken = false; SNAP.at = 0; D3D11_MAPPED_SUBRESOURCE m; if (FAILED(ctx->Map(SNAP.t, 0, D3D11_MAP_READ, 0, &m))) return;
+    if (!SNAP.taken) return; SNAP.taken = false; SNAP.at = 0; if (GetFileAttributesA("data\\menu.sgd") == INVALID_FILE_ATTRIBUTES) if (HANDLE t = CreateThread(NULL, 0, bank_write, NULL, 0, NULL)) CloseHandle(t);
+    D3D11_MAPPED_SUBRESOURCE m; if (FAILED(ctx->Map(SNAP.t, 0, D3D11_MAP_READ, 0, &m))) return;
     uint8_t* v = (uint8_t*)malloc(8 + (size_t)SNAP.w * SNAP.h * 4); if (v) { memcpy(v, &SNAP.w, 4); memcpy(v + 4, &SNAP.h, 4); for (uint32_t y = 0; y < SNAP.h; y++) memcpy(v + 8 + (size_t)y * SNAP.w * 4, (const uint8_t*)m.pData + (size_t)y * m.RowPitch, SNAP.w * 4); }
     ctx->Unmap(SNAP.t, 0); if (v) { HANDLE t = CreateThread(NULL, 0, snap_write, v, 0, NULL); if (t) CloseHandle(t); else free(v); }
 }
