@@ -38,7 +38,7 @@ struct App {
     wstring dir;                     // folder of gt5p.exe
     Ini ini, edit;
     Disc disc; bool have_disc = false;
-    wstring elf; Findings elf_f;
+    wstring elf, locked; Findings elf_f;   // locked = the EMAIN.SELF that was dropped, if any
     Pc pc; Findings pc_f;
     wstring message; Level message_level = INFO;
     int hover = ID_NONE, focus = ID_NONE; bool keys = false;
@@ -140,16 +140,37 @@ static void begin_change() {   // leaving the main screen (or a page under it) f
 }
 
 static void set_elf(const wstring& p) { A.elf = full_path(p); A.elf_f = inspect_elf(A.elf, A.disc); }
+static std::vector<wstring> elf_places() {
+    std::vector<wstring> v; auto in = [&](const wstring& d) { if (!d.empty()) v.push_back(d + L"\\EMAIN.elf"); }; auto up = [](const wstring& p) { size_t k = p.find_last_of(L"\\/"); return k == wstring::npos ? wstring() : p.substr(0, k); };
+    if (A.have_disc) { wstring b = A.disc.folder ? A.disc.path : up(A.disc.path); in(b); in(b + L"\\elf"); in(b + L"\\PS3_GAME\\USRDIR"); if (A.disc.folder) in(up(b)); }
+    in(A.dir); in(A.dir + L"\\..\\elf"); in(up(A.locked));
+    PWSTR dl = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &dl))) in(dl);
+    CoTaskMemFree(dl); return v;
+}
 static void set_disc(const wstring& p) {
     HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     A.disc = inspect_disc(p); A.have_disc = true; say(INFO, L"");
     if (!A.elf.empty()) A.elf_f = inspect_elf(A.elf, A.disc);
     if (disc_ok() && !elf_ok()) {   // look where the file usually is
         wstring base = A.disc.folder ? A.disc.path : A.disc.path.substr(0, A.disc.path.find_last_of(L"\\/"));
-        for (const wstring& c : {base + L"\\EMAIN.elf", base + L"\\elf\\EMAIN.elf", A.dir + L"\\EMAIN.elf", A.dir + L"\\..\\elf\\EMAIN.elf"})
-            if (file_exists(c)) { set_elf(c); if (elf_ok()) break; }
+        for (const wstring& c : elf_places()) if (file_exists(c)) { set_elf(c); if (elf_ok()) break; }
     }
     SetCursor(old);
+}
+static bool elf_appeared() {   // the page that waits for EMAIN.elf: once a second, has a new or changed one turned up where it usually is?
+    static ULONGLONG at = 0; static std::vector<std::pair<wstring, uint64_t>> seen; static wstring grown; static uint64_t grown_n = 0;
+    if (GetTickCount64() - at < 1000) return false;
+    at = GetTickCount64();
+    for (const wstring& c : elf_places()) {
+        WIN32_FILE_ATTRIBUTE_DATA f{}; if (!GetFileAttributesExW(c.c_str(), GetFileExInfoStandard, &f) || (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        uint64_t n = ((uint64_t)f.nFileSizeHigh << 32 | f.nFileSizeLow) ^ ((uint64_t)f.ftLastWriteTime.dwHighDateTime << 32 | f.ftLastWriteTime.dwLowDateTime);
+        bool known = false; for (auto& x : seen) known |= x.first == c && x.second == n;
+        if (known) continue;
+        if (grown != c || grown_n != n) { grown = c; grown_n = n; return false; }   // may still be being written: the same twice in a row
+        HANDLE h = CreateFileW(c.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return false;
+        CloseHandle(h); seen.push_back({c, n}); set_elf(c); return true;
+    }
+    return false;
 }
 // gt5p.exe is made on this PC from the player's own copy, by the tools in the folder "build" of the download
 static string first_line(const wstring& p) { char b[64] = {}; DWORD n = 0; HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 7, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return ""; ReadFile(h, b, 63, &n, nullptr); CloseHandle(h); return b; }
@@ -646,7 +667,7 @@ static void page_disc(Graphics& g) {
 static void page_elf(Graphics& g) {
     sub_page(g, L"Program"); bar(g, A.changing ? L"Game Program" : L"Set Up  2 / 3"); dots(g, 440, 318, 760); dots(g, 900, 318, 760); choice(g, 114, 326, L"EMAIN.elf", 4, L"Choose the unlocked game program, or drop it on this window.", ID_ELF); float y = 322;
     y += text(g, L"The disc stores its program in a locked form. The port needs the unlocked copy, a file called EMAIN.elf.", RectF(472, y, 398, 130), 19, INK, WRAP) + 14;
-    y += text(g, L"You make it yourself from your own disc: it is PS3_GAME/USRDIR/EMAIN.SELF, decrypted. Put it next to your disc image and the launcher finds it by itself.", RectF(472, y, 398, 160), 19, DIM, WRAP) + 14;
+    y += text(g, L"It is PS3_GAME/USRDIR/EMAIN.SELF of your own disc, unlocked. This launcher cannot unlock it. Save it next to your disc image and everything goes on by itself.", RectF(472, y, 398, 160), 19, DIM, WRAP) + 14;
     text(g, L"The launcher does not decrypt anything and does not include or download any game file or key. It only checks that your file belongs to your disc.", RectF(472, y, 398, 160), 19, DIM, WRAP);
     if (A.elf.empty()) line(g, L"No file chosen yet.", 932, 334, 540, 21, DIM); else { line(g, A.elf, 932, 332, 540, 17, FAINT, PATH); finding_list(g, A.elf_f, 932, 360, 544, 772); }
     nav(g, L"Back", ID_BACK, L"Next", ID_NEXT, elf_ok());
@@ -900,7 +921,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (!A.busy && !A.playing && DragQueryFileW(d, 0, p, 1024)) {
             wstring s = p; auto ends = [&](const wchar_t* e) { size_t n = wcslen(e); return s.size() > n && !_wcsicmp(s.c_str() + s.size() - n, e); }; bool is_elf = ends(L".elf") || ends(L".self");
             begin_change();
-            if (is_elf) { set_elf(s); if (disc_ok()) A.page = P_ELF; else { A.page = P_DISC; say(INFO, L"Program file noted. Now choose the disc."); } }
+            if (is_elf) { if (ends(L".self")) A.locked = s; set_elf(s); if (disc_ok()) A.page = P_ELF; else { A.page = P_DISC; say(INFO, L"Program file noted. Now choose the disc."); } }
             else { A.page = P_DISC; set_disc(s); }
             if (!A.changing && (is_elf ? elf_ok() : disc_ok()) && disc_ok()) advance();
         }
@@ -908,7 +929,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         music(); if (g_still) pads(); launched(); if (moving()) InvalidateRect(w, nullptr, FALSE);   // also while a file dialog is open or the window is dragged
-        else if (A.busy) repaint();
+        if (A.page == P_ELF && !A.busy && !A.playing && disc_ok() && !elf_ok() && IsWindowEnabled(w) && elf_appeared()) { if (elf_ok() && !A.changing) advance(); repaint(); }
+        if (moving()) return 0;
+        if (A.busy) repaint();
         else if (A.page == P_HOME && !IsIconic(w)) { static WORD second = 99; SYSTEMTIME t; GetLocalTime(&t); if (t.wSecond != second) { second = t.wSecond; repaint(); } }   // the clock
         return 0;
     case WM_WORK_DONE: work_done(); return 0;

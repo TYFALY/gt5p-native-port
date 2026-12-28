@@ -1193,3 +1193,8 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - The launcher runs the builder in a job object: Stop or closing the window ends all compilers, finished objects stay, the next Build goes on. `built.txt` against `version.txt` offers a rebuild after an update; a gt5p.exe without built.txt is left alone.
 - Not done on purpose: unlocking EMAIN.SELF, which needs console keys.
 - The clean-built exe drove a London race (this was open for v0.1.0).
+
+## (bt) 2026-12-28: launcher waits for EMAIN.elf; trailer in the style of the game's menus
+- The launcher does not unlock EMAIN.SELF (that needs the console's keys, which are not part of this project). On the Program page it now looks once a second next to the disc image, in elf/, in PS3_GAME/USRDIR, in Downloads,
+  next to itself and next to a dropped EMAIN.SELF (`elf_places`, `elf_appeared`). A file counts when size and date stay the same for a second and nobody writes to it any more; then the build starts by itself.
+- Trailer version 5 (local only): grey page names with reflections, icon row, My Page footage, soft fades instead of 3D transitions, less colour in the race shots.
