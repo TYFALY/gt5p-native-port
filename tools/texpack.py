@@ -3,13 +3,14 @@ python tools/texpack.py export TRACK [SECONDS]    drives a race and writes the t
 python tools/texpack.py prep FOLDER...            FOLDER = written by `gt5.py texexport FOLDER` during a race; pictures for the upscaler go to texsrc/_in
 python tools/texpack.py up [N]                    runs the upscaler on what is still missing (at most N pictures), results in texsrc/_out
 python tools/texpack.py pack OUT.pak FOLDER...    builds the pack
+Nothing is made larger than TOPSIZE (default 1024; baked shadows twice that): small textures gain the most and the file stays about a third of the size.
 The upscaler is Real-ESRGAN (github.com/xinntao/Real-ESRGAN, BSD-3), realesrgan-ncnn-vulkan.exe, in thirdparty/realesrgan or $ESRGAN. The results are made from the game's files: never publish them.
 A texture with a file texsrc/skip.txt line (first letters of its key) keeps the game's version; "KEY 0.4" there = only 40 % of the new detail."""
 import sys, os, subprocess, shutil, struct, tempfile
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
-IN, OUT, RAW, PAD, TOP, GRAIN = 'texsrc/_in', 'texsrc/_out', tempfile.gettempdir().replace('\\', '/') + '/gt5p_texraw', 16, 2048, float(os.environ.get('GRAIN', '0.6'))
+IN, OUT, RAW, PAD, TOP, GRAIN = 'texsrc/_in', 'texsrc/_out', tempfile.gettempdir().replace('\\', '/') + '/gt5p_texraw', 16, int(os.environ.get('TOPSIZE', '1024')), float(os.environ.get('GRAIN', '0.6'))
 EXE = os.environ.get('ESRGAN', 'thirdparty/realesrgan/realesrgan-ncnn-vulkan.exe')
 def index(folders):
     T = {}
@@ -37,6 +38,7 @@ def flat(a): return a[..., :3].reshape(-1, 3).std(0).max() < 1.5
 def prep(folders):
     os.makedirs(IN, exist_ok=True); from collections import Counter; C = Counter()
     for key, t in index(folders).items():
+        if max(t['w'], t['h']) * 2 > TOP * 2: C['large already'] += 1; continue
         a = load(t); k, ch = kind(t, a); C[k or 'left out'] += 1
         if k == 'C' and not flat(a): save(IN + '/%s.png' % key, pad(a[..., :3], t['wrap'], PAD))
         for c in ch:   # one channel as a grey picture with full contrast
@@ -64,7 +66,9 @@ def rs(a, w, h, how):   # float resize per channel
 def big(f, W, H, k):
     ai = np.asarray(Image.open('%s/%s.png' % (OUT, f)).convert('RGB')).astype(np.float32); return rs(ai, W * k, H * k, Image.BOX) if k != 4 else ai
 def make(key, t, part):
-    a = load(t); K, ch = kind(t, a); top = 4096 if K == 'S' else TOP; k = 4 if max(t['w'], t['h']) * 4 <= top else 2; w, h = t['w'], t['h']; P = pad(a, t['wrap'], PAD).astype(np.float32); W, H = P.shape[1], P.shape[0]
+    a = load(t); K, ch = kind(t, a); top = TOP * 2 if K == 'S' else TOP; m = max(t['w'], t['h']); k = 4 if m * 4 <= top else 2
+    if m * k > top: return ''   # large enough already: the pack stays small
+    w, h = t['w'], t['h']; P = pad(a, t['wrap'], PAD).astype(np.float32); W, H = P.shape[1], P.shape[0]
     base = rs(P, W * k, H * k, Image.BICUBIC); o = base.copy()
     def back(ai, src): return ai + rs(src - rs(ai, W, H, Image.BOX), W * k, H * k, Image.BICUBIC)   # same values as the original when looked at from a distance
     if K == 'C' and os.path.exists('%s/%s.png' % (OUT, key)): o[..., :3] = back(big(key, W, H, k), P[..., :3])

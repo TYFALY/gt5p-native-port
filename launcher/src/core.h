@@ -30,6 +30,8 @@ Findings inspect_elf(const wstring& path, const Disc& disc);
 // done/total bytes, current file; return false to cancel
 using Progress = std::function<bool(uint64_t, uint64_t, const string&)>;
 Findings verify_files(const Disc&, const Progress&);
+// Copies EMAIN.SELF of the disc into outdir and has the player's own RPCS3 unlock it there (rpcs3 --decrypt). The keys are RPCS3's: none are in here.
+bool unlock_program(const Disc&, const wstring& rpcs3, const wstring& outdir, const std::function<bool()>& go_on, wstring& error);
 // Writes an ISO 9660 image of an extracted disc folder. The folder is only read.
 bool build_image(const Disc&, const wstring& out, const Progress&, wstring& error, uint32_t max_extent = 0xFFFFF800u);
 

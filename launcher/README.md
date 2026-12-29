@@ -19,7 +19,8 @@ Put `PrologueLauncher.exe` next to `gt5p.exe` and `gt5p_gpu.dll` and start it.
 - The car behind the page is your own: the game saves `data\mypage.bmp` about 8 seconds after it shows My Page. Until then the page has a plain
   dark background. The weather is typical for the town, month and hour. It is not a live forecast, and nothing is sent or fetched.
 - The game reads disc images only, so for a folder the launcher makes `disc\disc.iso` next to the game. The folder is only read.
-- It does not decrypt anything and contains no key or game file. `EMAIN.elf` is checked against the expected SHA-256 and against
+- It contains no key or game file and does no decryption itself: "Unlock with RPCS3" hands EMAIN.SELF of your disc to your own
+  RPCS3 (`rpcs3 --decrypt`; without the window: `--unlock DISC --rpcs3 rpcs3.exe`). `EMAIN.elf` is checked against the expected SHA-256 and against
   the readable header of `EMAIN.SELF` on your disc.
 
 ## Command line (for tests)

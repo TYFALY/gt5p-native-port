@@ -135,7 +135,8 @@ Options, Controls.
 ### About EMAIN.elf
 
 A PS3 disc stores its program locked, as `PS3_GAME/USRDIR/EMAIN.SELF`. The port needs the unlocked copy of that file, `EMAIN.elf`, made from your own
-disc. It is part of the game, so it can't be in the download, and the launcher contains no keys to unlock it. It does check that your file is the right one.
+disc. It is part of the game, so it can't be in the download, and the launcher contains no keys. The easy way: get [RPCS3](https://rpcs3.net), and on the launcher's
+Program page press **Unlock with RPCS3** and choose `rpcs3.exe`. Your own RPCS3 unlocks the file from your disc and the launcher checks that it is the right one.
 
 ### For developers
 

@@ -14,7 +14,7 @@ There is no emulator.
 ## Starting
 
 Start `PrologueLauncher.exe` and drag your disc image onto it. With `EMAIN.elf` next to the disc image it is found by itself, otherwise the launcher
-asks for it. It then builds the game, once, which takes a few minutes, and shows a Play button. Nothing else has to be installed.
+asks for it (with [RPCS3](https://rpcs3.net) on your PC, "Unlock with RPCS3" on that page makes it for you). It then builds the game, once, which takes a few minutes, and shows a Play button. Nothing else has to be installed.
 Keep the folder `build` that came with the download: the launcher builds with it.
 
 **Without the launcher**, once the game is built and set up: double-click `play.bat`. Close the window to quit; save from the game's own Save menu.

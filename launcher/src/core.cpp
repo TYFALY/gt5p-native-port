@@ -116,6 +116,34 @@ static bool read_part(const Disc& d, const char* name, uint64_t off, std::vector
     return h.ok() && h.read((d.folder ? 0 : f->offset) + off, out.data(), n);
 }
 
+bool unlock_program(const Disc& d, const wstring& rpcs3, const wstring& outdir, const std::function<bool()>& go_on, wstring& error) {
+    const DiscFile* f = d.find("PS3_GAME/USRDIR/EMAIN.SELF"); if (!f) { error = L"EMAIN.SELF is not on this disc."; return false; }
+    wstring self = outdir + L"\\EMAIN.SELF", elf = outdir + L"\\EMAIN.elf";
+    std::vector<uint8_t> part;
+    HANDLE out = CreateFileW(self.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);   // never over a file of the player's
+    bool mine = out != INVALID_HANDLE_VALUE;
+    if (!mine && GetLastError() != ERROR_FILE_EXISTS) { error = L"Cannot write next to the launcher. Move it to a folder you can write to."; return false; }
+    for (uint64_t at = 0; mine && at < f->size;) {
+        DWORD put = 0; if (!read_part(d, "PS3_GAME/USRDIR/EMAIN.SELF", at, part, 1 << 20) || part.empty() || !WriteFile(out, part.data(), (DWORD)part.size(), &put, nullptr) || put != part.size()) { CloseHandle(out); DeleteFileW(self.c_str()); error = L"EMAIN.SELF could not be copied from the disc."; return false; }
+        at += put;
+    }
+    if (mine) CloseHandle(out);
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, 3, &sa, OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = si.hStdOutput = si.hStdError = nul; PROCESS_INFORMATION pi{};
+    wstring cmd = L"\"" + rpcs3 + L"\" --decrypt \"" + self + L"\"", cwd = rpcs3.substr(0, rpcs3.find_last_of(L"\\/"));
+    BOOL ok = CreateProcessW(rpcs3.c_str(), &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi);
+    CloseHandle(nul);
+    if (ok) {
+        DWORD r = WAIT_TIMEOUT; for (int i = 0; i < 1800 && r == WAIT_TIMEOUT && (!go_on || go_on()); i++) r = WaitForSingleObject(pi.hProcess, 100);
+        if (r == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+    if (mine) DeleteFileW(self.c_str());
+    if (!ok) { error = L"RPCS3 could not be started. Pick rpcs3.exe from its folder."; return false; }
+    if (GetFileAttributesW(elf.c_str()) == INVALID_FILE_ATTRIBUTES) { error = L"RPCS3 did not unlock the file. Update RPCS3 and try again, with no other RPCS3 window open."; return false; }
+    return true;
+}
+
 // ---- PARAM.SFO --------------------------------------------------------------------
 static std::map<string, string> parse_sfo(const std::vector<uint8_t>& d) {
     std::map<string, string> m;

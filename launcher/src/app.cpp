@@ -31,7 +31,7 @@ static const UINT WM_WORK_DONE = WM_APP + 1, WM_GAME_EXIT = WM_APP + 2;
 
 enum Page { P_DISC, P_ELF, P_PC, P_HOME, P_SETTINGS, P_VERIFY, P_BUSY, P_FILES };
 enum Section { S_PICTURE, S_EFFECTS, S_CONTROLS };
-enum Id { ID_NONE, ID_ISO, ID_FOLDER, ID_ELF, ID_NEXT, ID_BACK, ID_FINISH, ID_PLAY, ID_SETTINGS, ID_VERIFY, ID_CHANGE, ID_OPEN, ID_SAVE, ID_CANCEL, ID_LOG, ID_OK,
+enum Id { ID_NONE, ID_ISO, ID_FOLDER, ID_ELF, ID_NEXT, ID_BACK, ID_FINISH, ID_PLAY, ID_SETTINGS, ID_VERIFY, ID_CHANGE, ID_OPEN, ID_SAVE, ID_CANCEL, ID_LOG, ID_OK, ID_UNLOCK,
           ID_TILE = 50, ID_SECTION = 60, ID_PRESET = 100, ID_LEFT = 200, ID_RIGHT = 300, ID_ROW = 400 };
 
 struct App {
@@ -159,6 +159,12 @@ static void set_disc(const wstring& p) {
     }
     SetCursor(old);
 }
+static wstring find_rpcs3() {   // where people unpack it
+    std::vector<wstring> v = {A.dir + L"\\rpcs3.exe", A.dir + L"\\rpcs3\\rpcs3.exe"};
+    PWSTR dl = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &dl))) v.push_back(wstring(dl) + L"\\rpcs3\\rpcs3.exe");
+    CoTaskMemFree(dl); for (const wstring& c : v) if (file_exists(c)) return c;
+    return L"";
+}
 static bool elf_appeared() {   // the page that waits for EMAIN.elf: once a second, has a new or changed one turned up where it usually is?
     static ULONGLONG at = 0; static std::vector<std::pair<wstring, uint64_t>> seen; static wstring grown; static uint64_t grown_n = 0;
     if (GetTickCount64() - at < 1000) return false;
@@ -269,6 +275,9 @@ static void work_done() {
         if (A.made_image) { A.disc = inspect_disc(image_path()); if (!disc_ok()) { ok = false; A.work_error = L"The new disc image did not pass the checks."; } else if (!save_paths(image_path(), err)) { ok = false; A.work_error = err; } }
         if (ok) { probe(); A.page = P_HOME; A.changing = false; A.focus = ID_TILE; say(OK, A.building ? L"Your game is ready. Press Play" : L"Setup finished"); sound(SE_NEXT); }
         else { probe(); A.page = P_PC; A.focus = ID_FINISH; say(A.cancel ? WARN : FAIL, A.work_error); if (!A.cancel) sound(SE_DISABLE); }
+    } else if (A.page == P_ELF) {
+        if (A.work_ok) { set_elf(A.dir + L"\\EMAIN.elf"); say(elf_ok() ? OK : FAIL, elf_ok() ? L"Unlocked" : L"The unlocked file does not match your disc."); if (elf_ok() && !A.changing) advance(); }
+        else if (!A.cancel) { say(FAIL, A.work_error); sound(SE_DISABLE); }
     } else if (A.page == P_VERIFY) {
         Level w = worst(A.verify);
         say(w, w >= FAIL ? L"Some files are damaged or missing. Dump the disc again." : w == WARN ? L"Finished with notes." : L"All files are correct."); sound(w >= FAIL ? SE_DISABLE : SE_NEXT);
@@ -671,9 +680,10 @@ static void page_disc(Graphics& g) {
 static void page_elf(Graphics& g) {
     sub_page(g, L"Program"); bar(g, A.changing ? L"Game Program" : L"Set Up  2 / 3"); dots(g, 440, 318, 760); dots(g, 900, 318, 760); choice(g, 114, 326, L"EMAIN.elf", 4, L"Choose the unlocked game program, or drop it on this window.", ID_ELF); float y = 322;
     y += text(g, L"The disc stores its program in a locked form. The port needs the unlocked copy, a file called EMAIN.elf.", RectF(472, y, 398, 130), 19, INK, WRAP) + 14;
-    y += text(g, L"It is PS3_GAME/USRDIR/EMAIN.SELF of your own disc, unlocked. This launcher cannot unlock it. Save it next to your disc image and everything goes on by itself.", RectF(472, y, 398, 160), 19, DIM, WRAP) + 14;
-    text(g, L"The launcher does not decrypt anything and does not include or download any game file or key. It only checks that your file belongs to your disc.", RectF(472, y, 398, 160), 19, DIM, WRAP);
+    y += text(g, L"It is PS3_GAME/USRDIR/EMAIN.SELF of your own disc, unlocked. With RPCS3 (free, rpcs3.net) press Unlock with RPCS3 and choose rpcs3.exe: everything else happens by itself.", RectF(472, y, 398, 160), 19, DIM, WRAP) + 14;
+    text(g, L"The launcher holds no console keys and downloads nothing: the unlocking is done by your own copy of RPCS3.", RectF(472, y, 398, 160), 19, DIM, WRAP);
     if (A.elf.empty()) line(g, L"No file chosen yet.", 932, 334, 540, 21, DIM); else { line(g, A.elf, 932, 332, 540, 17, FAINT, PATH); finding_list(g, A.elf_f, 932, 360, 544, 772); }
+    button(g, RectF(134, 650, 290, 46), A.busy ? L"Unlocking..." : L"Unlock with RPCS3", ID_UNLOCK, false, !A.busy && !elf_ok(), 22);
     nav(g, L"Back", ID_BACK, L"Next", ID_NEXT, elf_ok());
 }
 static void page_pc(Graphics& g) {
@@ -818,6 +828,8 @@ static void act(int id) {
     else switch (id) {
     case ID_ISO: { wstring p = pick(false, L"Choose your disc image", L"Disc images", L"*.iso"); if (!p.empty()) { set_disc(p); if (disc_ok() && !A.changing) advance(); } } break;
     case ID_FOLDER: { wstring p = pick(true, L"Choose the extracted disc folder", L"", L""); if (!p.empty()) { set_disc(p); if (disc_ok() && !A.changing) advance(); } } break;
+    case ID_UNLOCK: { wstring r = find_rpcs3(); if (r.empty()) r = pick(false, L"Choose rpcs3.exe", L"RPCS3", L"rpcs3.exe"); if (!r.empty()) { say(INFO, L"Unlocking with RPCS3..."); Disc d = A.disc; wstring dir = A.dir;
+        start_work([d, r, dir] { wstring e; A.work_ok = unlock_program(d, r, dir, [] { return !A.cancel; }, e); A.work_error = e; }); } } break;
     case ID_ELF: { wstring p = pick(false, L"Choose EMAIN.elf", L"Decrypted program", L"*.elf"); if (!p.empty()) { set_elf(p); if (elf_ok() && !A.changing) advance(); } } break;
     case ID_NEXT: say(INFO, L""); if (A.page == P_DISC && disc_ok()) { A.page = P_ELF; if (!A.elf.empty()) set_elf(A.elf); } else if (A.page == P_ELF && elf_ok()) { probe(); A.page = P_PC; } break;
     case ID_BACK: say(INFO, L""); A.page = A.page == P_PC ? P_ELF : P_DISC; break;
@@ -1029,6 +1041,12 @@ static int command_line(const Args& a) {
         if (!ok) print(narrow(err) + "\n");
         return ok ? 0 : 1;
     }
+    if (a.has(L"--unlock")) {   // --unlock DISC RPCS3: the button without the window
+        A.disc = inspect_disc(a.get(L"--unlock")); A.have_disc = true; wstring err;
+        if (!disc_ok()) { print(json_report(A.disc, nullptr, nullptr)); return 1; }
+        if (!unlock_program(A.disc, full_path(a.get(L"--rpcs3")), A.dir, nullptr, err)) { print(narrow(err) + "\n"); return 4; }
+        set_elf(A.dir + L"\\EMAIN.elf"); print(elf_ok() ? "OK\n" : "the unlocked file does not match the disc\n"); return elf_ok() ? 0 : 2;
+    }
     if (a.has(L"--setup")) {   // the wizard without the window
         A.disc = inspect_disc(a.get(L"--setup")); A.have_disc = true; A.elf = full_path(a.get(L"--elf")); A.elf_f = inspect_elf(A.elf, A.disc);
         if (!disc_ok() || !elf_ok()) { print(json_report(A.disc, &A.elf_f, nullptr)); return disc_ok() ? 2 : 1; }
@@ -1054,7 +1072,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     LocalFree(argv);
     wchar_t exe[2048]; GetModuleFileNameW(nullptr, exe, 2048); A.dir = exe; A.dir = A.dir.substr(0, A.dir.find_last_of(L"\\/"));
     if (a.has(L"--dir")) A.dir = full_path(a.get(L"--dir"));
-    if (a.has(L"--check") || a.has(L"--make-image") || a.has(L"--setup") || a.has(L"--start")) return command_line(a);
+    if (a.has(L"--check") || a.has(L"--unlock") || a.has(L"--make-image") || a.has(L"--setup") || a.has(L"--start")) return command_line(a);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     GdiplusStartupInput gi; ULONG_PTR token; GdiplusStartup(&token, &gi, nullptr);
     if (a.has(L"--shot")) {
