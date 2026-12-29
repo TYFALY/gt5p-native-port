@@ -128,7 +128,7 @@ extern "C" __declspec(dllimport) int WINAPI GetProcessAffinityMask(HANDLE, uint6
 extern "C" __declspec(dllimport) HANDLE WINAPI GetCurrentProcess();
 static bool spu_few_cores() {   // only give up the time slice for a whole ms when cores are scarce; it costs fps otherwise
     static int v = -1;
-    if (v < 0) { uint64_t pm = 0, sm = 0; GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm); v = __builtin_popcountll(pm) < 8; }
+    if (v < 0) { uint64_t pm = 0, sm = 0; GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm); v = __builtin_popcountll(pm) < 8 || cmdline_value("--fewcores=") == 2; }
     return v;
 }
 extern "C" void rt_yield();
@@ -148,6 +148,7 @@ extern uint32_t cmdline_value(const char* key);
 extern "C" __declspec(dllimport) int WINAPI SetThreadPriority(HANDLE, int);
 extern "C" __declspec(dllimport) HANDLE WINAPI GetCurrentThread();
 void rt_thread_name(const char*);
+extern "C" void rt_usleep(uint64_t us);
 static DWORD WINAPI park_watch(void*) {
     rt_thread_name("gt-watch");
     SetThreadPriority(GetCurrentThread(), 1);
@@ -180,7 +181,9 @@ extern "C" void spu_idle_poll(SPUThread& t) {
     if (n < 32) __builtin_ia32_pause();
     else if (n < 200) { if (!(n & 7)) Sleep(0); else __builtin_ia32_pause(); }
     else {
-        if (spu_few_cores()) { Sleep(1); t.poll = 192; return; }
+        if (spu_few_cores()) {   // A quarter of a millisecond on a high-resolution timer. Sleep(1) woke the workers so late that a 4-core London start ran at 15 fps (with this: 50). --fewcores=1: the old way.
+            static int fc = -1; if (fc < 0) fc = (int)cmdline_value("--fewcores=");
+            if (fc == 1) Sleep(1); else rt_usleep(250); t.poll = 192; return; }
         if (t.id >= 320) { Sleep(0); t.poll = 192; return; }
         SpuPark& q = g_park[t.id]; uint64_t now = __builtin_ia32_rdtsc();
         if (n == 200) { q.t0 = now; q.n = 0; q.phase = q.cnt = 0; q.bad = false; }

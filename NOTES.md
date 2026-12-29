@@ -1261,3 +1261,10 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - texsrc/all.pak: 3092 textures, 2.06 GB (before: 1646, 3.49 GB, tracks only). Installed in recomp/v3 and release; old ones kept as texpack.old.pak.
 - Checked: HSR and London races filmed, four showroom cars, My Page.
 - gt5 shot paths with spaces must go through gt5.shot(), not gt5.cmd('shot ...').
+
+## Weak PCs (2026-12-29)
+- PCs with fewer than 8 threads (--cores=4): idle SPU workers used Sleep(1); a London start ran at 15-17 fps for 8 s. Now rt_usleep(250): 47-50 fps throughout (two earlier repeats 49.6/49.9 vs 37.3/35.3 mean). --fewcores=1 = old way, =2 = nap on any PC.
+- 100 us and 600 us naps measured badly, but the PC was busy (5 cores) during those runs: not evidence either way.
+- 8 and 12 threads with --fewcores=2: better in 3 of 4 pairs (59.0 vs 51.7 on 12), worse in one, all with other programs running. Not made the default; re-measure on a quiet PC.
+- PGO tried (-fprofile-generate, a race on each of the six tracks): no gain (4 cores 34.6 vs 37.1). Removed. It needed profile.lib plus __chkstk / __security_cookie by hand.
+- Launcher presets now set 16 keys; the first set-up applies the preset suggested for the PC (ini preset_auto=1). Low: upscaled textures, grade and sharp scaling stay, costly effects off, 60 fps race rate.

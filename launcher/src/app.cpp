@@ -101,7 +101,7 @@ static const Opt OPTS[] = {
     {"reflex", L"NVIDIA Reflex", L"Quicker controls, same files", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Boost"}}, "0"},
     {"padicons", L"Button symbols", L"On-screen confirm prompt", {{"auto", L"Automatic"}, {"ps", L"PlayStation"}, {"xbox", L"Xbox"}, {"switch", L"Switch"}, {"keyboard", L"Keyboard"}}, "auto"},
 };
-static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 8;   // presets cover the first eight
+static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 16;
 static const wchar_t* PRESET_NAME[] = {L"Low", L"Medium", L"High", L"Ultra"};
 // which settings each section of the menu lists, top to bottom
 static const std::vector<const char*> SECTION_KEYS[3] = {
@@ -109,11 +109,13 @@ static const std::vector<const char*> SECTION_KEYS[3] = {
     {"rtgi", "ssao", "dxr", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "carpaint", "texpack", "grade", "flare", "motionblur", "dof"},
     {"physics", "smoke", "padicons", "reflex", "fps", "launchermusic", "launchersounds"}};
 static int opt_index(const char* key) { for (int i = 0; i < NOPT; i++) if (!strcmp(OPTS[i].key, key)) return i; return -1; }
+// What a preset sets. Low is for a weak PC: the upscaled textures, colour grade and sharp scaling stay (they cost little), the costly effects go, and races run at 60.
+static const char* PRESET_KEYS[NPRESET_KEYS] = {"res", "ssx", "ssy", "texup", "rtgi", "fxaa", "upscale", "shadowcmp", "shadowres", "shadowsoft", "cuberes", "ssao", "smoke", "motionblur", "carpaint", "maxfps"};
 static const char* PRESET[4][NPRESET_KEYS] = {
-    {"1", "1", "2", "0", "0", "1", "0", "1"},
-    {"1", "2", "2", "1", "0", "1", "0", "1"},
-    {"2", "2", "2", "1", "1", "1", "0", "1"},
-    {"2", "2", "4", "1", "2", "1", "0", "1"}};
+    {"1", "1", "2", "0", "0", "1", "1", "1", "2", "0", "2", "0", "0", "0", "1", "60"},
+    {"1", "2", "2", "1", "0", "1", "1", "1", "2", "1.5", "2", "1", "1", "1", "1", "60"},
+    {"2", "2", "2", "1", "1", "1", "0", "1", "4", "1.5", "4", "1", "1", "1", "1", "1"},
+    {"2", "2", "4", "1", "2", "1", "0", "1", "4", "1.5", "4", "1", "1", "1", "1", "1"}};
 
 static string opt_value(const Ini& ini, const Opt& o) {
     string v = ini.get(o.key, o.def), l = v; for (auto& c : l) c = (char)tolower((unsigned char)c);
@@ -123,7 +125,7 @@ static string opt_value(const Ini& ini, const Opt& o) {
     return v;
 }
 static int current_preset(const Ini& ini) {
-    for (int p = 0; p < 4; p++) { int k = 0; while (k < NPRESET_KEYS && opt_value(ini, OPTS[k]) == PRESET[p][k]) k++; if (k == NPRESET_KEYS) return p; }
+    for (int p = 0; p < 4; p++) { int k = 0; while (k < NPRESET_KEYS && opt_value(ini, OPTS[opt_index(PRESET_KEYS[k])]) == PRESET[p][k]) k++; if (k == NPRESET_KEYS) return p; }
     return -1;
 }
 static int suggested_preset(const Pc& p) { return p.vram < (3ull << 30) ? 0 : p.vram < (6ull << 30) || p.threads < 8 ? 1 : 2; }
@@ -231,6 +233,10 @@ static bool save_paths(const wstring& iso, wstring& error) {
     if (!game_path(A.elf, A.dir, e)) { error = L"The game cannot open this path. Move EMAIN.elf to a folder with a short, plain name: " + A.elf; return false; }
     Ini n; if (!n.load(ini_path())) n.parse(default_ini());
     n.set("iso", i); n.set("elf", e);
+    if (!file_exists(game_exe()) && n.get("preset_auto", "").empty() && A.pc.vram) {   // the first set-up: settings that suit this PC
+        for (int k = 0; k < NPRESET_KEYS; k++) n.set(PRESET_KEYS[k], PRESET[suggested_preset(A.pc)][k]);
+        n.set("preset_auto", "1");
+    }
     if (!n.save(ini_path())) { error = L"Cannot write gt5p.ini in " + A.dir + L". Move the port out of a protected folder."; return false; }
     A.ini = n; return true;
 }
@@ -822,7 +828,7 @@ static void act(int id) {
     if (id >= ID_ROW) cycle(id - ID_ROW, 1);
     else if (id >= ID_RIGHT) cycle(id - ID_RIGHT, 1);
     else if (id >= ID_LEFT) cycle(id - ID_LEFT, -1);
-    else if (id >= ID_PRESET) { for (int k = 0; k < NPRESET_KEYS; k++) A.edit.set(OPTS[k].key, PRESET[id - ID_PRESET][k]); }
+    else if (id >= ID_PRESET) { for (int k = 0; k < NPRESET_KEYS; k++) A.edit.set(PRESET_KEYS[k], PRESET[id - ID_PRESET][k]); }
     else if (id >= ID_SECTION) open_section(id - ID_SECTION);
     else if (id >= ID_TILE) open_tile(id - ID_TILE);
     else switch (id) {
