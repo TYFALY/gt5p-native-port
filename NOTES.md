@@ -1213,3 +1213,12 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - `recomp/v3build.sh` (needs v3/gen, v3/gen_spu) builds v3/gt5p.exe without hooks. It boots, opens PARAM.SFO and GT.VOL, then the main thread waits for good in an event queue receive (lr 007FEF08; callers 007F62BC, 007FA514, 007D492C=old 69C324).
   v3 imports 565 functions (old 433): new cellSpurs, cellSync, cellGcm, sceNp2, cellSaveData ones among them; stubbed so far seen: cellSync:AA355278, cellGcm:BD100DBC/4524CCCD, sysPrx:96328741.
 - Fixed places in the runtime are only used when boot.cpp g_v1 is set. After these changes the v01.00 build compiles and links; it could not be run (no image).
+
+## (bw) 2026-12-29: v03.00 boots, menus work, races run
+- Startup hang: v03.00 creates its job chains with `_cellSpursJobChainAttributeInitialize` / `cellSpursCreateJobChainWithAttribute` / `cellSpursRunJobChain` (added to spurs.cpp).
+- Its jobs take their work area from job context +32 (size = descriptor u16 at +30); without it they overwrote their own code (stop 0 at pc 307C). Set only for !g_v1.
+- Its compiler writes switches with `lwax`: ppurecomp.py find_jump_table accepts it.
+- hle_names.cpp: the count is now sizeof-based (a fixed 433 cut off added names).
+- Checked live: online agreement page, My Page, Arcade, High Speed Ring race with 16 cars at 1440p with the user's ini, 49-60 fps while driving.
+  The row's start position differs per boot (News asks for PSN sign-in), so read a screenshot between presses. gt5.py page/goto/car/script and all hooks are NOT active on v03.00 yet.
+- Play: recomp/v3/play-v03.bat (git-excluded folder); saves in recomp/v3/run/data.

@@ -88,6 +88,8 @@ static void run_job(JobChain& jc, uint32_t desc_ea) {
     // context
     uint8_t* ctx = ls + LS_CTX;
     wbe32(ctx + 0, io); wbe32(ctx + 4, scratch); wbe32(ctx + 112, heap);
+    // The later releases' jobs find their work area here (the header gives its size in the field after the stack size).
+    { extern bool g_v1; if (!g_v1 && be16(d + 30)) wbe32(ctx + 32, heap); }
     // return stub: stop 0x3FFE
     wbe32(ls + LS_RET, 0x00003FFE);
 
@@ -188,6 +190,14 @@ static void h_KickJobChain(PPUContext& c, uint8_t* m) {
     CreateThread(nullptr, 1 << 20, chain_thread, jc, 0, nullptr);
     c.r[3] = 0;
 }
+// The later releases describe a job chain in an attribute block first (the block's layout is ours: the game never
+// reads it) and start it with cellSpursRunJobChain.
+static void h_JobChainAttributeInitialize(PPUContext& c, uint8_t* m) {   // (jm revision, sdk revision, attr, job list, job size, ...)
+    uint32_t a = (uint32_t)c.r[5]; st32(m, a, (uint32_t)c.r[6]); st32(m, a + 4, (uint32_t)c.r[7]); c.r[3] = 0;
+}
+static void h_CreateJobChainWithAttribute(PPUContext& c, uint8_t* m) {   // (spurs, chain, attr)
+    uint32_t a = (uint32_t)c.r[5]; c.r[5] = ld32(m, a); c.r[6] = ld32(m, a + 4); h_CreateJobChain(c, m);
+}
 static void h_JobGuardInitialize(PPUContext& c, uint8_t* m) {
     SLock l;
     Guard* g = find_guard((uint32_t)c.r[4]);
@@ -230,6 +240,8 @@ static void h_JoinJobChain(PPUContext& c, uint8_t* m) {
 
 extern const HleReg g_spurs_handlers[] = {
     {"cellSpursCreateJobChain", h_CreateJobChain}, {"cellSpursKickJobChain", h_KickJobChain},
+    {"_cellSpursJobChainAttributeInitialize", h_JobChainAttributeInitialize},
+    {"cellSpursCreateJobChainWithAttribute", h_CreateJobChainWithAttribute}, {"cellSpursRunJobChain", h_KickJobChain},
     {"cellSpursJobGuardInitialize", h_JobGuardInitialize}, {"cellSpursJobGuardNotify", h_JobGuardNotify},
     {"cellSpursJobGuardReset", h_JobGuardReset}, {"cellSpursShutdownJobChain", h_ShutdownJobChain},
     {"cellSpursJoinJobChain", h_JoinJobChain}, {"cellSpursAttachLv2EventQueue", h_AttachLv2EventQueue},

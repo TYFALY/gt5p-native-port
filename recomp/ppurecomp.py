@@ -113,7 +113,7 @@ def find_jump_table(elf, site, fstart, fend):
     base = None; bounds = []; idx_src = None; aliases = set()
     for a in range(site - 4, max(fstart, site - 64) - 4, -4):
         w = elf.u32(a)
-        if (w >> 26) == 31 and ((w >> 1) & 0x3ff) == 23:     # lwzx rD, rX, rY
+        if (w >> 26) == 31 and ((w >> 1) & 0x3ff) in (23, 341):   # lwzx (+ extsw) or lwax rD, rX, rY
             rx, ry = (w >> 16) & 31, (w >> 11) & 31
             for r, other in ((ry, rx), (rx, ry)):
                 v = reg_value(elf, r, a, fstart)
