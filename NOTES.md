@@ -1268,3 +1268,5 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - ALWAYS check `gt5.py page` is OnboardMeterRoot before trusting a timing (recomp/v3/lonm.sh now prints NOT VALID otherwise): spawn.py race fails often and silently.
 - PGO tried (-fprofile-generate, a race on each of the six tracks): no gain (4 threads, unverified runs: 34.6 vs 37.1). Removed. It needed profile.lib plus __chkstk / __security_cookie by hand.
 - Launcher presets now set 16 keys; the first set-up applies the preset suggested for the PC (ini preset_auto=1). Low: upscaled textures, grade and sharp scaling stay, costly effects off, 60 fps race rate.
+- Quiet PC, own settings, verified London starts, 12 threads: mean 61.5/60.1, dips to 43-46 for about 7 s, 77-82 once the pack spreads.
+- Card work on Low in a race: ~13 million cycles a picture (util x clock / fps, rough). Half-height scene (GT5P_NOSSY without --ssy) changed nothing (13.2 vs 13.4). Menu scenes give very different numbers: compare races only.
