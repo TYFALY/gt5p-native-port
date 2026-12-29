@@ -12,11 +12,19 @@ Model
 """
 import struct, sys, os, csv, bisect, collections
 
-TEXT_VA = 0x10200                                    # .init (0x10200) followed by .text (0x10230)
-STUB_INIT, STUB_VA = 0xBCB998, 0xBCB9BC              # .sceStub.text: import stubs, 0x20 bytes each
-TEXT_END = 0xBCEFDC
-SETJMP, LONGJMP = 0x9FD348, 0x9FD46C   # libc setjmp/longjmp, handled at their call sites
-TOC = 0x1027418
+# where code lies; layout() reads it from the program's own section headers, so more than one version of the game can be translated
+TEXT_VA = 0x10200                                    # .init followed by .text
+STUB_INIT = STUB_VA = TEXT_END = TOC = SETJMP = LONGJMP = OPD = OPD_SIZE = 0
+def layout(path):
+    global STUB_INIT, STUB_VA, TEXT_END, TOC, SETJMP, LONGJMP, OPD, OPD_SIZE
+    d = open(path, 'rb').read(); shoff = struct.unpack_from('>Q', d, 40)[0]; size, n = struct.unpack_from('>HH', d, 58)
+    S = [struct.unpack_from('>IIQQQQ', d, shoff + i * size) for i in range(n)]
+    code = [(x[3], x[5]) for x in S if x[2] & 4]; STUB_INIT, STUB_VA = code[2][0], code[3][0]; TEXT_END = STUB_VA + code[3][1]
+    entry = struct.unpack_from('>Q', d, 24)[0]
+    OPD, OPD_SIZE, off = next((x[3], x[5], x[4]) for x in S if x[2] & 2 and x[3] <= entry < x[3] + x[5])
+    TOC = struct.unpack_from('>I', d, off + entry - OPD + 4)[0]
+    # setjmp and longjmp of the C library, handled at their call sites; known per version (tools/vermatch.py)
+    SETJMP, LONGJMP = {0xF8D168: (0x9FD348, 0x9FD46C), 0x1292000: (0xC10DD0, 0xC10EF4)}[entry]
 
 class Elf:
     def __init__(self, path):
@@ -599,8 +607,8 @@ def ppc_mask64(mb, me):
 # ---------------------------------------------------------------- driver
 def load_entries(elf, csv_path=None):
     ent = set()
-    for i in range(0x922c0 // 8):
-        fa = elf.u32(0xf8d158 + 8 * i)
+    for i in range(OPD_SIZE // 8):
+        fa = elf.u32(OPD + 8 * i)
         if TEXT_VA <= fa < TEXT_END: ent.add(fa)
     # with every target of a call (bl) this is the same list as Ghidra's; a function list (.csv) can still be added
     for a in range(TEXT_VA, STUB_VA, 4):
@@ -622,10 +630,11 @@ def main():
     args = sys.argv[4:]
     if '--only' in args: only = [int(x, 16) for x in args[args.index('--only') + 1].split(',')]
     if '--units' in args: units = int(args[args.index('--units') + 1])
-    elf = Elf(elf_path)
+    layout(elf_path); elf = Elf(elf_path)
     rc = Recomp(elf, load_entries(elf, csv_path))
     todo = only or rc.entries
     os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'toc.txt'), 'w') as fo: fo.write('%X' % TOC)
     per = max(1, (len(todo) + units - 1) // units)
     for u in range(0, len(todo), per):
         chunk = todo[u:u + per]

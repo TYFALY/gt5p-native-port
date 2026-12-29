@@ -19,7 +19,7 @@ IND_USE = rng(R, 1, 13) | rng(F, 1, 13) | rng(V, 2, 13) | LR                    
 ALL = (1 << 111) - 1; IND_MOD = ALL & ~NV
 ABIRET = rng(R, 3, 6) | rng(F, 1, 4) | 1 << (V + 2)                                                                # what an unknown caller may read (next to NV)
 IND_RES = rng(R, 1, 4) | 1 << 13 | 1 << (F + 1) | 1 << (V + 2)   # of those: what can be the result of an earlier call that is passed straight on (the other argument registers do not survive a call)
-TOC = 0x01027418
+TOC = 0x01027418   # the v01.00 value; main() takes the real one from gen/toc.txt
 TOC_BIT = 1 << 2
 
 RE_REG = re.compile(r'c\.(r|f|v|cr)\[(\d+)\]'); BASE = {'r': R, 'f': F, 'v': V}
@@ -421,6 +421,8 @@ def emit(f, FN):
             if not b.succ: A('  %s return;\n' % move(d & exitm, 'C', 'c'))
     A('} }\n'); return ''.join(o)
 def main():
+    global TOC
+    if os.path.exists(sys.argv[1] + '/toc.txt'): TOC = int(open(sys.argv[1] + '/toc.txt').read(), 16)
     src, dst = sys.argv[1:3]; files = sorted(glob.glob(src + '/ppu_[0-9]*.cpp')); FN, U = program(files); ind = analyse(FN); os.makedirs(dst, exist_ok=True); ch = 0
     for p in files:
         head = ''.join(U[p][0]); body = ''.join(emit(f, FN) for f in U[p][1:]); t = head + body; q = os.path.join(dst, os.path.basename(p))

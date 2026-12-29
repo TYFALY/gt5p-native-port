@@ -122,6 +122,7 @@ static uint32_t race_hz_want() {
 #include "drive.inc"
 bool rt_racing() { return g_race_seen && (int32_t)((uint32_t)g_vblank_count - g_race_seen) < (int32_t)g_race_hz; }   // songs.inc
 static void race_rate(uint8_t* m, uint32_t hz) {
+    extern bool g_v1; if (!g_v1) return;   // the constants below are places in the v01.00 program
     static bool once = false; if (!once) { once = true; g_dbg.smoke = cmdline_opt("--smoke"); float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
     if (hz == g_race_hz) return;
     float dt = 1.0f / (float)hz, dv = 1001.0f / 1000.0f / (float)hz; uint32_t a, b; __builtin_memcpy(&a, &dt, 4); __builtin_memcpy(&b, &dv, 4);

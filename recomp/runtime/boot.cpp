@@ -11,7 +11,16 @@ static const char* DEFAULT_ISO = "..\\..\\Gran Turismo 5 - Prologue (Europe) (En
 static PPUContext g_main;
 
 extern uint32_t g_tls_vaddr, g_tls_fsize, g_tls_vsize;
-static const uint32_t ENTRY_OPD = 0x00F8D168u, STUB_BEGIN_FIELD = 0x00F38520u;
+// Read from the program's own headers, so that more than one version of the game can be loaded. g_v1 = the v01.00 program: only there do the fixed
+// addresses in the runtime mean what they say.
+static uint32_t ENTRY_OPD, STUB_BEGIN_FIELD;
+bool g_v1; uint32_t GUEST_TOC = 0x1027418;
+static uint64_t elf_be(const uint8_t* p, int n) { uint64_t v = 0; while (n--) v = v << 8 | *p++; return v; }
+static void elf_places(const uint8_t* e) {
+    ENTRY_OPD = (uint32_t)elf_be(e + 24, 8); g_v1 = ENTRY_OPD == 0x00F8D168u;
+    const uint8_t* ph = e + elf_be(e + 32, 8);
+    for (int i = 0, n = (int)elf_be(e + 56, 2); i < n; i++, ph += 56) if (elf_be(ph, 4) == 0x60000002u) STUB_BEGIN_FIELD = (uint32_t)elf_be(ph + 16, 8);   // the program's library table
+}
 
 [[noreturn]] void rt_exit_guest(int code) {
     hle_report(); lv2_report(); gcm_report();
@@ -55,6 +64,7 @@ extern "C" void mainCRTStartup() {
     uint32_t size = 0; char elfb[300]; const char* ep = rt_option("--elf=", elfb, 300);
     uint8_t* elf = rt_read_file(ep ? ep : "..\\elf\\EMAIN.elf", &size);
     if (!elf || !rt_load_elf(elf, size)) { rt_print("cannot load ..\\elf\\EMAIN.elf\n"); ExitProcess(1); }
+    elf_places(elf);
     kernel_init();
     char isob[300]; const char* iso = rt_option("--iso=", isob, 300); if (!iso) iso = DEFAULT_ISO;
     if (!fs_init(iso)) { rt_print("cannot read the game ISO: "); rt_print(iso); rt_print("\n"); ExitProcess(1); }

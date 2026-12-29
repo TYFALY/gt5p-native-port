@@ -2,7 +2,8 @@
 # usage: python tools/spugen.py [spublocks.bin ...]   recordings are merged into recomp/data/spublocks.bin first
 import os, re, struct, sys, glob
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'recomp')
-store = os.path.join(root, 'data', 'spublocks.bin')
+out = os.environ.get('SPU_OUT') or root   # another folder: another version of the game
+store = os.path.join(out, 'data', 'spublocks.bin')
 blocks = {}
 for path in [store] + sys.argv[1:]:
     if not os.path.exists(path): continue
@@ -82,7 +83,7 @@ def emit(k, pc, code):
     out.append(f'static const uint32_t c{k}[] = {{' + ','.join(f'0x{x:X}u' for x in le) + '};')
     return '\n'.join(out)
 
-gd = os.path.join(root, 'gen_spu'); os.makedirs(gd, exist_ok=True)
+gd = os.path.join(out, 'gen_spu'); os.makedirs(gd, exist_ok=True)
 NF = 48
 parts = [[] for _ in range(NF)]
 for pc, code in sorted(blocks):

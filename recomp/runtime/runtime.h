@@ -25,4 +25,4 @@ void rt_thread_note(PPUContext* c, const char* what, uint32_t lr);   // what=nul
 void rt_dump_threads();
 void rt_dump(const char* path, uint32_t ea, uint32_t size);
 
-static const uint32_t GUEST_TOC = 0x1027418;
+extern uint32_t GUEST_TOC;   // the program's table pointer, read from its entry (boot.cpp)

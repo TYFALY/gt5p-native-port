@@ -70,3 +70,6 @@ recomp/optest/bin/
 texpack.pak
 texpack.use
 /dist/
+# experimental v03.00 build: all of it is made from the game
+recomp/v3/
+elf3/

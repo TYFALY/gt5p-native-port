@@ -45,6 +45,7 @@ static void mp_weather(PPUContext& c, uint8_t* m) {
     c = s; c.res_valid = false; st32(m, out, o);
 }
 static void mp_init() {   // the table of functions found so far is asked first, so nothing else gets slower
+    extern bool g_v1; if (!g_v1) return;
     for (const char* p = rt_cmdline(); *p; p++) if (!__builtin_memcmp(p, "--mypage=0", 10)) return;
     g_mp_opt = rt_lookup(0x003F41E0u); g_mp_wea = rt_lookup(0x003E5460u); if (!g_mp_opt || !g_mp_wea) return;
     g_fast_fn[(0x003F41E0u - FAST_LO) >> 2] = mp_option; g_fast_fn[(0x003E5460u - FAST_LO) >> 2] = mp_weather;

@@ -1205,3 +1205,11 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - `launcher/src/sounds.h` decodes and plays it (four voices, so quick key presses overlap). Setting `launchersounds`. The first version of the search looked below 0x10000000 only and found nothing.
 - Trailer version 6 (local only): titles6.py lays the pages out like the real ones: Dealership (maker at the right, car name with reflection), map with a red dot at the circuit, running clock, button prompt, pointer over the icons. v6.py uses the real cursor sound.
   Rendering needs memory: Pool(6), chunksize 4, and no game at the same time.
+
+## (bv) 2026-12-29: first steps to support the v03.00 disc
+- The v01.00 image is lost; the v03.00 image (4.6 GB, PARAM says 01.00, other EMAIN.SELF / GT.VOL / TV.DAT) is in the folder above work/. EMAIN.elf of it: elf3/ (git-excluded, never commit).
+- Program layout (code ranges, stubs, table pointer, function descriptors, library table) is now read from the file: ppurecomp.py layout(), boot.cpp elf_places(); gen/toc.txt for ppulocal.py. v01.00 translates to the same 37,722 function bodies.
+- `tools/vermatch.py OLD.elf NEW.elf` matches functions by instructions, calls and neighbours: 27,330 of 56,269, 25 of 46 spots named in our code (2 more were setjmp/longjmp, taken from it).
+- `recomp/v3build.sh` (needs v3/gen, v3/gen_spu) builds v3/gt5p.exe without hooks. It boots, opens PARAM.SFO and GT.VOL, then the main thread waits for good in an event queue receive (lr 007FEF08; callers 007F62BC, 007FA514, 007D492C=old 69C324).
+  v3 imports 565 functions (old 433): new cellSpurs, cellSync, cellGcm, sceNp2, cellSaveData ones among them; stubbed so far seen: cellSync:AA355278, cellGcm:BD100DBC/4524CCCD, sysPrx:96328741.
+- Fixed places in the runtime are only used when boot.cpp g_v1 is set. After these changes the v01.00 build compiles and links; it could not be run (no image).
