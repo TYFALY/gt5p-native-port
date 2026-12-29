@@ -1,10 +1,12 @@
 """The game's save data as a tree (the script engine's own Serialize format). A value is a list [type, value]; maps keep their order as [[key, value], ...]."""
 import struct
 HEAD = b'\x0c\x0b\x03Nil\x00\x04Byte\x01\x05Short\x02\x03Int\x04\x04Long\x08\x05Float\x04\x08ByteData\x00\x06String\x00\x05Array\x00\x03Map\x00\x06Object\x00'
+HEAD3 = b'\x0d\x00'   # the v03.00 game writes no table of type names; the values are the same
 NIL, BYTE, SHORT, INT, LONG, FLOAT, DATA, STR, ARR, MAP, OBJ = range(11)
 NUM = {BYTE: '>b', SHORT: '>h', INT: '>i', LONG: '>q', FLOAT: '>f'}
 def unpack(b):
-    assert b.startswith(HEAD), 'not a save tree'; p = len(HEAD)
+    head = HEAD3 if b.startswith(HEAD3) else HEAD
+    assert b.startswith(head), 'not a save tree'; p = len(head)
     def val():
         nonlocal p; t = b[p]; p += 1
         if t == NIL: return [t, None]
@@ -17,7 +19,7 @@ def unpack(b):
         if t == MAP: return [t, [[val(), val()] for _ in range(n)]]
         raise ValueError('type %d at %x' % (t, p))
     v = val(); assert p == len(b), 'left over %d' % (len(b) - p); return v
-def pack(v):
+def pack(v, head=HEAD):
     def val(v):
         t, x = v; h = bytes([t])
         if t == NIL: return h
@@ -29,7 +31,7 @@ def pack(v):
         if t == DATA: return h + n + x
         if t == ARR: return h + n + b''.join(map(val, x))
         return h + n + b''.join(val(k) + val(w) for k, w in x)
-    return HEAD + val(v)
+    return head + val(v)
 def get(v, *path):   # the [type, value] node at a path of keys (maps) and numbers (arrays)
     for k in path:
         while v[0] == OBJ: v = v[1]
