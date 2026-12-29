@@ -1222,3 +1222,11 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Checked live: online agreement page, My Page, Arcade, High Speed Ring race with 16 cars at 1440p with the user's ini, 49-60 fps while driving.
   The row's start position differs per boot (News asks for PSN sign-in), so read a screenshot between presses. gt5.py page/goto/car/script and all hooks are NOT active on v03.00 yet.
 - Play: recomp/v3/play-v03.bat (git-excluded folder); saves in recomp/v3/run/data.
+
+## (bx) 2026-12-29: the command tools work on v03.00
+- The tools keep naming v01.00 addresses; runtime/script.inc translates them (SC_MAP) both ways. natives.table('v3') builds the same function names from v3/gen (recomp/v3/natives.txt); jump.call picks by `script v`.
+- Spots were matched by the names they are registered under, then by instruction shape (7E7370 -> A71A40, 7E6B68 -> A72130) and calls (12D3F0 -> 075D88, the one hook hooks.py adds for v03.00).
+- A number argument is built by hand there (table 01252E30, value at +0x1C). The download gadget overlay no longer replaces the page name.
+- A menu step redraws a second two-item list in the same frames: spawn.py reads only the first list's calls.
+- Tested: pages, goto DealerSelectRoot, `gt5.py car f2007`, spawn.py race london (driving in 25 s), MCP --selftest. Not tested: other cars/tracks, demo/leave paths. The driving features (hooks) are still off on v03.00.
+- Use on a running game: GT5_PID=<pid>; for car/race also SPAWN_DIR=RACE_DIR=<folder whose pid.txt holds that pid>.

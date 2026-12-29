@@ -262,7 +262,7 @@ static PPUFunc* g_fast_fn; static const uint32_t FAST_LO = 0x10000, FAST_N = (0x
 #include "mypage.inc"
 void ppu_call_indirect(PPUContext& c, uint8_t* m, uint32_t addr) {
     if (__builtin_expect(g_script_on, 0) && c.thread_id == g_sctid) sc_frame(c, m, addr);
-    if (__builtin_expect(g_script_on, 0) && ((uint32_t)c.lr == 0x007E7370u || (uint32_t)c.lr == 0x007E6B68u)) sc_event(c, m, addr);
+    if (__builtin_expect(g_script_on, 0) && ((uint32_t)c.lr == sc_here(0x007E7370u) || (uint32_t)c.lr == sc_here(0x007E6B68u))) sc_event(c, m, addr);
     const uint32_t slot = (addr - FAST_LO) >> 2; const bool in = !(addr & 3) && slot < FAST_N && g_fast_fn && !g_dbg.knob[9];
     if (in) if (PPUFunc q = __atomic_load_n(&g_fast_fn[slot], __ATOMIC_RELAXED)) { q(c, m); return; }
     if (hle_dispatch(c, m, addr)) return;

@@ -82,7 +82,7 @@ def race1(track='highspeedring', car=None, start=True):
             idx = None; time.sleep(0.5 + go)
             for i in range(16):
                 gt5.cmd('script on 219c28'); gt5.press(('left' if i & 1 else 'right') if idx is None else 'left' if idx > ARCADE else 'right', 2, 0.45 + 0.4 * go)
-                v = [int(x[6][0][1]) for x in script_dump.calls() if x[6]]; idx = v[-2] if len(v) > 1 else idx   # (new, old)
+                R = [x for x in script_dump.calls() if x[6]]; v = [int(x[6][0][1]) for x in R if x[3] == R[0][3]]; idx = v[-2] if len(v) > 1 else idx   # (new, old)
                 if idx == ARCADE: break
             step('arcade tile'); gt5.cmd('script on 43a270 43b600'); gt5.press('cross', 5, 0.05); e = time.time() + 12
             while time.time() < e and not jump.page().endswith('CourseSelectRoot') and (jump.page().endswith('::TopRoot') and 'Arcade' in jump.page() or time.time() < e - 9): time.sleep(0.1)

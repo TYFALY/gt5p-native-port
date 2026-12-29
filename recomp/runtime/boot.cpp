@@ -20,6 +20,9 @@ static void elf_places(const uint8_t* e) {
     ENTRY_OPD = (uint32_t)elf_be(e + 24, 8); g_v1 = ENTRY_OPD == 0x00F8D168u;
     const uint8_t* ph = e + elf_be(e + 32, 8);
     for (int i = 0, n = (int)elf_be(e + 56, 2); i < n; i++, ph += 56) if (elf_be(ph, 4) == 0x60000002u) STUB_BEGIN_FIELD = (uint32_t)elf_be(ph + 16, 8);   // the program's library table
+    ph = e + elf_be(e + 32, 8);   // the entry descriptor is {function, table pointer}
+    for (int i = 0, n = (int)elf_be(e + 56, 2); i < n; i++, ph += 56) if (elf_be(ph, 4) == 1 && ENTRY_OPD - (uint32_t)elf_be(ph + 16, 8) < (uint32_t)elf_be(ph + 32, 8))
+        GUEST_TOC = (uint32_t)elf_be(e + elf_be(ph + 8, 8) + (ENTRY_OPD - (uint32_t)elf_be(ph + 16, 8)) + 4, 4);
 }
 
 [[noreturn]] void rt_exit_guest(int code) {

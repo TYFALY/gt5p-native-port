@@ -19,7 +19,7 @@ def pages(p=None):
 def call(name, *args, self=None, p=None):
     """Call an engine function by name (tools/natives.py lists 1869). args: int, str, or Obj. Returns Obj (falsy when nothing came back)."""
     import natives
-    T = natives.table(); c = [x for x in T if x[0] == name.split(':')[0] and (':' not in name or '%08x' % x[2] == name.split(':')[1].zfill(8))]
+    T = natives.table('v3' if cmd('script v', p) == 'v3' else 'v1'); c = [x for x in T if x[0] == name.split(':')[0] and (':' not in name or '%08x' % x[2] == name.split(':')[1].zfill(8))]
     if not c: raise RuntimeError('no function ' + name)
     if len({x[1] for x in c}) > 1: raise RuntimeError(name + ' exists more than once, say which: ' + ' '.join('%s:%x' % (x[0], x[2]) for x in c))
     e = lambda x: 'i%d' % x if isinstance(x, int) else 'o' if x is None else '%x' % x.ea if isinstance(x, Obj) else 's' + ''.join(ch if ch.isalnum() or ch in '/_-.' else '%%%02x' % ord(ch) for ch in x)

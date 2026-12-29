@@ -1,8 +1,9 @@
 #!/bin/sh
-# Experimental: builds v3/gt5p.exe from the v03.00 program. No hooks yet. Needs v3/gen and v3/gen_spu (ppurecomp.py, spugen.py with SPU_OUT=v3). Run from work/recomp.
+# Experimental: builds v3/gt5p.exe from the v03.00 program. Hooks: only the ones hooks.py maps for v03.00. Needs v3/gen and v3/gen_spu (ppurecomp.py, spugen.py with SPU_OUT=v3). Run from work/recomp.
 CXX="/c/Program Files/LLVM/bin/clang++.exe"; LLD="/c/Program Files/LLVM/bin/lld-link.exe"; J=${J:-10}
 FL="-std=c++20 -ffreestanding -w -march=x86-64-v3 -fno-math-errno -fno-exceptions -fno-rtti -mno-stack-arg-probe -Iruntime"
 mkdir -p v3/genl v3/obj/genl v3/obj/gen_spu v3/obj/gen_spu4 v3/build
+python -I hooks.py v3/gen || exit 1
 python -I ppulocal.py v3/gen v3/genl || exit 1
 V4="-march=x86-64-v4 -mavx512vbmi -mprefer-vector-width=128 -Dg_spu_block_tables=g_spu4_block_tables -Dg_spu_block_counts=g_spu4_block_counts -Dg_spu_table_count=g_spu4_table_count"; for i in $(seq 0 47); do V4="$V4 -Dspu_blocks_$i=spu4_blocks_$i"; done
 cat > v3/cc.sh <<X

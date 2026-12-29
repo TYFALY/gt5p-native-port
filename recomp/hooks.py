@@ -36,7 +36,14 @@ INSIDE = [
     ('004EF088', 'rt_show_tick', 'extern int64_t rt_show_tick();\n', [('(int64_t)c.r[29] * 50)', '(int64_t)c.r[29] * rt_show_tick())')]),
 ]
 
+# v03.00: the functions above that have been found in it (NOTES bx); the other hooks stay off there
+V3 = {'0012D3F0': '00075D88'}
+
 def main(gen):
+    global START, INSIDE
+    t = os.path.join(gen, 'toc.txt')
+    if os.path.exists(t) and int(open(t).read(), 16) != 0x1027418:
+        START = [(V3[a], n, l) for a, n, l in START if a in V3]; INSIDE = []
     text = {p: open(p, encoding='utf-8', newline='').read() for p in glob.glob(os.path.join(gen, 'ppu_[0-9]*.cpp'))}; old = dict(text)
     where = {a: p for p, t in text.items() for a in re.findall(r'^PPU_FUNC\(([0-9A-F]{8})\)', t, re.M)}
     def body(a):
