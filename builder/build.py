@@ -1,7 +1,7 @@
 # Makes gt5p.exe from the player's own EMAIN.elf. The launcher runs this with the Python and the compiler that lie next to it; nothing has to be installed.
 #   python\python.exe -I build.py EMAIN.elf <folder for gt5p.exe>
 # Lines for the launcher: "P <0..1000> <text>" progress, "E <text>" failed, "OK". Stopped half way, the next run goes on with what is already compiled.
-import concurrent.futures as cf, ctypes, glob, hashlib, os, shutil, subprocess, sys, time
+import concurrent.futures as cf, ctypes, glob, hashlib, os, shutil, struct, subprocess, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__)); rc = os.path.join(here, 'recomp')
 FLAGS = '-std=c++20 -ffreestanding -w -fno-math-errno -fno-exceptions -fno-rtti -mno-stack-arg-probe -Iruntime'.split()
@@ -26,7 +26,7 @@ def jobs():
 
 def stamp(elf):
     h = hashlib.sha256(open(elf, 'rb').read())
-    for p in sorted(glob.glob(rc + '/*.py') + glob.glob(here + '/tools/*.py') + glob.glob(rc + '/runtime/*') + [os.path.abspath(__file__)]): h.update(open(p, 'rb').read())
+    for p in sorted(glob.glob(rc + '/*.py') + glob.glob(here + '/tools/*.py') + glob.glob(rc + '/runtime/*') + glob.glob(rc + '/spu_*.txt') + [os.path.abspath(__file__)]): h.update(open(p, 'rb').read())
     return h.hexdigest()
 
 def main():
@@ -50,7 +50,7 @@ def main():
         for o, fl, cost in ways:
             os.makedirs(P(o), exist_ok=True)
             todo += [(os.path.getsize(f) * cost + 2e4, d + '/' + os.path.basename(f), o + '/' + os.path.basename(f) + '.obj', fl) for f in files]
-    if len(todo) != 256 + 2 * 49: fail('The translated game is not complete (%d parts).' % len(todo))
+    if len(todo) not in (256 + 2 * 49, 257 + 2 * 49): fail('The translated game is not complete (%d parts).' % len(todo))
     todo.sort(key=lambda x: -x[0]); whole = sum(x[0] for x in todo); done = 0
     clang = os.path.join(here, 'clang', 'bin', 'clang++.exe')
     def one(x):
@@ -65,9 +65,11 @@ def main():
             for f in cf.as_completed(fs): done += f.result(); say('P %d Building the game' % (100 + 880 * done / whole))
         except BaseException: ex.shutdown(cancel_futures=True); raise
     say('P 985 Putting it together')
+    other = 'lib_%08X' % struct.unpack('>Q', open(elf, 'rb').read(32)[24:])[0]   # parts of the port made for that program (v03.00)
+    lib = lambda n: (other if os.path.exists(P(other, n)) else 'lib') + '/' + n
     with open(P('link.rsp'), 'w') as f:
         f.write('\n'.join(['-nologo', '-subsystem:console', '-entry:mainCRTStartup', '-nodefaultlib', '-stack:16777216,2097152', '-out:gt5p.exe'] +
-                          ['lib/' + os.path.basename(p) for p in sorted(glob.glob(P('lib', '*')))] + [x[2] for x in sorted(todo, key=lambda x: x[2])]))
+                          [lib(os.path.basename(p)) for p in sorted(glob.glob(P('lib', '*')))] + [x[2] for x in sorted(todo, key=lambda x: x[2])]))
     run([os.path.join(here, 'clang', 'bin', 'lld-link.exe'), '@link.rsp'], 'Linking')
     exe = os.path.join(out, 'gt5p.exe')
     try: shutil.copyfile(P('gt5p.exe'), exe + '.new'); os.replace(exe + '.new', exe)

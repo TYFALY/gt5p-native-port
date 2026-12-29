@@ -173,9 +173,15 @@ void rt_thread_register(PPUContext* c, void* h) {
     uint32_t i = __atomic_fetch_add(&g_rtt_n, 1, __ATOMIC_SEQ_CST);
     if (i < 128) { g_rtt[i].h = h; g_rtt[i].c = c; }
 }
+// Called on the way in and out of every system call: the thread's slot is remembered, not searched for (searching cost half of the main thread, NOTES by).
 void rt_thread_note(PPUContext* c, const char* what, uint32_t lr) {
-    for (uint32_t i = 0; i < g_rtt_n && i < 128; i++) if (g_rtt[i].c == c) {
-        g_rtt[i].what = what; g_rtt[i].lr = lr; if (what) g_rtt[i].since = GetTickCount64(); return; }
+    static struct { PPUContext* c; uint32_t i; } cache[512];
+    uint32_t h = (uint32_t)(((uintptr_t)c >> 4) * 2654435761u >> 23) & 511, i = cache[h].i;
+    if (__builtin_expect(cache[h].c != c || (i < 128 && g_rtt[i].c != c), 0)) {
+        for (i = 0; i < g_rtt_n && i < 128 && g_rtt[i].c != c; i++) {}
+        if (i >= g_rtt_n) i = 128;
+        cache[h].i = i; cache[h].c = c; }
+    if (i < 128) { g_rtt[i].what = what; g_rtt[i].lr = lr; if (what) g_rtt[i].since = GetTickCount64(); }
 }
 void rt_dump_threads() {
     rt_print("[THREADS]\n");
@@ -255,6 +261,7 @@ void rt_dump(const char* path, uint32_t ea, uint32_t size) {
     for (uint32_t o = 0; o < size; o += 0x1000) (void)*(volatile uint8_t*)(g_mem + ea + o);   // commit lazily mapped pages
     DWORD n; WriteFile(h, g_mem + ea, size, &n, nullptr); CloseHandle(h);
 }
+#include "v3map.h"
 #include "script.inc"
 // Functions already found, by address: the search through the 40,000 functions of the game took 3 % of the main thread. Filled as the calls come (a pointer is written in one go,
 // two threads can only write the same one), so only the pages of functions that are really called take memory.
@@ -279,6 +286,9 @@ void ppu_illegal(PPUContext&, uint8_t*, uint32_t addr, uint32_t) {
     rt_print("illegal instruction at "); rt_print_hex(addr, 8); rt_print("\n"); ExitProcess(6);
 }
 extern "C" void rt_yield();
+// A queue poller of the game that never really sleeps (v03.00, 009135C0, NOTES by): on the PS3 it ran below everything else, here it took a whole core.
+extern "C" void rt_usleep(uint64_t us);
+void ppu_poll_sleep() { rt_usleep(500); }
 void ppu_spin_wait() {
     static volatile uint32_t n;
     if (__builtin_expect(g_dbg.trace_on, 0)) {   // trace kind 14: one record per wait for SPU jobs (calls less than 10 us apart belong together)

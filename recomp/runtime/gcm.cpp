@@ -98,6 +98,8 @@ int64_t rt_race_units(uint32_t obj, uint32_t n) {
     __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); return r; }
 int64_t rt_show_tick() { return g_race_tick; }
 }
+// v03.00: every stored 1/60 its code reads
+static const uint32_t RACE_DT3[] = {0x0126B0B4, 0x01270358, 0x01271594, 0x0126DC08, 0x01283BAC, 0x01280620, 0x01280328, 0x0128015C, 0x012829D4, 0x01282954, 0x0128362C, 0x012845DC, 0x01286690, 0x012863EC, 0x01286164, 0x01286E5C, 0x01285BD8, 0x01285B50, 0x01286C6C, 0x01280568, 0x01282C8C, 0x01286964};
 static const uint32_t RACE_DT[] = {0x00F69830, 0x00F6C024, 0x00F731F0, 0x00F75A10, 0x00F7D2E8, 0x00F7D454, 0x00F7D678, 0x00F7D7FC, 0x00F7D954, 0x00F7D984, 0x00F7E5D4, 0x00F7E65C, 0x00F7E770, 0x00F7E97C, 0x00F80558, 0x00F80E68, 0x00F81C58, 0x00F81DFC, 0x00F8201C, 0x00F82320, 0x00F826C0, 0x00F827B8, 0x00F828B8, 0x00F8309C, 0x00F831A0};
 extern "C" __declspec(dllimport) void* WINAPI LoadLibraryA(const char*);
 extern "C" __declspec(dllimport) void* WINAPI GetProcAddress(void*, const char*);
@@ -117,18 +119,18 @@ static uint32_t race_hz_want() {
     static uint32_t opt = 0; if (!opt) { opt = cmdline_opt("--maxfps"); if (opt == 1) opt = race_hz_auto(); if (!opt) opt = 60; }
     uint32_t w = g_dbg.knob[10] ? g_dbg.knob[10] : opt; static const uint8_t R[] = {60, 75, 100, 120, 125, 150, 200, 250}; uint32_t b = 60; for (uint32_t v : R) if (v <= w) b = v; return b;
 }
+#include "v3map.h"
 #include "physics.inc"
 #include "smoke.inc"
 #include "drive.inc"
 bool rt_racing() { return g_race_seen && (int32_t)((uint32_t)g_vblank_count - g_race_seen) < (int32_t)g_race_hz; }   // songs.inc
 static void race_rate(uint8_t* m, uint32_t hz) {
-    extern bool g_v1; if (!g_v1) return;   // the constants below are places in the v01.00 program
-    static bool once = false; if (!once) { once = true; g_dbg.smoke = cmdline_opt("--smoke"); float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, 0x00F801E8u, v); }   // an event's time limit in steps: set before the race starts
+    static bool once = false; if (!once) { once = true; g_dbg.smoke = cmdline_opt("--smoke"); float f = 59.94f * (float)race_hz_want() / 60.0f; uint32_t v; __builtin_memcpy(&v, &f, 4); st32(m, v3_at(0x00F801E8u), v); }   // an event's time limit in steps: set before the race starts
     if (hz == g_race_hz) return;
     float dt = 1.0f / (float)hz, dv = 1001.0f / 1000.0f / (float)hz; uint32_t a, b; __builtin_memcpy(&a, &dt, 4); __builtin_memcpy(&b, &dv, 4);
-    for (uint32_t ea : RACE_DT) st32(m, ea, a);
-    float tk = 3000.0f / (float)hz; uint32_t t; __builtin_memcpy(&t, &tk, 4); st32(m, 0x00F80400u, t);   // part of a step at which a car crossed the line (005A3730)
-    st32(m, 0x00F84090u, b); st32(m, 0x00F7D140u, b);
+    if (g_v1) for (uint32_t ea : RACE_DT) st32(m, ea, a); else for (uint32_t ea : RACE_DT3) st32(m, ea, a);
+    float tk = 3000.0f / (float)hz; uint32_t t; __builtin_memcpy(&t, &tk, 4); st32(m, v3_at(0x00F80400u), t);   // part of a step at which a car crossed the line (005A3730)
+    st32(m, v3_at(0x00F84090u), b); st32(m, v3_at(0x00F7D140u), b);
     g_race_tick = 3000 / hz; g_race_hz = hz;
     rt_print("[RACE] "); rt_print_dec(hz); rt_print(" steps per second\n");
 }
@@ -622,7 +624,7 @@ static void rsx_prof(uint64_t idle) {
 }
 // the game's double-buffered SPU job queue (FUN_0099AEA0 / FUN_0097B5E4 wait on it): counters for stall reports
 static void jobq_report() {
-    uint32_t base = ald32(0x0102233C);
+    uint32_t base = ald32(v3_at(0x0102233Cu));
     if (base < 0x10000 || base > 0x50000000u) return;
     rt_print("[JOBQ] base "); rt_print_hex(base, 8); rt_print(" idx "); rt_print_hex(ald32(base + 0x838), 8); rt_print("\n");
     for (int i = 0; i < 2; i++) {
@@ -773,7 +775,7 @@ static void h_MapMainMemory(PPUContext& c, uint8_t* m) {
 // Called at the start of the game's per-frame setup 0099B240, before it resets the labels and before 0099B0D0 fills the ring table, both from this record {label, base, ?, size}.
 extern "C++" void rt_vring(uint8_t* m) {
     if (!g_vring) return;
-    for (uint32_t i = 0, r = 0x0119CAA0u; i < 2; i++, r += 0x180) if (ld32(m, r + 12) == 0x100000u && ld32(m, r + 4)) { uint32_t kb = cmdline_num("--ringkb="); st32(m, r + 4, g_vring); st32(m, r + 12, kb ? kb << 10 : VRING_EACH);   /* --ringkb=300: small rings, freezes at once (test) */ static int n; if (n++ < 2) rt_print("[RING] geometry rings enlarged\n"); }
+    for (uint32_t i = 0, r = v3_at(0x0119CAA0u); i < 2; i++, r += 0x180) if (ld32(m, r + 12) == 0x100000u && ld32(m, r + 4)) { uint32_t kb = cmdline_num("--ringkb="); st32(m, r + 4, g_vring); st32(m, r + 12, kb ? kb << 10 : VRING_EACH);   /* --ringkb=300: small rings, freezes at once (test) */ static int n; if (n++ < 2) rt_print("[RING] geometry rings enlarged\n"); }
 }
 // Frame pacing. The game asks for one picture per two vblanks (30 fps) in show scenes: grid cameras, replays, demos. After one slow picture it also sleeps
 // so that the next four take as long as the slowest. Its clock follows real time, so neither is needed here. --ps3pace=1 = as on the console.

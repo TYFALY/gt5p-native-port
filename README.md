@@ -26,7 +26,7 @@ into a normal `.exe`. You start it, pick a car, and drive.
 All **72 cars** and **6 tracks** are there, along with Arcade, Time Trial, Drift Trial, events, replays, the garage, the dealerships and your saves.
 
 > [!IMPORTANT]
-> **No game files are included.** You need your own disc (European version, BCES00104, v01.00) and its decrypted `EMAIN.elf`.
+> **No game files are included.** You need your own disc (European version, BCES00104, v01.00 or v03.00) and its decrypted `EMAIN.elf`.
 
 ## Take a look
 
@@ -260,7 +260,7 @@ If you do write code:
 
 **Can you send me the game?** No, and please don't ask in the issues. You need your own disc.
 
-**Does it work with the US or Japanese disc?** Not yet. The program is translated from one exact release, the European disc v01.00. The launcher recognises other
+**Does it work with the US or Japanese disc?** Not yet. The program is translated from one exact release, the European disc, v01.00 or v03.00. The launcher recognises other
 releases and tells you. [docs/VERSIONS.md](docs/VERSIONS.md) lists what a second release needs; if you own one, that is a great way to help.
 
 **Will other games work?** This project is only about GT5 Prologue. For the full GT5, see [gt5-recomp](https://github.com/MormonFTP-hub/gt5-recomp).

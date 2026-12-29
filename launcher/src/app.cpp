@@ -620,7 +620,7 @@ static void page_home(Layer& f, Graphics& g, float s) {
         static Layer w; make(w, RectF(1300, 84, 190, 124), s, weather); SYSTEMTIME u; now_utc(u, false); float ph = u.wSecond % 10 + u.wMilliseconds / 1000.f, wi = g_still ? 1.f : ease_out(clamp1(ph / 0.45f)), wo = g_still ? 0.f : clamp1((ph - 9.75f) / 0.25f); blit(f, w, w.x + px(34 * (1 - wi) - 24 * wo), w.y, a * wi * (1 - wo));
         blit(f, L.key, L.key.x + px(40 * (1 - a)), L.key.y, a); blit(f, L.car, L.car.x, L.car.y, a); wstring info; int pr = current_preset(A.ini); bool own = !A.message.empty() && !modal; float five = (t.wMinute * 60 + t.wSecond) % 5 + t.wMilliseconds / 1000.f;
         switch (own ? 9 : (t.wMinute * 60 + t.wSecond) / 5 % 4) {   // the game shows car, money and days here in turn
-        case 9: info = A.message; break; case 0: info = L"BCES00104  Version 01.00"; break; case 1: info = wstring(L"Picture: ") + (pr < 0 ? L"Custom" : PRESET_NAME[pr]) + L", " + value_label(A.ini, OPTS[opt_index("res")]); break;
+        case 9: info = A.message; break; case 0: info = L"BCES00104  Version " + (A.have_disc && !A.disc.version.empty() ? wstring(A.disc.version.begin(), A.disc.version.end()) : wstring(L"01.00 or 03.00")); break; case 1: info = wstring(L"Picture: ") + (pr < 0 ? L"Custom" : PRESET_NAME[pr]) + L", " + value_label(A.ini, OPTS[opt_index("res")]); break;
         case 2: info = A.pc.gpu; break; default: info = A.pad == PAD_NONE ? L"F1 in the game opens the live menu" : L"Controller ready"; }
         float ii = g_still || own ? 1.f : ease_out(clamp1(five / 0.4f)) * (1 - clamp1((five - 4.8f) / 0.2f)); line(g, info, 171 + 22 * (1 - ii), 199, 440, 24, fade(INK, ii * a));
         if (!modal && in(0, 900) >= 1 && (A.keys || !A.hover)) { if (g_still || hand_x.x < 10) hand_x.x = tile_x(sel); hand_x.to(tile_x(sel), 500, 34); pointer(g, hand_x.x + 4, 736 + (g_still ? 0 : 3 * sinf(sec * 4))); }
@@ -1072,7 +1072,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     // first start: the game's own defaults may already find the files
     load_ini(); probe();
     string iso = A.ini.get("iso"), elf = A.ini.get("elf");
-    wstring ip = from_game_path(iso.empty() ? "..\\..\\Gran Turismo 5 - Prologue (Europe) (En,Fr,De,Es,It,Nl,Pt) (v01.00).iso" : iso, A.dir), ep = from_game_path(elf.empty() ? "..\\elf\\EMAIN.elf" : elf, A.dir);
+    wstring ip = from_game_path(iso.empty() ? "..\\..\\Gran Turismo 5 - Prologue (Europe) (En,Fr,De,Es,It,Nl,Pt) (v01.00).iso" : iso, A.dir);
+    if (iso.empty() && GetFileAttributesW(ip.c_str()) == INVALID_FILE_ATTRIBUTES) ip = from_game_path("..\\..\\Gran Turismo 5 - Prologue (Europe) (En,Fr,De,Es,It,Nl,Pt) (v03.00).iso", A.dir);
+    wstring ep = from_game_path(elf.empty() ? "..\\elf\\EMAIN.elf" : elf, A.dir);
     if (file_exists(ip) && file_exists(ep)) { A.elf = ep; set_disc(ip); set_elf(ep); }
     if (disc_ok() && elf_ok()) { if (needs_build()) { probe(); A.page = P_PC; A.focus = ID_FINISH; say(INFO, file_exists(game_exe()) ? L"This is a newer version. Press Build to update the game." : L"Press Build to make the game."); } else A.page = P_HOME; }
     else if (!iso.empty()) { set_disc(ip); if (file_exists(ep)) set_elf(ep); say(WARN, disc_ok() && !elf_ok() ? L"EMAIN.elf is missing or has changed. Continue to choose it again." : L"The files set up before cannot be used any more. Choose them again."); }

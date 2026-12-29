@@ -176,7 +176,7 @@ Disc inspect_disc(const wstring& path) {
     std::vector<uint8_t> sfo;
     std::map<string, string> m;
     if (read_part(d, "PS3_GAME/PARAM.SFO", 0, sfo, 65536)) m = parse_sfo(sfo);
-    d.title = m["TITLE"]; d.title_id = m["TITLE_ID"]; d.version = m.count("APP_VER") ? m["APP_VER"] : m["VERSION"]; d.region = region_of(d.title_id);
+    d.title = m["TITLE"]; d.title_id = m["TITLE_ID"]; d.version = std::max(m["VERSION"], m["APP_VER"]);   // the later disc release says 03.00 in VERSION and 01.00 in APP_VER d.region = region_of(d.title_id);
     d.kind = d.title_id.rfind("NP", 0) == 0 ? "download" : "disc";
     if (d.title_id.empty()) { add(FAIL, "damaged", L"The game information is unreadable", L"PS3_GAME/PARAM.SFO is damaged. Dump the disc again."); return d; }
     if (d.title_id != KNOWN_ID) {
@@ -187,11 +187,12 @@ Disc inspect_disc(const wstring& path) {
         return d;
     }
     add(OK, "game", L"Gran Turismo 5 Prologue, Europe (BCES00104)");
-    if (d.version != KNOWN_VERSION) { add(FAIL, "other_version", L"Another version: " + widen(d.version), OWN_DISC); return d; }
-    add(OK, "version", L"Disc version 01.00");
+    const KnownRelease* rel = known_release(d.version);
+    if (!rel) { add(FAIL, "other_version", L"Another version: " + widen(d.version), OWN_DISC); return d; }
+    add(OK, "version", L"Disc version " + widen(d.version));
 
     wstring missing, wrong;
-    for (auto& k : KNOWN_FILES) {
+    for (auto& k : rel->files) {
         const DiscFile* f = d.find(k.path);
         if (!f) { if (k.required) missing += (missing.empty() ? L"" : L", ") + widen(k.path); }
         else if (k.required && f->size != k.size) wrong += (wrong.empty() ? L"" : L", ") + widen(k.path) + L" (" + human(f->size) + L", expected " + human(k.size) + L")";
@@ -213,7 +214,7 @@ Disc inspect_disc(const wstring& path) {
     const DiscFile* sf = d.find("PS3_GAME/USRDIR/EMAIN.SELF");
     File h(d.folder ? sf->host : d.path); Sha sha;
     if (!h.ok() || !hash_range(h, d.folder ? 0 : sf->offset, sf->size, sha)) { add(FAIL, "unreadable", L"The main program cannot be read", L"Check the drive the image is on."); return d; }
-    bool same = sha.hex() == KNOWN_FILES[7].sha;
+    bool same = sha.hex() == rel->files[KNOWN_SELF].sha;
     add(same ? OK : WARN, "self_hash", same ? L"Main program on the disc is the expected one" : L"Main program on the disc differs from the tested copy",
         same ? L"" : L"It may be another pressing, or damaged. Run Verify files.");
     return d;
@@ -245,8 +246,10 @@ Findings inspect_elf(const wstring& path, const Disc& disc) {
     if (head[4] != 2 || head[5] != 2 || be16(&head[18]) != 21) { add(FAIL, "not_ps3_elf", L"This program is not for the PS3's main processor", L"Choose the EMAIN.elf made from your disc."); return out; }
     if (f.size < 1000000) { add(FAIL, "eboot", L"This is the small start program, not the game", L"EBOOT.BIN only starts the game. The port needs EMAIN.elf, made from EMAIN.SELF."); return out; }
 
-    Sha whole; bool read_ok = hash_range(f, 0, f.size, whole);
-    bool exact = read_ok && f.size == KNOWN_ELF_SIZE && whole.hex() == KNOWN_ELF_SHA, loaded = false, inside = true;
+    Sha whole; bool read_ok = hash_range(f, 0, f.size, whole); const std::string all = read_ok ? whole.hex() : std::string();
+    bool exact = false, loaded = false, inside = true;
+    const KnownRelease* want = known_release(disc.version);   // no disc chosen yet: either release will do
+    for (auto& r : KNOWN_RELEASES) if (read_ok && (!want || want == &r) && f.size == r.elf_size && all == r.elf_sha) exact = true;
     if (!exact && read_ok) {
         Sha load; uint64_t po = be64(&head[32]); uint32_t n = be16(&head[56]), sz = be16(&head[54]);
         if (sz == 56 && po <= head.size() && n * 56ull <= head.size() - po)
@@ -256,10 +259,10 @@ Findings inspect_elf(const wstring& path, const Disc& disc) {
                 uint64_t off = be64(p + 8), len = be64(p + 32);
                 if (off > f.size || len > f.size - off || !hash_range(f, off, len, load)) { inside = false; break; }
             }
-        loaded = inside && load.hex() == KNOWN_ELF_LOAD_SHA;
+        if (inside) { const std::string got = load.hex(); for (auto& r : KNOWN_RELEASES) if ((!want || want == &r) && got == r.elf_load) loaded = true; }
     }
     bool from_disc = !disc.self_head.empty() && matches_disc(disc.self_head, head, f.size);
-    if (exact) add(OK, "elf_hash", L"EMAIN.elf is exactly the expected program", L"17,156,816 bytes, checksum correct.");
+    if (exact) add(OK, "elf_hash", L"EMAIN.elf is exactly the expected program", L"Checksum correct.");
     else if (loaded) add(OK, "elf_hash", L"EMAIN.elf holds the expected program", L"The file differs only outside the parts the game loads.");
     else if (from_disc) add(FAIL, "elf_damaged", L"EMAIN.elf is damaged or incompletely decrypted", L"Its header matches your disc but its contents do not. Make it again.");
     else if (!inside) add(FAIL, "elf_truncated", L"EMAIN.elf is cut off", L"The file ends before the program does. Make it again.");
@@ -275,8 +278,9 @@ Findings inspect_elf(const wstring& path, const Disc& disc) {
 // ---- full verification ---------------------------------------------------------------
 Findings verify_files(const Disc& d, const Progress& progress) {
     Findings out; uint64_t total = 0, done = 0;
-    for (auto& k : KNOWN_FILES) if (d.find(k.path)) total += k.size;
-    for (auto& k : KNOWN_FILES) {
+    const KnownRelease* rel = known_release(d.version); if (!rel) rel = &KNOWN_RELEASES[0];
+    for (auto& k : rel->files) if (d.find(k.path)) total += k.size;
+    for (auto& k : rel->files) {
         const DiscFile* f = d.find(k.path); wstring name = widen(k.path);
         if (!f) { out.push_back({k.required ? FAIL : INFO, k.path, name, k.required ? L"missing" : L"not there (not needed)"}); continue; }
         File h(d.folder ? f->host : d.path); Sha sha; bool cancelled = false;

@@ -7,7 +7,7 @@ static uint32_t phys_level() { static uint32_t v = 99; if (v == 99) v = cmdline_
 static void drive_new(uint32_t car);
 void rt_car_setup(uint8_t* m, uint32_t car, uint32_t set, uint32_t kind, uint32_t idx, uint32_t blk) {
     static volatile uint32_t n = 0; uint32_t lv = (drive_new(car), phys_level()), was = ld8(m, blk + 8) | ld8(m, blk + 2) << 8 | ld8(m, blk + 3) << 16;
-    st8(m, 0x0103E241u, lv ? 0 : 20);   // larger friction circle of the other cars in %
+    st8(m, v3_at(0x0103E241u), lv ? 0 : 20);   // larger friction circle of the other cars in %
     if (lv) st8(m, blk + 8, 1);
     if (lv >= 3 && kind == 0) st8(m, blk + 4, 0);   // no ABS: the wheels lock
     if (lv >= 2 && kind == 0) { st8(m, blk + 2, 0); st8(m, blk + 3, 0); st8(m, blk + 6, 0); }

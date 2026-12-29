@@ -12,6 +12,9 @@ cp recomp/runtime/ppu.h recomp/runtime/spu.h recomp/runtime/spu_ops.inc recomp/r
 cd recomp; FL="-std=c++20 -ffreestanding -O1 -w -march=x86-64-v3 -fno-math-errno -fno-exceptions -fno-rtti -mno-stack-arg-probe -Iruntime"
 printf '%s\n' boot runtime gcm fs kernel spurs spu savedata pad audio window hle hle_names lv2 crt | xargs -P 8 -I{} sh -c 'x=; case $1 in gcm|spu) x=-O3;; crt) x=-fno-builtin;; esac; "$0" $2 $x -c runtime/$1.cpp -o "$3/recomp/lib/$1.obj"' "$CXX" {} "$FL" "$K"
 [ "$(ls "$K/recomp/lib" | wc -l)" = 15 ]
+# v03.00: the parts that call the game's functions by name, and the list of worker code the scan does not reach
+mkdir -p "$K/recomp/lib_01292000"; cp spu_01292000.txt "$K/recomp/"
+"$CXX" $FL -O3 -Df_0060A358=f_00743480 -Df_0060A438=f_00743538 -Df_004E2D70=f_005DBEB8 -Df_0062F040=f_0075D228 -c runtime/gcm.cpp -o "$K/recomp/lib_01292000/gcm.obj"
 for l in kernel32 user32 gdi32; do cp build/$l.lib "$K/recomp/lib/"; done
 # compiler and linker, with only the headers the game code includes
 cp ../builder/LLVM-LICENSE.txt "$K/clang/LICENSE.txt"; cp "$LL/bin/clang++.exe" "$LL/bin/lld-link.exe" "$K/clang/bin/"; V=$(ls "$LL/lib/clang")

@@ -104,6 +104,11 @@ for k, off in enumerate(sigs):
     for b in bases:
         bl = lift(off, off + min(size, 0x40000 - b), b); allb += bl
         print(f'image @{off:08X} size {size:6X} base {b:05X}: {len(bl)} blocks')
+# Blocks the scan does not reach, by place (tools/spuextra.py): one list per program.
+extra = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'recomp', 'spu_%08X.txt' % struct.unpack_from('>Q', elf, 0x18)[0])
+if os.path.exists(extra):
+    for line in open(extra):
+        at, pc, n = (int(x, 16) for x in line.split()); allb.append((pc, elf[at:at + 4 * n]))
 # The little-endian word layout spublocks.bin uses: <pc,n> then raw LS bytes (big-endian, as in LS)
 with open(out, 'wb') as f:
     for pc, code in allb: f.write(struct.pack('<II', pc, len(code) // 4) + code)

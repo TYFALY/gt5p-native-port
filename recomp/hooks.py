@@ -37,13 +37,17 @@ INSIDE = [
 ]
 
 # v03.00: the functions above that have been found in it (NOTES bx); the other hooks stay off there
-V3 = {'0012D3F0': '00075D88'}
+V3 = {'0012D3F0': '00075D88', '0099B240': '00BA4EF8', '006722A0': '007AF6E0', '009605C0': '00B24E88', '005A4BA8': '006B0B70', '0061E498': '0072FF88',
+      '0060B210': '007445A0', '00606678': '0074B9E0', '0062AB28': '007296A0', '004E2D70': '005DBEB8', '006162E0': '00738970', '0060F530': '007409B8',
+      '00630928': '0075E968', '0062F040': '0075D228', '0057A480': '006816F8', '00590FC0': '006A5EB8'}
 
 def main(gen):
     global START, INSIDE
     t = os.path.join(gen, 'toc.txt')
     if os.path.exists(t) and int(open(t).read(), 16) != 0x1027418:
-        START = [(V3[a], n, l) for a, n, l in START if a in V3]; INSIDE = []
+        START = [(V3[a], n, l) for a, n, l in START if a in V3]; INSIDE = [(V3[a], n, d, c) for a, n, d, c in INSIDE if a in V3]
+        INSIDE.append(('00BA9B90', 'ppu_spin_wait', '', [(re.compile(r'(?m)^(L_00BA9C10:\r?\n)'), r'\1  { extern void ppu_spin_wait(); ppu_spin_wait(); }\n')]))
+        INSIDE.append(('009135C0', 'ppu_poll_sleep', '', [(re.compile(r'(?m)^(L_00913650:\r?\n)'), r'\1  { extern void ppu_poll_sleep(); ppu_poll_sleep(); }\n')]))
     text = {p: open(p, encoding='utf-8', newline='').read() for p in glob.glob(os.path.join(gen, 'ppu_[0-9]*.cpp'))}; old = dict(text)
     where = {a: p for p, t in text.items() for a in re.findall(r'^PPU_FUNC\(([0-9A-F]{8})\)', t, re.M)}
     def body(a):
