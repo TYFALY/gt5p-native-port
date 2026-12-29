@@ -178,6 +178,7 @@ python tools/texpack.py up                     # the AI part, a few minutes per 
 python tools/texpack.py pack release/texpack.pak texsrc/suzuka     # name all your tracks here
 ```
 
+Textures are enlarged up to 1024 pixels (`TOPSIZE` changes that); all six tracks, the 75 cars and the menus come to about 2 GB.
 The game finds `texpack.pak` next to `gt5p.exe` by itself. `texpack=0` in `gt5p.ini` shows the original textures.
 
 ## Skip the menus

@@ -1243,3 +1243,21 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - The v03.00 save is data/savedata/BCES00104-GAME-/GAME_P2.DAT (it also reads an old GAME.DAT). Same encryption; the tree has a 2-byte header `0d 00` and no table of type names (savetree.py HEAD3). `events` and `events_1st` (64 each); `can_you_try_race_s` and `no_entry_event_yet` sit under user_profile.
 - Car blocks are the same 1216 bytes; 75 cars (new: 1445 Ferrari California, 1446 Lotus Evora, 1447 GT by Citroen). Scripts: recomp/v3/savedec.py, extracars.py, savebuild.py (test folder recomp/v3/savetest; save backups recomp/v3/save-backup-*).
 - A save without the agreement answered opens BootProject::AgreementRoot: that is the user's to accept.
+
+## LAN play is in the program (2026-12-29, probe recomp/v3/lanprobe.py)
+- v03.00 has beginSearchLAN, searchLAN, finishSearchLAN, endSearchLAN, getSearchedLANNumber, getSearchedLANGameInfo (object 480158), setUseLAN / isLAN, buildRace / joinRace with is_lan. No menu leads to them.
+- Called through jump.call they run without a crash. isNetworkAdaptorAvailable = 1, isCableConnected = 0, initializeNetwork = 0: the port's cellNetCtlGetState says "not connected", so no socket is ever opened.
+- Next steps: (1) --lan: cellNetCtl reports connected with the PC's address; (2) sys_net socket calls on Winsock (broadcast allowed); (3) two games on one PC: buildRace with is_lan on one, search on the other; (4) over the internet: a virtual LAN program, no server needed.
+
+## v03.00 start speed, what did not help (2026-12-29, London, user's settings, recomp/v3/lonm.sh)
+- Seconds 6-14 of the start drop to 35-48 fps; before and after them 55-75. Single runs differ by up to 8 fps mean: alternate at least three.
+- Thread priority (game + RSX threads above normal): 51.5 vs 52.1 without. Removed again. --spupark=2: much worse (39.4).
+- Races held at 60 (--maxfps=60): the dip stays (41-46), so it is not the automatic 75-step rate. Effects and textures off: mean 49.6, also not the cause.
+- Still open: the work of those seconds itself (about 1800 draws, 13 ms of drawing per frame on the RSX thread).
+- Filmed all six tracks (recomp/v3/filmtracks.py): no broken geometry, missing textures or flicker seen. Fuji is `new_fisco` for spawn.race.
+
+## Texture pack with cars and menus, capped (2026-12-29)
+- Cars and menus exported with recomp/v3/texcars.py (showroom, one game). texpack.py: nothing made larger than TOPSIZE=1024 (baked shadows 2048).
+- texsrc/all.pak: 3092 textures, 2.06 GB (before: 1646, 3.49 GB, tracks only). Installed in recomp/v3 and release; old ones kept as texpack.old.pak.
+- Checked: HSR and London races filmed, four showroom cars, My Page.
+- gt5 shot paths with spaces must go through gt5.shot(), not gt5.cmd('shot ...').
