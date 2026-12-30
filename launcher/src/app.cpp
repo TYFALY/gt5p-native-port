@@ -98,7 +98,7 @@ static const Opt OPTS[] = {
     {"sharpen", L"Sharpening", L"Crisper picture after DLSS", {{"0", L"Off"}, {"0.2", L"Normal"}, {"0.6", L"Strong"}}, "0.2"},
     {"dof", L"Background blur", L"In replays, like a TV camera", {{"0", L"Off"}, {"1", L"Normal"}, {"2", L"Strong"}}, "1"},
     {"dlss", L"NVIDIA DLSS", L"RTX cards; needs files, see README", {{"0", L"Off"}, {"1", L"DLAA (best)"}, {"2", L"Quality"}, {"3", L"Balanced"}, {"4", L"Performance"}}, "0"},
-    {"reflex", L"NVIDIA Reflex", L"Quicker controls, same files", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Boost"}}, "0"},
+    {"reflex", L"NVIDIA Reflex", L"Quicker controls, costs speed", {{"0", L"Off"}, {"1", L"On"}, {"2", L"Boost"}}, "0"},
     {"padicons", L"Button symbols", L"On-screen confirm prompt", {{"auto", L"Automatic"}, {"ps", L"PlayStation"}, {"xbox", L"Xbox"}, {"switch", L"Switch"}, {"keyboard", L"Keyboard"}}, "auto"},
 };
 static const int NOPT = sizeof OPTS / sizeof *OPTS, NPRESET_KEYS = 16;

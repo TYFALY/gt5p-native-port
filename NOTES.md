@@ -1270,3 +1270,4 @@ Pictures are shown at an even beat (`P.period`): 8 ms each while driving, before
 - Launcher presets now set 16 keys; the first set-up applies the preset suggested for the PC (ini preset_auto=1). Low: upscaled textures, grade and sharp scaling stay, costly effects off, 60 fps race rate.
 - Quiet PC, own settings, verified London starts, 12 threads: mean 61.5/60.1, dips to 43-46 for about 7 s, 77-82 once the pack spreads.
 - Card work on Low in a race: ~13 million cycles a picture (util x clock / fps, rough). Half-height scene (GT5P_NOSSY without --ssy) changed nothing (13.2 vs 13.4). Menu scenes give very different numbers: compare races only.
+- reflex=2 (the shipped default until now) cost speed: own settings, verified London starts, mean 60.7/60.9 -> 67.4/66.5/66.2 with reflex=0, after the start 82 -> 100. No visual change. Default now 0. Single options that gave less: dxr=1 (61.9/60.7), motionblur=0 (63.3), dlss=2 (67.3, but lower picture and dips to 38).
